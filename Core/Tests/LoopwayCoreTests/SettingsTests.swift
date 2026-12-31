@@ -60,10 +60,10 @@ import Testing
         #expect(Line(port: 20_000, secret: Data(repeating: 7, count: 16)) == nil)
         #expect(!"\(line)".contains(line.secret.base64))
 
-        let payload = Payload(identity: identity, servers: [], settings: TunnelSettings(), choice: .smart, line: line)
+        let payload = Payload(identities: [identity], servers: [], settings: TunnelSettings(), choice: .smart, line: line)
         #expect(try JSONDecoder().decode(Payload.self, from: JSONEncoder().encode(payload)).line == line)
         // What an older version kept has none.
-        let old = Payload(identity: identity, servers: [], settings: TunnelSettings(), choice: .smart)
+        let old = Payload(identities: [identity], servers: [], settings: TunnelSettings(), choice: .smart)
         let text = String(decoding: try JSONEncoder().encode(old), as: UTF8.self)
         #expect(!text.contains("\"line\""))
         #expect(try JSONDecoder().decode(Payload.self, from: Data(text.utf8)).line == nil)
@@ -143,7 +143,7 @@ import Testing
     @Test func keysCannotBePrinted() throws {
         let key = SecretKey(base64: Made.key("p"))!
         let payload = Payload(
-            identity: Identity(key: key, addresses: ["10.99.1.2/32"], dns: []), servers: [], settings: TunnelSettings(), choice: .smart)
+            identities: [Identity(key: key, addresses: ["10.99.1.2/32"], dns: [])], servers: [], settings: TunnelSettings(), choice: .smart)
         var dumped = ""
         dump(payload, to: &dumped)
         for text in ["\(key)", String(reflecting: key), "\(payload)", String(reflecting: payload), dumped, "\(Request.apply(payload))"] {

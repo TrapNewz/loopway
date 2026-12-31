@@ -3,7 +3,10 @@ import Foundation
 /// Everything the tunnel needs, handed over when it starts. The tunnel keeps its own copy in
 /// its own Keychain: an App Group or a shared Keychain may not survive signing.
 public struct Payload: Hashable, Codable, Sendable {
+    /// The first one, and before 0.3.0 the only one.
     public var identity: Identity?
+    /// All of them. `Server.identity` points in here. Nothing in copies saved before 0.3.0.
+    public var identities: [Identity]?
     public var servers: [Server]
     public var facts: [String: ServerFacts]
     public var settings: TunnelSettings
@@ -18,12 +21,19 @@ public struct Payload: Hashable, Codable, Sendable {
     public var position: Position?
 
     public init(
-        identity: Identity?, servers: [Server], facts: [String: ServerFacts] = [:], settings: TunnelSettings,
+        identities: [Identity], servers: [Server], facts: [String: ServerFacts] = [:], settings: TunnelSettings,
         choice: Choice, latencies: [String: Double] = [:], seed: UInt64 = 0, line: Line? = nil,
         position: Position? = nil
     ) {
-        (self.identity, self.servers, self.facts, self.settings) = (identity, servers, facts, settings)
+        (self.identity, self.identities) = (identities.first, identities)
+        (self.servers, self.facts, self.settings) = (servers, facts, settings)
         (self.choice, self.latencies, self.seed, self.line, self.position) = (choice, latencies, seed, line, position)
+    }
+
+    /// What to be for this server. Without one, the first.
+    public func identity(for server: Server?) -> Identity? {
+        guard let place = server?.identity, let identities else { return identity }
+        return identities.indices.contains(place) ? identities[place] : nil
     }
 
     /// Names of the start options.

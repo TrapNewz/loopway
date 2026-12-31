@@ -127,7 +127,7 @@ actor Engine {
 
     /// The same for choosing a server.
     private func isSame(_ old: Payload, _ new: Payload) -> Bool {
-        old.choice == new.choice && old.identity == new.identity && old.servers == new.servers
+        old.choice == new.choice && old.identity == new.identity && old.identities == new.identities && old.servers == new.servers
             && old.settings.mode.hasVPN == new.settings.mode.hasVPN
     }
 
@@ -227,9 +227,11 @@ actor Engine {
 
     private var wish: Wish? {
         payload.map {
-            Wish(
-                plan: NetworkPlan(settings: $0.settings, identity: $0.identity), hasLoopback: $0.settings.mode.hasLoopback,
-                identity: $0.identity, server: $0.settings.mode.hasVPN ? current?.server : nil, tries: tries)
+            let server = $0.settings.mode.hasVPN ? current?.server : nil
+            let identity = $0.identity(for: server)
+            return Wish(
+                plan: NetworkPlan(settings: $0.settings, identity: identity), hasLoopback: $0.settings.mode.hasLoopback,
+                identity: identity, server: server, tries: tries)
         }
     }
 

@@ -80,7 +80,6 @@
 "import.damaged" = "Ce zip est endommagé. Téléchargez-le à nouveau.";
 "import.locked" = "Ce zip a un mot de passe. Téléchargez-le à nouveau, sans mot de passe.";
 "import.large" = "Ce fichier est bien trop gros pour une liste de serveurs VPN.";
-"import.keys" = "Ces fichiers viennent de plusieurs appareils de votre compte VPN. Importez ceux d’un seul appareil.";
 "import.name" = "Le fichier doit garder son nom d’origine, comme us-lax-wg-002.conf. C’est ainsi que Loopway connaît la ville.";
 "import.file" = "Ce n’est pas un fichier WireGuard complet.";
 

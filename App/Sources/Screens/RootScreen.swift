@@ -181,8 +181,8 @@ private struct NoticeBar: View {
 
     private var words: String {
         switch notice {
-        case .imported(let servers, let skipped):
-            (servers == 1 ? t("import.one") : t("import.done", servers)) + (skipped > 0 ? " " + t("import.skipped", skipped) : "")
+        case .imported(let servers, let left):
+            (servers == 1 ? t("import.one") : t("import.done", servers)) + (left.isEmpty ? "" : " " + t("import.skipped", left.reduce(0) { $0 + $1.count }))
         case .unreadable: t("import.unreadable")
         case .failed(let problem):
             switch problem {
@@ -190,7 +190,8 @@ private struct NoticeBar: View {
             case .notAZip, .damaged: t("import.damaged")
             case .locked: t("import.locked")
             case .tooLarge: t("import.large")
-            case .severalKeys: t("import.keys")
+            // The screen for files says more. This is the short version.
+            case .notYet, .nothingUsable: t("import.file")
             case .unreadable(_, .unknownName): t("import.name")
             case .unreadable: t("import.file")
             }

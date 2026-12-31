@@ -34,40 +34,65 @@ public struct SecretKey: Hashable, Sendable, Codable, CustomStringConvertible, C
     public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
-/// What all files of one Mullvad device share.
+/// Who the phone is to a server. Some providers give one for all servers, some one for each.
+/// Everything secret of a file is in here, and this goes only into the Keychain.
 public struct Identity: Hashable, Sendable, Codable {
     public var key: SecretKey
     /// With their length, like `10.64.1.2/32`.
     public var addresses: [String]
     public var dns: [String]
+    /// A second secret that some providers share with the server.
+    public var presharedKey: SecretKey?
+    /// Smaller than usual if the file says so.
+    public var mtu: Int?
+    /// The networks behind the server, if it isn't the whole internet.
+    public var allowed: [String]?
 
-    public init(key: SecretKey, addresses: [String], dns: [String]) {
-        self.key = key
-        self.addresses = addresses
-        self.dns = dns
+    public init(key: SecretKey, addresses: [String], dns: [String], presharedKey: SecretKey? = nil, mtu: Int? = nil, allowed: [String]? = nil) {
+        (self.key, self.addresses, self.dns) = (key, addresses, dns)
+        (self.presharedKey, self.mtu, self.allowed) = (presharedKey, mtu, allowed)
     }
 }
 
 public struct Server: Hashable, Sendable, Codable, Identifiable {
-    /// Mullvad's name for it, like `ca-mtr-wg-301`.
+    /// Unique, and saved in choices and favourites. Often a name with its place in it, like
+    /// `ca-mtr-wg-301`.
     public var id: String
     public var publicKey: String
+    /// An address, or a name that has to be looked up.
     public var host: String
     public var port: UInt16
+    /// Its place in `Import.identities`. Nothing means the first one.
+    public var identity: Int?
+    /// `ca-mtr`, or `ca-xxx` if only the country is known. Nothing means that `id` says it.
+    /// `unknownPlace` if nobody does.
+    public var place: String?
+    /// What the file calls it, if `id` isn't a name for people.
+    public var name: String?
+    /// The file it came from, as the user knows it. Nothing for those imported before 0.3.0.
+    public var file: String?
 
-    public init(id: String, publicKey: String, host: String, port: UInt16) {
-        self.id = id
-        self.publicKey = publicKey
-        self.host = host
-        self.port = port
+    public static let unknownPlace = "zz"
+    /// Behind the country, if the city isn't known.
+    public static let unknownCity = "xxx"
+
+    public init(
+        id: String, publicKey: String, host: String, port: UInt16, identity: Int? = nil, place: String? = nil, name: String? = nil, file: String? = nil
+    ) {
+        (self.id, self.publicKey, self.host, self.port) = (id, publicKey, host, port)
+        (self.identity, self.place, self.name, self.file) = (identity, place, name, file)
     }
 
-    /// `ca`
-    public var country: String { String(id.prefix(2)) }
-    /// `ca-mtr`
-    public var city: String { String(id.prefix(6)) }
-    /// `301`
-    public var number: String { id.split(separator: "-").last.map(String.init) ?? id }
+    /// `ca`, or `zz` if it isn't known.
+    public var country: String { String(city.prefix(2)) }
+    /// `ca-mtr`. A server whose place nobody knows is a place of its own, so that it is measured
+    /// like the others: `zz-` and its `id`.
+    public var city: String {
+        guard let place else { return String(id.prefix(6)) }
+        return place == Self.unknownPlace ? "\(Self.unknownPlace)-\(id)" : place
+    }
+    /// `301`, or its name
+    public var number: String { name ?? id.split(separator: "-").last.map(String.init) ?? id }
 }
 
 /// What Mullvad's public list says about a server.

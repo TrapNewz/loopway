@@ -23,12 +23,16 @@ struct Shelf {
         }
         // A file that can't be read right now is no reason to lose the key.
         guard let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
-        guard let secret = try? keychain.load(), let identity = try? JSONDecoder().decode(Identity.self, from: secret) else { return nil }
-        return (Import(identity: identity, servers: saved.servers), saved.facts, saved.factsDate)
+        guard let secret = try? keychain.load() else { return nil }
+        // One alone was saved before 0.3.0.
+        guard let identities = (try? JSONDecoder().decode([Identity].self, from: secret)) ?? (try? JSONDecoder().decode(Identity.self, from: secret)).map({ [$0] }),
+            !identities.isEmpty
+        else { return nil }
+        return (Import(identities: identities, servers: saved.servers), saved.facts, saved.factsDate)
     }
 
     func save(_ what: Import, facts: [String: ServerFacts], date: Date?) throws {
-        do { try keychain.save(JSONEncoder().encode(what.identity)) } catch { throw Trouble.noKeychain }
+        do { try keychain.save(JSONEncoder().encode(what.identities)) } catch { throw Trouble.noKeychain }
         try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
         try JSONEncoder().encode(Saved(servers: what.servers, facts: facts, factsDate: date)).write(to: file, options: .atomic)
         var place = file

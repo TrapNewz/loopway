@@ -71,7 +71,7 @@ private func position(_ latitude: Double, _ longitude: Double, age: TimeInterval
     }
 
     @Test func goesAlongWithThePayload() throws {
-        var payload = Payload(identity: nil, servers: [], settings: TunnelSettings(), choice: .smart, position: position(33.7, -117.9))
+        var payload = Payload(identities: [], servers: [], settings: TunnelSettings(), choice: .smart, position: position(33.7, -117.9))
         #expect(try JSONDecoder().decode(Payload.self, from: JSONEncoder().encode(payload)) == payload)
         payload.position = nil
         #expect(try JSONDecoder().decode(Payload.self, from: JSONEncoder().encode(payload)).position == nil)

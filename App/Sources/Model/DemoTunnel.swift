@@ -172,7 +172,7 @@
                 }
             }
             return Import(
-                identity: Identity(key: SecretKey(base64: key("demo"))!, addresses: ["10.99.1.2/32"], dns: ["10.64.0.1"]), servers: servers)
+                identities: [Identity(key: SecretKey(base64: key("demo"))!, addresses: ["10.99.1.2/32"], dns: ["10.64.0.1"])], servers: servers)
         }()
 
         static let facts = Dictionary(

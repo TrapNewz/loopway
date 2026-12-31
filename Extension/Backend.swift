@@ -44,13 +44,15 @@ final class Backend: @unchecked Sendable {
     }
 
     private static func setup(_ payload: Payload, _ server: Server?) throws -> TunnelSetup {
-        let plan = NetworkPlan(settings: payload.settings, identity: payload.identity)
+        let identity = payload.identity(for: server)
+        let plan = NetworkPlan(settings: payload.settings, identity: identity)
         var configuration: TunnelConfiguration?
         if payload.settings.mode.hasVPN {
-            guard let server, let identity = payload.identity, let key = PrivateKey(base64Key: identity.key.base64),
+            guard let server, let identity, let key = PrivateKey(base64Key: identity.key.base64),
                 let publicKey = PublicKey(base64Key: server.publicKey), let port = NWEndpoint.Port(rawValue: server.port)
             else { throw Problem.badConfiguration }
             var peer = PeerConfiguration(publicKey: publicKey)
+            peer.preSharedKey = identity.presharedKey.flatMap { PreSharedKey(base64Key: $0.base64) }
             peer.endpoint = Endpoint(host: NWEndpoint.Host(server.host), port: port)
             peer.allowedIPs = ["0.0.0.0/0", "::/0"].compactMap(IPAddressRange.init(from:))
             // Keeps the way back open in routers, so that notifications arrive.

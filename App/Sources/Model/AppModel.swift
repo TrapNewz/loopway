@@ -52,7 +52,7 @@ final class AppModel {
     }
 
     enum Notice: Equatable {
-        case imported(servers: Int, skipped: Int)
+        case imported(servers: Int, left: [Import.Left])
         case failed(Import.Problem)
         case unreadable
     }
@@ -87,7 +87,7 @@ final class AppModel {
             return resolver.profile
         }
         dns.tunnelWorks = { [weak self] in
-            guard let self, case .works = await VPNCheck.run(settings, imported?.identity) else { return false }
+            guard let self, case .works = await VPNCheck.run(settings, identityInUse) else { return false }
             return true
         }
         tunnel.changed = { [weak self] in self?.tunnelChanged() }
@@ -237,7 +237,7 @@ final class AppModel {
     private func tryVPN() async {
         guard settings.mode.hasVPN, Date.now.timeIntervalSince(vpnTried) > (vpn == nil ? 3 : 15) else { return }
         let old = (vpn == nil, vpnReason)
-        switch await VPNCheck.run(settings, imported?.identity) {
+        switch await VPNCheck.run(settings, identityInUse) {
         case .works(let milliseconds): (vpn, vpnReason) = (milliseconds, "it works, \(milliseconds) ms")
         case .failed(let why): (vpn, vpnReason) = (nil, why)
         }
@@ -256,13 +256,19 @@ final class AppModel {
 
     // MARK: Connecting
 
+    /// The one that belongs to the server the VPN part named last.
+    private var identityInUse: Identity? {
+        let server = imported?.servers.first { $0.id == status?.server }
+        return server.flatMap { imported?.identity(of: $0) } ?? imported?.identities.first
+    }
+
     var canConnect: Bool { imported != nil || !settings.mode.hasVPN }
 
     private var payload: Payload {
         // Numbers from another place would choose the wrong city.
         let fresh = Date.now.timeIntervalSince(measured) < 120 ? latencies : [:]
         return Payload(
-            identity: imported?.identity, servers: imported?.servers ?? [], facts: facts, settings: settings, choice: choice,
+            identities: imported?.identities ?? [], servers: imported?.servers ?? [], facts: facts, settings: settings, choice: choice,
             latencies: fresh, seed: seed, position: usesLocation ? position : nil)
     }
 
@@ -629,7 +635,7 @@ final class AppModel {
     private func take(_ what: Import, _ facts: [String: ServerFacts], _ date: Date?) {
         (imported, self.facts, factsDate) = (what, facts, date)
         cities = Dictionary(grouping: what.servers, by: \.city)
-            .map { City(id: $0.key, country: String($0.key.prefix(2)), servers: $0.value) }
+            .map { City(id: $0.key, country: $0.value[0].country, servers: $0.value) }
             .sorted { $0.id < $1.id }
     }
 
@@ -667,7 +673,7 @@ final class AppModel {
         tellPlace()
         // A choice that no longer exists would never connect.
         if Selection(servers: all.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
-        notice = .imported(servers: all.servers.count, skipped: new.skipped)
+        notice = .imported(servers: new.servers.count, left: new.left)
         imports += 1
         pass()
         Task {
