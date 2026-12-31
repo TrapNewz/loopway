@@ -88,6 +88,7 @@ final class AppModel {
         usesLocation = shelf.load("location", true)
         hasAskedPlace = shelf.load("asked", false)
         owes = shelf.load("owes", false)
+        tookInternet = shelf.load("internet", Bool?.none)
         shelf.save(seed, "seed")
         if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
         if dropLostChoice() { pass() }
@@ -188,7 +189,9 @@ final class AppModel {
         }
         // Something changed that the VPN part hasn't heard of, maybe because iOS started it alone.
         // Without the servers there is nothing to tell: it has to go on with its own.
-        if answer != nil, owes, deliveries == 0, !isBusy, canConnect { deliver(isAgain: true) }
+        if answer != nil, owes, deliveries == 0, !isBusy, canConnect {
+            if isStartedWrong { startAgain() } else { deliver(isAgain: true) }
+        }
         // It runs, but says nothing. Turning forever would only hide that.
         if state == .on, answer == nil, new != .connected { silentSince = silentSince ?? .now } else { silentSince = nil }
         if let since = silentSince, Date.now.timeIntervalSince(since) > 15, trouble == nil {
@@ -317,7 +320,7 @@ final class AppModel {
         // Someone may have tapped again meanwhile.
         guard wasWanted else { return withAnimation(Motion.slow) { phase = .off } }
         wantedAt = .now
-        let mine = changes
+        let (mine, payload) = (changes, payload)
         do { try await tunnel.start(payload, auto) } catch {
             wasWanted = false
             withAnimation(Motion.slow) { phase = .off }
@@ -327,6 +330,7 @@ final class AppModel {
         // Turned off while iOS was still saving: then there was nothing to stop yet.
         guard wasWanted else { return await tunnel.stop() }
         wantedAt = .now
+        tookInternet = payload.takesInternet
         if mine == changes { owes = false }
         if asksLater { Task { await waitForPlace() } }
     }
@@ -666,6 +670,14 @@ final class AppModel {
     private var owes = false { didSet { if owes != oldValue { shelf.save(owes, "owes") } } }
     private var changes = 0
     private var deliveries = 0
+    /// Whether the server led into the whole internet when the app last started the VPN. iOS starts
+    /// it the same way by itself, whatever was chosen since.
+    private var tookInternet: Bool? { didSet { shelf.save(tookInternet, "internet") } }
+    /// Told the newest only, it would cut the phone off, or let something out around the VPN.
+    private var isStartedWrong: Bool {
+        guard settings.mode.hasVPN, settings.blocksWithoutVPN, let tookInternet else { return false }
+        return payload.takesInternet != tookInternet
+    }
     private var hasOverlapped = false
 
     /// Tells the running tunnel. Also saves its copy, for the next time iOS starts it.
@@ -953,6 +965,7 @@ final class AppModel {
             (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
             hasStarted = false
             (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
+            tookInternet = nil
         }
         era += 1
         tellPlace()
