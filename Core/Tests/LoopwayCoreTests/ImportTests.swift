@@ -38,7 +38,7 @@ import Testing
         let text = Data("hello hello hello hello".utf8)
         let zip = Made.zip([("folder/a.conf", text), ("b.conf", text), ("folder/", Data()), ("__MACOSX/._a.conf", text), (".hidden", text)],
             packed: ["b.conf": [UInt8](Data(base64Encoded: Packed.fixed)!)])
-        #expect(try ZipReader.read(zip, isWanted: all) == [.init(name: "a.conf", data: text), .init(name: "b.conf", data: text)])
+        #expect(try ZipReader.read(zip, isWanted: all) == [.init(name: "a.conf", data: text, folder: "folder"), .init(name: "b.conf", data: text)])
     }
 
     @Test func onlyTheNameCounts() throws {

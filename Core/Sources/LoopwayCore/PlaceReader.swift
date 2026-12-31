@@ -51,10 +51,11 @@ public enum PlaceReader {
     /// so that choices and favourites survive another import.
     ///
     /// The end is made from all of it. So two servers with the same name differ, and none is ever
-    /// called like one of those, because they end with four digits at most.
+    /// called like one of those, because they end with four digits at most. The address isn't in it,
+    /// also if the server has no other name: IDs are in the live log, and people share that.
     public static func id(name: String, publicKey: String, host: String, port: UInt16) -> String {
         let name = plain(name)
-        let clean = name.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" }
+        let clean = name.replacing(plain(host), with: "-").map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" }
         let short = String(clean).split(separator: "-").joined(separator: "-").prefix(40)
         // FNV-1a, because Swift's own hash is another one at every start.
         let sum = "\(name)\n\(publicKey)\n\(host.lowercased())\n\(port)".utf8
@@ -219,6 +220,17 @@ private struct Clues {
                     cities = cities.subtracting(city.value.places).union(there)
                     continue
                 }
+                // `London ON`, `Naples FL`: not the famous one, but a namesake in America that isn't in the table.
+                let around = Set(city.value.places.map { String($0.prefix(2)) })
+                let isPart = next?.isNumber == true && next?.gap.isEmpty == true
+                if let state = ["us", "ca"].compactMap({ Places.states["\($0) \(word.text)"] }).first, !isPart, !Lexicon.words.contains(word.text),
+                    around.isDisjoint(with: said.union(flags).union([country, String(state.prefix(2))]))
+                {
+                    cities.subtract(city.value.places)
+                    maybe.subtract(city.value.places)
+                    maybe.insert(state)
+                    continue
+                }
             }
 
             guard Places.country(country) != nil else { continue }
@@ -354,6 +366,9 @@ private enum Lexicon {
         "akl", "ams", "arn", "atl", "bkk", "cdg", "cph", "dfw", "fco", "fra", "gru", "hkg", "iad", "icn", "jfk", "jnb", "kul", "lax", "lhr",
         "mxp", "nrt", "nyc", "ord", "otp", "phx", "sfo", "sjc", "slc", "tyo", "waw", "yul", "yvr", "yyc", "yyz", "zrh",
     ]
+
+    /// States whose short name is a word: `London OK`.
+    static let words: Set<String> = ["hi", "in", "me", "ok", "or"]
 
     /// Countries whose code isn't a word people name their devices with.
     static let plain: Set<String> = [

@@ -33,7 +33,11 @@ enum ClashReader {
         var usesCommon = false
         var seen = 0
         for proxy in proxies {
-            guard case .map = proxy, let type = proxy["type"]?.text?.trimmingCharacters(in: .whitespaces).lowercased() else { continue }
+            guard let type = proxy["type"]?.text?.trimmingCharacters(in: .whitespaces).lowercased() else {
+                // Whatever it is, it was meant to be a server.
+                if !proxy.isEmpty { counts.add(.servers("?"), name(proxy)) }
+                continue
+            }
             guard type == "wireguard" else {
                 // These are no servers, only names for "directly" and "not at all".
                 if !["direct", "reject", "dns", "pass", "rematch"].contains(type) { counts.add(.servers(word(type)), name(proxy)) }
@@ -152,12 +156,10 @@ enum ClashReader {
     private static func named(_ name: String?, _ publicKey: String, _ host: String, _ port: UInt16) -> Server {
         let name = name ?? host
         // Most names don't have this in them, and the exact look takes a while.
-        if name.lowercased().contains("-wg-"), let id = ConfReader.serverName(in: name) {
+        if name.lowercased().contains("-wg-"), let id = ConfReader.serverName(in: name), Places.country(String(id.prefix(2))) != nil {
             return Server(id: id, publicKey: publicKey, host: host, port: port, name: id == name.lowercased() ? nil : name)
         }
-        let found = PlaceReader.id(name: name, publicKey: publicKey, host: host, port: port)
-        // A name can be nothing but a flag.
-        let id = found.isEmpty ? "wg-" + host.map { $0.isLetter || $0.isNumber ? $0 : "-" } : found
+        let id = PlaceReader.id(name: name, publicKey: publicKey, host: host, port: port)
         return Server(id: id, publicKey: publicKey, host: host, port: port, place: PlaceReader.place(in: name, host: host) ?? Server.unknownPlace, name: name)
     }
 
@@ -187,19 +189,19 @@ enum ClashReader {
     private static func host(_ text: String) -> String? {
         let text = text.trimmingCharacters(in: ["[", "]", " "])
         if let range = IPRange(text) { return TypedDNS.isUsable(text) ? range.address : nil }
-        return TypedDNS.name(text)
+        return ConfReader.host(text)
     }
 
     private static func name(_ proxy: YAML) -> String? {
         let clean = proxy["name"]?.text?.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) || $0 == "\u{200D}" } ?? .init()
         let name = String(String.UnicodeScalarView(clean)).trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? nil : String(name.prefix(100))
+        return name.isEmpty || SecretKey.mayBe(in: name) ? nil : String(name.prefix(100))
     }
 
-    /// The word for a kind, as it may be shown.
+    /// The word for a kind, as it may be shown. A longer one is something else, maybe even a key.
     private static func word(_ text: String) -> String {
-        let clean = text.utf8.prefix(24).allSatisfy { (0x30...0x39).contains($0) || (0x61...0x7A).contains($0) || $0 == UInt8(ascii: "-") }
-        return clean && !text.isEmpty ? String(text.prefix(24)) : "?"
+        let clean = text.utf8.count <= 24 && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x7A).contains($0) || $0 == UInt8(ascii: "-") }
+        return clean && !text.isEmpty ? text : "?"
     }
 
     // MARK: DNS
