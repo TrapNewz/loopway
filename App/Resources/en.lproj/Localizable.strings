@@ -1,0 +1,203 @@
+/* Checked by tools/words.py: every key exists in both languages. */
+
+"close" = "Close";
+"cancel" = "Cancel";
+"save" = "Save";
+"off" = "Off";
+"chosen" = "Chosen";
+"ms" = "%d ms";
+
+"tab.home" = "Home";
+"tab.servers" = "Servers";
+"tab.settings" = "Settings";
+
+/* Home */
+"home.off" = "Not connected";
+"home.connecting" = "Connecting";
+"home.connected" = "Connected";
+"home.waiting" = "Waiting";
+"home.waiting.text" = "There is no internet right now";
+"home.measuring" = "Finding a quick server";
+"home.tap" = "Tap the button to connect";
+"home.connect" = "Connect";
+"home.disconnect" = "Disconnect";
+"home.place.hint" = "Opens the list of servers";
+"home.loopback" = "Loopback only";
+"home.loopback.text" = "Your internet stays as it is";
+"home.switch" = "Loopback";
+
+"reason.quickest" = "%1$@, quickest of %2$d cities";
+"reason.chosen" = "your choice";
+"reason.nearest" = "Probably the nearest, not measured";
+"reason.instead" = "%@ didn’t answer";
+
+/* Servers */
+"choice.smart" = "Smart";
+"choice.smart.text" = "The quickest city, wherever you are";
+"choice.canada" = "Smart Canada";
+"choice.usa" = "Smart USA";
+"choice.country" = "Quickest in %@";
+"choice.country.text" = "The quickest of %d cities";
+"servers.title" = "Servers";
+"servers.search" = "City or country";
+"servers.clear" = "Clear search";
+"servers.none" = "Import your VPN file first. You find that in Settings, under Your files.";
+"servers.favourites" = "Favourites";
+"servers.quick" = "Quick from here";
+"servers.cities" = "Cities";
+"servers.servers" = "Servers";
+"servers.nothing" = "Nothing found for “%@”";
+"servers.one" = "1 server";
+"servers.count" = "%d servers";
+"servers.city.hint" = "Shows the servers in this city";
+"area.smart" = "Smart";
+"area.ca" = "Canada";
+"area.us" = "USA";
+"area.all" = "All countries";
+"city.choose" = "Use this city";
+"city.chosen" = "In use";
+"server.speed" = "%d Gbps";
+"server.online" = "Online";
+"server.offline" = "Offline right now";
+"favourite.add" = "Add to favourites";
+"favourite.remove" = "Remove from favourites";
+
+/* Import */
+"import.choose" = "Choose file";
+"import.more" = "Import another file";
+"import.one" = "Ready, with 1 server.";
+"import.done" = "Ready, with %d servers.";
+"import.skipped" = "%d files couldn’t be read.";
+"import.unreadable" = "This file couldn’t be opened. Save it in Files first, then try again.";
+"import.nothing" = "There are no WireGuard files in there. Download the zip from your VPN provider once more.";
+"import.damaged" = "This zip is damaged. Download it once more.";
+"import.locked" = "This zip has a password. Download it once more without one.";
+"import.large" = "This file is far too large for a list of VPN servers.";
+"import.keys" = "These files belong to different devices of your VPN account. Import the files of one device.";
+"import.name" = "The file has to keep the name it came with, like us-lax-wg-002.conf. That’s how Loopway knows the city.";
+"import.file" = "This isn’t a complete WireGuard file.";
+
+"how.title" = "Get your file from your VPN provider";
+"how.1" = "Sign in on your provider’s website and open the page for WireGuard configurations.";
+"how.2" = "Choose iOS and tap Generate key.";
+"how.3" = "Choose all countries, so that Loopway can compare them.";
+"how.4" = "Download the zip and choose it here. You don’t have to unpack it.";
+"how.note" = "The file holds your private key. Loopway keeps it only in this iPhone’s Keychain. Delete the downloaded file afterwards, and never send it to anyone.";
+
+/* First launch */
+"welcome.step" = "Step %d of 3";
+"welcome.bring.title" = "Bring your own VPN";
+"welcome.bring.text" = "One WireGuard file from your VPN provider holds all the servers. Loopway belongs to no provider and sells nothing.";
+"welcome.how" = "Where do I get it?";
+"welcome.loopback" = "I only need the loopback";
+"welcome.allow.title" = "Allow the VPN";
+"welcome.allow.text" = "Your iPhone asks once if Loopway may add a VPN. It needs that for the loopback too.";
+"welcome.allow.button" = "Continue";
+"welcome.connect.title" = "Ready to go";
+"welcome.connect.text" = "Tap the button. Loopway finds a quick server by itself.";
+"welcome.later" = "Not now";
+
+/* Settings */
+"settings.title" = "Settings";
+"settings.mode" = "What Loopway does";
+"settings.blocking" = "Block ads and more";
+"settings.auto" = "Connect by itself";
+"settings.protection" = "Protection";
+"settings.look" = "Look and language";
+"settings.files" = "Your files";
+"settings.log" = "Live log";
+"settings.about" = "About Loopway";
+
+"mode.vpnAndLoopback" = "VPN and loopback";
+"mode.vpnAndLoopback.text" = "The VPN for everything, and sideloading tools keep working.";
+"mode.vpnOnly" = "VPN only";
+"mode.vpnOnly.text" = "Just the VPN.";
+"mode.loopbackOnly" = "Loopback only";
+"mode.loopbackOnly.text" = "Just for sideloading tools. No VPN, and your internet stays as it is. Works offline.";
+"mode.note" = "The loopback brings traffic for 10.7.0.1 back to this iPhone. Sideloading tools need it to install and refresh apps.";
+
+"blocking.ads" = "Ads";
+"blocking.trackers" = "Trackers";
+"blocking.malware" = "Malware";
+"blocking.note" = "Your provider’s DNS leaves out known addresses. Ads that come from the same address as the page itself still show up.";
+"blocking.custom" = "Your own DNS";
+"blocking.prompt" = "Addresses, like 9.9.9.9";
+"blocking.wrong" = "That isn’t an IP address.";
+"blocking.custom.note" = "Up to four, with commas between them. They replace the choices above. Leave it empty to use your provider’s.";
+
+"auto.wifi" = "On Wi-Fi";
+"auto.mobile" = "On mobile data";
+"auto.note" = "iOS starts Loopway when something needs the internet. If you turn Loopway off yourself, it stays off until you connect again.";
+"auto.except" = "Not on these networks";
+"auto.prompt" = "Name of the Wi-Fi";
+"auto.add" = "Add network";
+"auto.remove" = "Remove %@";
+"auto.except.note" = "Write the name exactly as in the Wi-Fi settings. Loopway doesn’t start by itself there, but it stays on if it already is.";
+
+"protection.on" = "Blocks traffic without VPN";
+"protection.off" = "Normal";
+"protection.block" = "Block traffic when the VPN drops";
+"protection.block.text" = "While Loopway is on, iOS lets nothing out except through the VPN.";
+"protection.block.note" = "iOS still makes exceptions, for example for calls and for signing in to a hotel’s Wi-Fi. Turn this off before you update Loopway, or your iPhone may have no internet until you restart it.";
+"protection.local" = "Reach devices at home";
+"protection.local.text" = "Printers, TVs and speakers in the same Wi-Fi.";
+"protection.local.note" = "Without this, iOS sends that traffic into the VPN as well, where nobody answers. AirDrop and some of Apple’s own services work either way.";
+
+"look.mode" = "Brightness";
+"look.system" = "Like the iPhone";
+"look.light" = "Light";
+"look.dark" = "Dark";
+"look.black" = "Black background";
+"look.black.text" = "In dark mode. Saves some battery.";
+"look.color" = "Colour";
+"look.language" = "Language";
+"language.system" = "Like the iPhone";
+"language.en" = "English";
+"language.fr" = "Français";
+"color.lagoon" = "Lagoon";
+"color.sky" = "Sky";
+"color.fern" = "Fern";
+"color.iris" = "Iris";
+"color.rose" = "Rose";
+"color.ember" = "Ember";
+"color.honey" = "Honey";
+"color.mocha" = "Mocha";
+
+"files.none" = "Nothing imported yet";
+"files.note" = "Files of the same device add to what is here. Files of another device replace everything.";
+"files.delete" = "Delete everything";
+"files.delete.note" = "Your key, the servers, all settings and the VPN in the iPhone’s settings. Do this before you delete the app, because iOS can keep keys of deleted apps.";
+"files.delete.sure" = "Delete everything? You need your VPN file again afterwards.";
+"files.delete.yes" = "Yes, delete everything";
+
+"log.text" = "What Loopway does right now";
+"log.note" = "Newest on top. Keys, account numbers and your address in the tunnel are left out. The first lines say how Loopway was signed.";
+"log.empty" = "Nothing yet. Connect to see something.";
+"log.share" = "Share the log";
+
+"about.version" = "Version %@";
+"about.text" = "A VPN and a loopback in one, because iOS runs only one at a time. Free and open source. No ads, no tracking, no server of its own.";
+"about.provider" = "Loopway isn’t made by or connected to any VPN provider. You need your own subscription with one.";
+"about.source" = "Source code";
+"about.privacy" = "Privacy";
+"about.licences" = "Licences";
+
+/* When something goes wrong */
+"trouble.close" = "OK";
+"trouble.forget" = "Loopway couldn’t delete the copy in the VPN. Turn the VPN off and try again.";
+"trouble.entitlement.title" = "This signature can’t do VPN";
+"trouble.entitlement.text" = "The certificate Loopway was signed with lacks “Network Extensions”. Apple gives that only to paid developer accounts. Sign Loopway again with a certificate and profile that have it. Your signing app shows that in the details of the certificate.";
+"trouble.extension.title" = "A part is missing";
+"trouble.extension.text" = "The VPN part of Loopway was removed while it was signed. Sign it again, and leave the option to remove extensions or PlugIns off.";
+"trouble.denied.title" = "The VPN wasn’t allowed";
+"trouble.denied.text" = "Try again and tap Allow. If your iPhone didn’t ask, the certificate may lack “Network Extensions”.";
+"trouble.keychain.title" = "Your key couldn’t be saved";
+"trouble.keychain.text" = "iOS didn’t let Loopway use the Keychain, so nothing was saved. Sign Loopway again. Some signing tools leave this permission out.";
+"trouble.start.title" = "The VPN didn’t start";
+"trouble.start.text" = "iOS stopped the VPN part of Loopway. Most often the signature is the reason: the profile has to fit the VPN part too, not only the app. Settings, Live log shows what was found.";
+"trouble.silent.title" = "The VPN doesn’t answer";
+"trouble.silent.text" = "It is on, but Loopway hears nothing from it. Turn it off and on again. If that doesn’t help, share the live log from Settings.";
+"trouble.nobody.title" = "No server answers";
+"trouble.nobody.text" = "Loopway tried several servers and heard nothing back. Check with your VPN provider that your subscription is still running and that the device of your file still exists. Then try another network. Loopway goes on trying meanwhile.";
+"trouble.other.title" = "That didn’t work";
+"trouble.other.text" = "Try it once more. If it happens again, the live log in Settings can help.";

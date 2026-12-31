@@ -1,0 +1,248 @@
+# Tests everything, builds the app, takes pictures of every screen and packs an IPA that is
+# not signed for a phone: Feather and others do that.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tunnel:
+    name: Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Tunnel/go.mod
+          cache-dependency-path: Tunnel/go.sum
+      - name: Format, vet and test
+        working-directory: Tunnel
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...
+          go test -run '^$' -fuzz FuzzRead -fuzztime 15s ./loopback
+
+  core:
+    name: Swift tests
+    runs-on: ubuntu-latest
+    container: swift:6.3-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test --package-path Core
+
+  words:
+    name: English and French
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/words.py
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the whole history
+        run: ./tools/secrets.sh
+
+  app:
+    name: iPhone app
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Tunnel/go.mod
+          cache-dependency-path: Tunnel/go.sum
+
+      - name: Take the newest finished Xcode
+        run: ./tools/xcode.sh
+
+      - name: Build wireguard-go with the loopback
+        run: ./Tunnel/build.sh
+
+      - name: The loopback on a real interface
+        run: |
+          (cd Tunnel && go test -c -o ../build/loopback.test ./loopback)
+          sudo build/loopback.test -test.run TestRealInterface -test.v | tee build/loopback.log
+          grep -q -- '--- PASS: TestRealInterface' build/loopback.log
+
+      - name: Make the project
+        run: |
+          brew install xcodegen
+          xcodegen
+
+      - name: Build for the simulator
+        run: ./tools/build.sh simulator
+
+      - name: Build the IPA
+        run: ./tools/build.sh phone
+
+      - name: Look inside the IPA
+        run: ./tools/check-ipa.sh build/Loopway.ipa
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Loopway.ipa
+          path: build/Loopway.ipa
+          archive: false
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Loopway-simulator.tar.gz
+          path: build/Loopway-simulator.tar.gz
+          archive: false
+
+  pictures:
+    name: Pictures (${{ matrix.mode }})
+    needs: app
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two Macs, not more: GitHub has few, and jobs that wait too long are given up.
+        include:
+          - {mode: light, sets: en fr}
+          - {mode: dark, sets: en fr more}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the newest finished Xcode
+        run: ./tools/xcode.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Loopway-simulator.tar.gz
+          path: build/app
+          skip-decompress: true
+      - name: Take pictures
+        run: |
+          tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
+          ./tools/pictures.sh build/app/Debug-iphonesimulator/Loopway.app build/pictures ${{ matrix.mode }} ${{ matrix.sets }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.mode }}
+          path: build/pictures
+          if-no-files-found: ignore
+
+  taps:
+    name: Taps and accessibility
+    needs: app
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the newest finished Xcode
+        run: ./tools/xcode.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Loopway-simulator.tar.gz
+          path: build/app
+          skip-decompress: true
+      - name: Tap through the app
+        run: |
+          tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
+          ./tools/taps.sh build/app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: taps
+          path: build/taps.xcresult
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-film
+          path: build/film
+          if-no-files-found: ignore
+
+  # For trying a build before it is published. Only people who can write to this repository see
+  # it. Pull requests from others can't get here, so their code never meets this permission.
+  test-ipa:
+    name: IPA to try
+    needs: app
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Loopway.ipa
+          path: files
+          skip-decompress: true
+      - run: ./tools/handout.sh "$(find files -name Loopway.ipa -type f | head -1)"
+
+  test-pictures:
+    name: Pictures to look at
+    needs: [pictures, taps]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pictures-*
+          path: files
+      - run: |
+          tar -czf pictures.tar.gz -C files .
+          ./tools/handout.sh pictures.tar.gz
+
+  # Not needed for a release: Mullvad's servers aren't ours to call with every build.
+  probe:
+    name: Do servers answer pings?
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./tools/xcode.sh
+      - run: ./tools/probe.sh

@@ -1,0 +1,23 @@
+# Never in this repository: configurations, keys, certificates, profiles
+*.conf
+*.zip
+*.p12
+*.p8
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+.env*
+
+# Made by tools
+*.xcodeproj
+build/
+.build/
+.swiftpm/
+DerivedData/
+*.ipa
+*.a
+.DS_Store
+node_modules/
+__pycache__/

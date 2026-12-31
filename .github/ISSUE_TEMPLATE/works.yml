@@ -1,0 +1,25 @@
+name: It works (or not) on my iPhone
+description: The simulator can't run a VPN, so these reports are worth a lot
+labels: [tested]
+body:
+  - type: input
+    id: phone
+    attributes:
+      label: Loopway, iOS and iPhone
+    validations:
+      required: true
+  - type: checkboxes
+    id: what
+    attributes:
+      label: What worked?
+      options:
+        - label: Installing and signing
+        - label: Importing the zip of my VPN provider
+        - label: Connecting, and a website that shows my IP address shows the one of the VPN
+        - label: Refreshing a sideloaded app while connected
+        - label: Going from Wi-Fi to mobile data
+        - label: Loopback only
+  - type: textarea
+    id: more
+    attributes:
+      label: What didn't, or anything else
