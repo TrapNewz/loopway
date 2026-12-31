@@ -55,6 +55,8 @@ WireGuardKit gives the tunnel's file descriptor to Go, so Swift never sees packe
 
 iOS says "connected" as soon as the extension runs. The app shows "Connected" only after a real handshake.
 
+If the extension doesn't answer the app's questions, the app writes the reason into the live log and tries the loopback itself: it listens on a port and calls itself at `10.7.0.1`. That needs no answer from the extension.
+
 ## Choosing and changing
 
 - **Measuring:** three pings each, four cities at a time, the middle value counts. The sockets are bound to Wi-Fi or mobile data, so they don't go through the tunnel. If ping gets no answer, the time a TCP connection to port 443 takes.
