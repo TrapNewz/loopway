@@ -1,0 +1,90 @@
+import Foundation
+import LoopwayCore
+import NetworkExtension
+
+/// What iOS starts. The work is done by `Engine`.
+final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
+    private let log = Log()
+    private lazy var engine = Engine(backend: Backend(provider: self, log: log), log: log)
+
+    enum Problem: LocalizedError {
+        case nothingStored, forgotten
+
+        var errorDescription: String? {
+            switch self {
+            case .nothingStored: "Open Loopway once and connect there, so that the VPN knows what to do."
+            case .forgotten: "Everything was deleted."
+            }
+        }
+    }
+
+    override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping @Sendable ((any Error)?) -> Void) {
+        let data = options?[Payload.optionKey] as? Data
+        let isGoodbye = options?[Payload.forgetKey] != nil
+        Task { [engine, log] in
+            do {
+                if isGoodbye {
+                    try Stored.box.delete()
+                    throw Problem.forgotten
+                }
+                // The app hands everything over. When iOS starts the VPN by itself, the copy
+                // from last time counts.
+                let payload: Payload
+                if let data {
+                    payload = try Wire.unpack(Payload.self, from: data)
+                    do { try Stored.box.save(data) } catch {
+                        log.add("Could not keep a copy in the Keychain (\(error)). The VPN can't start by itself.", isError: true)
+                    }
+                } else {
+                    guard let stored = try Stored.box.load() else { throw Problem.nothingStored }
+                    payload = try Wire.unpack(Payload.self, from: stored)
+                    log.add("Started by iOS")
+                }
+                try await engine.start(payload)
+                completionHandler(nil)
+            } catch {
+                log.add("Could not start: \(error.localizedDescription)", isError: true)
+                completionHandler(error)
+            }
+        }
+    }
+
+    override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void) {
+        Task { [engine, log] in
+            log.add("Stopped, reason \(reason.rawValue)")
+            await engine.stop()
+            completionHandler()
+        }
+    }
+
+    override func handleAppMessage(_ data: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil) {
+        Task { [engine, log] in
+            let answer: Answer
+            do {
+                switch try Wire.unpack(Request.self, from: data) {
+                case .status: answer = .status(await engine.status())
+                case .log(let after): answer = .log(log.after(after))
+                case .measure:
+                    await engine.measureNow()
+                    answer = .done
+                case .apply(let payload):
+                    try? Stored.box.save(Wire.pack(payload))
+                    try await engine.apply(payload)
+                    answer = .done
+                case .forget:
+                    try Stored.box.delete()
+                    log.clear()
+                    answer = .done
+                }
+            } catch {
+                log.add("A request from the app failed: \(error.localizedDescription)", isError: true)
+                answer = .failed
+            }
+            completionHandler?(try? Wire.pack(answer))
+        }
+    }
+}
+
+enum Stored {
+    static let box = KeychainBox(name: "tunnel")
+}
