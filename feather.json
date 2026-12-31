@@ -22,6 +22,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.1",
+          "buildVersion": "6",
+          "date": "2026-12-31T22:09:54Z",
+          "localizedDescription": "Fixed: the NextDNS page said \"NextDNS can't be reached\" on an iPhone that was using it. Loopway got NextDNS's web page instead of the plain answer, because it asked in the wrong way. Now it asks like NextDNS's own test tool.\n\n- If a check fails, Loopway says \"Couldn't check\". It no longer looks as if you weren't connected.\n- The line under it is a full sentence now.\n\nThe new way to ask is tested against the real NextDNS, but not yet on an iPhone. Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.",
+          "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.2.1/Loopway.ipa",
+          "size": 3533047,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.0",
           "buildVersion": "5",
           "date": "2026-12-31T20:58:57Z",
@@ -48,11 +57,11 @@
           "NSLocationWhenInUseUsageDescription": "Loopway looks for the VPN servers nearest to you. Your location stays on this iPhone."
         }
       },
-      "version": "0.2.0",
-      "versionDate": "2026-12-31T20:58:57Z",
-      "versionDescription": "Confirmed on a real iPhone: the VPN connects. New in this version, tested automatically but not yet on an iPhone:\n\n- Smart now looks for servers near your real location, if you allow it. The round arrow checks again. Your location stays on your iPhone.\n- DNS: keep your VPN's, or override it with NextDNS, Cloudflare, Quad9, AdGuard, Google or your own, encrypted.\n- NextDNS dashboard with your own API key: queries, what was blocked, top domains, devices.\n- Fixed: changing DNS no longer restarts the connection, a slower city could win at the start, the old server kept calling after a change, and more.\n\nYour settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.",
-      "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.2.0/Loopway.ipa",
-      "size": 3531485
+      "version": "0.2.1",
+      "versionDate": "2026-12-31T22:09:54Z",
+      "versionDescription": "Fixed: the NextDNS page said \"NextDNS can't be reached\" on an iPhone that was using it. Loopway got NextDNS's web page instead of the plain answer, because it asked in the wrong way. Now it asks like NextDNS's own test tool.\n\n- If a check fails, Loopway says \"Couldn't check\". It no longer looks as if you weren't connected.\n- The line under it is a full sentence now.\n\nThe new way to ask is tested against the real NextDNS, but not yet on an iPhone. Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.",
+      "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.2.1/Loopway.ipa",
+      "size": 3533047
     }
   ],
   "news": []
