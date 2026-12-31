@@ -236,7 +236,7 @@ final class AppModel {
                 // The share sheet leaves a copy with us. It holds the key, so it goes at once.
                 if url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/") { try? FileManager.default.removeItem(at: url) }
             }
-            do { return .success(try Import.read(files)) } catch { return .failure(error) }
+            do throws(Import.Problem) { return .success(try Import.read(files)) } catch { return .failure(error) }
         }.value
         switch result {
         case nil: notice = .unreadable

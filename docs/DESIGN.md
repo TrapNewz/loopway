@@ -1,0 +1,86 @@
+# How Loopway works
+
+```mermaid
+flowchart LR
+  subgraph app[App]
+    ui[Screens] --> model[AppModel]
+    model --> keys[(Keychain)]
+  end
+  subgraph ext[VPN extension]
+    engine[Engine] --> adapter[WireGuardKit]
+    adapter --> go[wireguard-go + loopback]
+    engine --> copy[(own Keychain)]
+  end
+  model -- start options, messages --> engine
+  go <--> tun[iOS tunnel]
+  go <--> net[Mullvad server]
+```
+
+| Folder | What |
+|---|---|
+| `Core/` | Everything that can be decided without a phone: reading files, choosing servers, when to switch, routes, settings. Tested on Linux. |
+| `Tunnel/` | Go: the bridge to wireguard-go, and the loopback in `loopback/`. |
+| `Vendor/WireGuardKit/` | WireGuard's Swift code with a few [changes](../Vendor/WireGuardKit/CHANGES.md). |
+| `Extension/` | What iOS runs as the VPN. `Engine` connects the decisions of `Core` with the tunnel. |
+| `App/` | The screens. |
+| `Shared/` | Keychain, measuring, and how the two talk. Compiled into both. |
+
+## The loopback
+
+A sideloading tool wants to talk to its own iPhone as if it were a computer. It connects to `10.7.0.1`. That address has to come back to the phone, with the sender and the receiver swapped:
+
+```
+app       → 10.66.1.2 : 50000 → 10.7.0.1 : 62078     iOS puts it into the tunnel
+loopback  → 10.7.0.1  : 50000 → 10.66.1.2 : 62078    swapped, straight back to iOS
+service   → 10.66.1.2 : 62078 → 10.7.0.1 : 50000     the answer goes into the tunnel
+loopback  → 10.7.0.1  : 62078 → 10.66.1.2 : 50000    swapped again, the app has its answer
+```
+
+WireGuardKit gives the tunnel's file descriptor to Go, so Swift never sees packets. That's why this sits in Go: `loopback.Device` wraps the `tun.Device` before wireguard-go gets it.
+
+- **`Read`** looks at each packet. IPv4 for `10.7.0.1`: swap the addresses, write it back, and don't hand it on. Everything else passes unchanged. If a whole batch was for the loopback, it reads again, because wireguard-go expects at least one packet.
+- **Checksums** stay right. They are sums over both addresses, and a sum doesn't change when two parts trade places.
+- **`Write`** throws away packets from the VPN that claim to come from `10.7.0.1`.
+- **A lock** keeps the loopback's writes and WireGuard's apart.
+- A failed write loses that one packet. TCP repeats it. The VPN goes on.
+
+**Loopback only** uses the same wrapper with `loopback.Pump` instead of WireGuard. The only route is `10.7.0.1/32` and there is no DNS, so nothing else enters the tunnel. When the phone goes offline in the VPN mode, WireGuard stops and the pump takes over until the network is back.
+
+## The way of a start
+
+1. The app packs key, servers, settings and its newest measurements, and passes them as start options. No App Group and no shared Keychain, because signing the app again can break both.
+2. The extension keeps a copy in its own Keychain. When iOS starts it later without the app, it uses that.
+3. `Selection` picks up to eight near cities, by time zone. The extension measures them if the app didn't, and builds a queue of servers.
+4. The first one gets 8 seconds for its handshake. Then it's the next one's turn.
+
+iOS says "connected" as soon as the extension runs. The app shows "Connected" only after a real handshake.
+
+## Choosing and changing
+
+- **Measuring:** three pings each, four cities at a time, the middle value counts. The sockets are bound to Wi-Fi or mobile data, so they don't go through the tunnel. If ping gets no answer, the time a TCP connection to port 443 takes.
+- **In a city:** servers that are online first, then the highest speed in Mullvad's list, then spread at random by a number each installation makes once.
+- **Changing the city** breaks open connections. So `SwitchRule` wants at least 15 ms *and* 25 % less, three rounds in a row for the same city, 10 minutes after the last change, and 60 ms less while a lot is being loaded.
+- **A dead server:** `HealthRule` looks for data that gets no answer for 25 seconds, or keys older than 190 seconds. A quiet tunnel is not a dead one, because servers don't answer keepalives.
+- Rounds: 5 seconds after a change of network, then every 10 minutes, or every 40 seconds while a change looks likely.
+
+While the extension looks for another server, its routes stay. Traffic waits instead of going around the VPN.
+
+## Routes
+
+| Mode | Into the tunnel | Around it |
+|---|---|---|
+| VPN and loopback | everything, plus `10.7.0.1/32` and the DNS servers | home networks, if allowed |
+| VPN only | everything, plus the DNS servers | home networks, if allowed |
+| Loopback only | `10.7.0.1/32` | everything else |
+
+`10.7.0.1` and Mullvad's DNS lie in ranges that count as home networks. They have their own routes, and the most exact route wins.
+
+## Memory
+
+iOS ends a packet tunnel at about 50 MB. wireguard-go uses its small buffers on iOS, Go gets a soft limit of 24 MB, there is one tunnel at a time, and debug builds write the use into the log every minute.
+
+## Signing
+
+Signing apps can change the bundle ID. So the app looks up the extension's ID in its own `PlugIns` folder. It also reads `embedded.mobileprovision`, and explains it when Network Extensions are missing.
+
+The IPA has an ad-hoc signature, which is nobody's. It is there to carry the entitlements, and `tools/check-ipa.sh` checks them in every build.

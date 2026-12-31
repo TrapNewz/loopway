@@ -120,7 +120,8 @@ private struct Growing: ViewModifier, Animatable {
     var paper: Color
     var page: Color
 
-    var animatableData: Double {
+    // SwiftUI may work this out away from the main thread.
+    nonisolated var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/TrapNewz/Loopway/security/advisories/new
+    about: Please report it privately.
+  - name: Mullvad account or servers
+    url: https://mullvad.net/en/help
+    about: Loopway isn't made by Mullvad and can't help with accounts.
