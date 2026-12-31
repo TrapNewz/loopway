@@ -177,7 +177,7 @@ public struct NetworkPlan: Equatable, Sendable {
         let isIn = { (address: String, networks: [IPRange]) in networks.contains { $0.contains(address) } }
         // `10.8.0.2/24` also says who else is there. The most exact route wins, so it comes back in.
         let around = IPRange.merged(own.filter { $0.length < ($0.isIPv6 ? 128 : 32) })
-        for network in around where isWhole && isIn(network.address, excluded) && !included.contains(network) { included.append(network) }
+        for network in around where isIn(network.address, excluded) && !included.contains(network) { included.append(network) }
 
         // Who answers in the VPN. With the loopback on, its address is the phone itself.
         var usual = identity.dns.filter { IPRange($0) != nil && !$0.contains("/") && !(hasLoopback && $0 == Self.loopback) }
@@ -189,11 +189,11 @@ public struct NetworkPlan: Equatable, Sendable {
             if usual.isEmpty { usual = KnownDNS.quad9.addresses.filter(speaks) }
         }
         // A DNS server of the user's own at home is only reachable there. The VPN's own has an
-        // address like those at home, but isn't one of them.
+        // address like those at home, but isn't one of them, and neither are its neighbours.
         var typed: [String] = []
         if settings.dns.isOverriding, case .typed(let server) = settings.dns.chosen { typed = server.addresses }
         let isHome = { (address: String) in
-            settings.allowsLocalNetwork && typed.contains(address) && !usual.contains(address) && isIn(address, Self.ranges(Self.local))
+            settings.allowsLocalNetwork && typed.contains(address) && !usual.contains(address) && !isIn(address, around) && isIn(address, Self.ranges(Self.local))
         }
         // Without an address of that kind in the tunnel, such lookups would go nowhere.
         let plan = settings.dns.plan(usual: usual, hasFilters: identity.hasFilters && hasIPv4) { !isWhole || isHome($0) || speaks($0) }
@@ -209,7 +209,7 @@ public struct NetworkPlan: Equatable, Sendable {
         for address in needed {
             guard let route = IPRange(address) else { continue }
             if !isIn(address, carried) { carried.append(route) }
-            if !included.contains(route), isWhole || !isIn(address, included) { included.append(route) }
+            if !included.contains(route), isWhole || !isIn(address, included) || isIn(address, excluded) { included.append(route) }
         }
         // A phone that is called like this itself needs no way there.
         if hasLoopback, !own.contains(where: { $0.address == Self.loopback }), let route = IPRange(Self.loopback), !included.contains(route) {
