@@ -117,7 +117,7 @@ final class NextDNSModel {
     func choose(profile new: String) {
         guard new != profile, NextDNS.Resolver(profile: new) != nil else { return }
         stopLoading()
-        log.clear()
+        log.drop()
         keep(new)
         // Numbers of another profile would be wrong here, also for a moment.
         withAnimation(Motion.spatial) { (dashboard, loadedAt, problem) = (nil, nil, nil) }

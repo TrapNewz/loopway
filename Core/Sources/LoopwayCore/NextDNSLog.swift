@@ -126,10 +126,14 @@ extension NextDNS {
             return Lookup(date: date, domain: Self.text(domain), verdict: verdict, reasons: Array(reasons.prefix(5)), device: name)
         }
 
-        /// Short, on one line, and not empty.
+        /// Short, on one line, and not empty. Whoever gets a device to look something up chooses the
+        /// name, so nothing in it may turn the letters around or pile up on one of them.
         private static func text(_ found: Maybe<String>?) -> String? {
-            let text = found?.value?.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(300)
-            return text.flatMap { $0.isEmpty ? nil : String($0) }
+            guard let found = found?.value else { return nil }
+            var plain = String.UnicodeScalarView()
+            plain.append(contentsOf: found.unicodeScalars.filter { $0.properties.isWhitespace || !($0.properties.generalCategory == .control || $0.properties.isBidiControl) })
+            let text = String(plain).split(whereSeparator: \.isWhitespace).joined(separator: " ").unicodeScalars.prefix(300)
+            return text.isEmpty ? nil : String(text)
         }
     }
 

@@ -40,10 +40,14 @@ enum NextDNSClient {
         do {
             let (bytes, response) = try await session.bytes(for: request)
             guard let status = (response as? HTTPURLResponse)?.statusCode else { return .other("answer") }
-            guard status == 200 else {
+            // An error can come with status 200 as well, and so can the page of a Wi-Fi network.
+            guard status == 200, response.mimeType?.lowercased() == "text/event-stream" else {
                 var data = Data()
-                for try await byte in bytes where data.count < 1 << 16 { data.append(byte) }
-                return NextDNS.refusal(NextDNS.Answer(data: data, status: status)) ?? .other("HTTP \(status)")
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count >= 1 << 16 { break }
+                }
+                return NextDNS.refusal(NextDNS.Answer(data: data, status: status)) ?? .other("answer")
             }
             await opened()
             var reader = NextDNS.EventReader()
