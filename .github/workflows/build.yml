@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -139,7 +139,7 @@ jobs:
           tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
           ./tools/pictures.sh build/app/Debug-iphonesimulator/Loopway.app build/pictures ${{ matrix.mode }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: pictures-${{ matrix.mode }}
           path: build/pictures
