@@ -13,18 +13,72 @@ public struct Place: Hashable, Sendable {
         (self.code, self.english, self.french, self.region) = (code, english, french, region)
         (self.latitude, self.longitude) = (latitude, longitude)
     }
+
+    /// One line of the table. A `?` marks a name that is also a word: see `PlaceReader`.
+    fileprivate init(_ row: Substring, isCountry: Bool) {
+        let parts = row.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingPrefix("?") }
+        let numbers = parts.dropFirst(isCountry ? 3 : 4).prefix(2).compactMap { Double($0) }
+        let code = isCountry ? "\(parts[0])-\(Server.unknownCity)" : String(parts[0])
+        self.init(code, String(parts[1]), String(parts[2]), isCountry ? "" : String(parts[3]), numbers[0], numbers[1])
+    }
+
+    public func name(french isFrench: Bool) -> String { isFrench ? french : english }
 }
 
+/// Cities and states.
+let placeTable: [Place] = cityText.split(separator: "\n").map { Place($0, isCountry: false) }
+
 public enum Places {
-    private static let all = Dictionary(uniqueKeysWithValues: placeTable.map { ($0.code, $0) })
+    private static let cities = Dictionary(uniqueKeysWithValues: placeTable.map { ($0.code, $0) })
+    /// By their two letters. Each lies where its servers most likely are.
+    private static let countries = Dictionary(
+        uniqueKeysWithValues: countryText.split(separator: "\n").map { ($0.prefix(2).description, Place($0, isCountry: true)) })
+    private static let byCountry = Dictionary(grouping: placeTable) { String($0.code.prefix(2)) }
 
-    public static func place(_ city: String) -> Place? { all[city] }
+    /// A city, a state, or a country for `ca-xxx`.
+    public static func place(_ city: String) -> Place? { cities[city] ?? (isCountryOnly(city) ? countries[String(city.prefix(2))] : nil) }
 
-    /// A city Mullvad opened after this version was made is called by its code.
+    public static func country(_ code: String) -> Place? { countries[code] }
+
+    // MARK: How much is known
+
+    /// `ca-xxx`: only the country can be told.
+    public static func isCountryOnly(_ city: String) -> Bool { city.hasSuffix("-\(Server.unknownCity)") && city.count == 6 }
+
+    /// `zz-…`: nobody knows where it is.
+    public static func isUnknown(_ city: String) -> Bool { city.hasPrefix("\(Server.unknownPlace)-") || city == Server.unknownPlace }
+
+    /// Whether it is in the table, so that "near" and "far" mean something.
+    public static func isKnown(_ city: String) -> Bool { cities[city] != nil }
+
+    /// `us-xca` is California: which city there isn't known.
+    static func isState(_ city: String) -> Bool { city.dropFirst(3).first == "x" && !isCountryOnly(city) && !isUnknown(city) }
+
+    // MARK: Names
+
+    /// `ca-mtr` is Montreal, `ca-xxx` is Canada. A city that was opened after this version was made
+    /// is called by its code, and an unknown place by the name of its server.
     public static func name(_ city: String, french: Bool = false) -> String {
-        guard let place = all[city] else { return city.split(separator: "-").last.map { $0.uppercased() } ?? city }
-        return french ? place.french : place.english
+        if let place = place(city) { return place.name(french: french) }
+        if isUnknown(city) { return String(city.dropFirst(3)) }
+        return city.split(separator: "-").last.map { $0.uppercased() } ?? city
     }
+
+    /// Where a server is, or what it is called if nobody knows.
+    public static func name(of server: Server, french: Bool = false) -> String {
+        isUnknown(server.city) ? server.number : name(server.city, french: french)
+    }
+
+    /// The state of a city in full, in the countries where one says it: "CA" could be California
+    /// or Canada.
+    public static func region(_ city: String, french: Bool = false) -> String? {
+        guard let short = cities[city]?.region, !short.isEmpty else { return nil }
+        // `la` isn't read as Louisiana, because most people mean Los Angeles.
+        let state = states["\(city.prefix(2)) \(short.lowercased())"].flatMap { cities[$0] } ?? (short == "LA" ? cities["us-xla"] : nil)
+        return state?.name(french: french) ?? short
+    }
+
+    // MARK: Near and far
 
     /// Kilometres as the crow flies.
     public static func distance(_ a: (Double, Double), _ b: (Double, Double)) -> Double {
@@ -36,22 +90,76 @@ public enum Places {
     }
 
     /// Worked out here. Asking iOS for the name of a place would send the place to Apple.
+    /// Only from those whose city or state is known: a country is too large to be near.
     public static func nearest(_ position: Position, among cities: some Sequence<String>) -> String? {
         let here = (position.latitude, position.longitude)
-        return cities.compactMap { all[$0] }
+        return cities.compactMap { Self.cities[$0] }
             .map { (distance(here, ($0.latitude, $0.longitude)), $0.code) }
             .min { $0 < $1 }?.1
     }
 
+    /// How far a city is, and how near it could be. That is only different where no more than the
+    /// country is known. Nothing for a place that nobody knows.
+    static func distances(from here: (Double, Double), to city: String) -> (likely: Double, least: Double)? {
+        if let place = cities[city] {
+            let distance = distance(here, (place.latitude, place.longitude))
+            return (distance, distance)
+        }
+        let code = String(city.prefix(2))
+        guard !isUnknown(city), let country = countries[code] else { return nil }
+        let main = distance(here, (country.latitude, country.longitude))
+        let others = byCountry[code, default: []].map { distance(here, ($0.latitude, $0.longitude)) }
+        // It isn't as sure as a city that is the same way off.
+        return (main + 500, min(main, others.min() ?? main))
+    }
+
+    // MARK: For reading names
+
+    struct Row {
+        var code: String
+        /// With a `?` in front if it is also a word.
+        var names: [String]
+    }
+
+    static let cityRows = cityText.split(separator: "\n").map { row($0, others: 6) }
+    static let countryRows = countryText.split(separator: "\n").map { row($0, others: 6) }
+
+    private static func row(_ text: Substring, others: Int) -> Row {
+        let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        return Row(code: parts[0], names: [parts[1], parts[2]] + parts[others].split(separator: ",").map(String.init))
+    }
+
+    /// `us ca` is `us-xca`.
+    static let states = Dictionary(
+        uniqueKeysWithValues: stateText.split(separator: "\n").map { ($0.dropLast(7).description, $0.suffix(6).description) })
+
+    /// The city, if a country has the same name as its main one: Singapore, Luxembourg.
+    static func wholeCountry(_ code: String) -> String? { whole[code] }
+    private static let whole: [String: String] = {
+        var whole: [String: String] = [:]
+        for row in countryText.split(separator: "\n") {
+            let parts = row.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            if let city = cities[parts[5]], city.english == parts[1] { whole[parts[0]] = city.code }
+        }
+        return whole
+    }()
+
     /// Roughly where the phone is, read from its time zone. No location permission is
     /// needed for that, and it only decides which cities are worth measuring.
     public static func rough(_ zone: TimeZone) -> (Double, Double) {
-        if let known = zones[zone.identifier] { return known }
+        if let known = zones[zone.identifier] ?? otherZones[zone.identifier] { return known }
         // 15 degrees an hour. North America and Europe are around 40 to 50 north.
         let hours = Double(zone.secondsFromGMT(for: Date(timeIntervalSince1970: 1_767_225_600))) / 3600
         let south = ["Australia/", "Antarctica/"].contains { zone.identifier.hasPrefix($0) }
         return (south ? -33 : 42, max(-180, min(180, hours * 15)))
     }
+
+    private static let otherZones: [String: (Double, Double)] = Dictionary(
+        uniqueKeysWithValues: zoneText.split(separator: "\n").compactMap { row in
+            let parts = row.split(separator: "|")
+            guard parts.count == 3, let latitude = Double(parts[1]), let longitude = Double(parts[2]) else { return nil }
+            return (String(parts[0]), (latitude, longitude))
+        })
 
     private static let zones: [String: (Double, Double)] = [
         "America/St_Johns": (47.6, -52.7), "America/Halifax": (44.6, -63.6), "America/Glace_Bay": (46.2, -60.0),

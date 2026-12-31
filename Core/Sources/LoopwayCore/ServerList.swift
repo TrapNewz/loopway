@@ -1,9 +1,15 @@
 import Foundation
 
 /// Mullvad's public list of servers. Optional: without it, choosing works with the
-/// imported files alone.
+/// imported files alone. Only their own servers are in there, so without one of those nobody
+/// asks for it.
 public enum ServerList {
     public static let address = "https://api.mullvad.net/www/relays/wireguard/"
+
+    /// Whether the list could say something about one of them.
+    public static func isNeeded(for servers: some Sequence<Server>) -> Bool {
+        servers.contains { $0.place == nil && ConfReader.serverName(in: $0.id) == $0.id }
+    }
 
     private struct Relay: Decodable {
         var hostname: String

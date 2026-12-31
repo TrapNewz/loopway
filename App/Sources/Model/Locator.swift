@@ -20,6 +20,8 @@ enum LocatorPermission: Equatable { case unasked, allowed, denied }
 final class Locator: NSObject, Locating {
     /// iOS doesn't always say that it found nothing.
     private static let longestSearch = Duration.seconds(10)
+    /// iOS may hand out what it found before, even hours ago in another city.
+    private nonisolated static let oldest: TimeInterval = 3600
     /// Time to read the question. Without a limit nobody would notice if iOS never showed it.
     private static let longestQuestion = Duration.seconds(60)
 
@@ -99,7 +101,7 @@ final class Locator: NSObject, Locating {
 
     private nonisolated static func position(_ location: CLLocation) -> Position? {
         // Less than zero is iOS's way to say that it doesn't know.
-        guard location.horizontalAccuracy >= 0 else { return nil }
+        guard location.horizontalAccuracy >= 0, abs(location.timestamp.timeIntervalSinceNow) < oldest else { return nil }
         return Position(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude, at: .now)
     }
 }

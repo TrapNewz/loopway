@@ -125,6 +125,64 @@ private func position(_ latitude: Double, _ longitude: Double, age: TimeInterval
     }
 }
 
+@Suite struct PlaceNameTests {
+    @Test func inBothLanguages() {
+        #expect(Places.name("ca-xxx") == "Canada" && Places.name("de-xxx", french: true) == "Allemagne" && Places.name("us-xca", french: true) == "Californie")
+        #expect(Places.region("us-lax") == "California" && Places.region("us-lax", french: true) == "Californie" && Places.region("us-nyc") == "New York")
+        #expect(Places.region("us-sea") == "Washington" && Places.region("us-msy", french: true) == "Louisiane" && Places.region("ca-mtr") == nil)
+        // California is in the USA, not in California.
+        #expect(Places.region("us-xca") == nil && Places.country("us")?.name(french: true) == "États-Unis" && Places.country("zz") == nil)
+    }
+
+    @Test func aServerNobodyCanPlaceIsCalledByItsName() {
+        let server = { (place: String?, name: String?) in Server(id: "ca-mtr-wg-301", publicKey: "", host: "", port: 1, place: place, name: name) }
+        #expect(Places.name(of: server("zz", "Chez moi")) == "Chez moi" && Places.name(of: server("ch-xxx", "x"), french: true) == "Suisse")
+        #expect(Places.name(of: server(nil, nil)) == "Montreal" && Places.name("zz-chez-moi-1") == "chez-moi-1")
+    }
+
+    @Test func howMuchIsKnown() {
+        #expect(Places.isKnown("ca-mtr") && Places.isKnown("us-xca") && !Places.isKnown("ca-xxx") && !Places.isKnown("zz-xxx") && !Places.isKnown("ca-zzz"))
+        #expect(Places.isCountryOnly("ca-xxx") && !Places.isCountryOnly("zz-home-xxx") && !Places.isCountryOnly("ca-mtr"))
+        #expect(Places.isUnknown("zz-home") && !Places.isUnknown("ca-xxx"))
+    }
+
+    /// Codes saved by 0.1.0 and 0.2.x.
+    @Test func oldCodesStayWhereTheyWere() {
+        let old = "al-tia ar-bue at-vie au-adl au-bne au-mel au-per au-syd be-bru bg-sof br-for br-sao ca-mtr ca-tor ca-van ca-yyc ch-zrh cl-scl co-bog cy-nic cz-prg de-ber de-dus de-fra dk-cph ee-tll es-bcn es-mad es-vlc fi-hel fr-bod fr-mrs fr-par gb-glw gb-lon gb-mnc gr-ath hk-hkg hr-zag hu-bud id-jpu ie-dub il-tlv it-mil it-pmo jp-osa jp-tyo mx-qro my-kul ng-los nl-ams no-osl no-svg nz-akl pe-lim ph-mnl pl-waw pt-lis ro-buh rs-beg se-got se-mma se-sto sg-sin si-lju sk-bts th-bkk tr-ist ua-iev us-atl us-bos us-chi us-dal us-den us-det us-hou us-lax us-mia us-mkc us-nyc us-okc us-pdx us-phx us-qas us-rag us-sea us-sfo us-sjc us-slc us-txc us-uyk us-was za-jnb"
+        #expect(old.split(separator: " ").allSatisfy { Places.isKnown(String($0)) })
+        #expect(Places.place("us-qas")?.latitude == 39.0 && Places.place("us-qas")?.english == "Ashburn")
+    }
+
+    @Test func theTableIsWhole() {
+        #expect(Set(placeTable.map(\.code)).count == placeTable.count && placeTable.count > 400)
+        for place in placeTable {
+            #expect(place.code.count == 6 && !Places.isCountryOnly(place.code) && !place.english.isEmpty && !place.french.isEmpty && !place.english.contains("?"))
+            #expect(abs(place.latitude) <= 90 && abs(place.longitude) <= 180 && Places.country(String(place.code.prefix(2))) != nil)
+            // Not on the wrong side of the world: every city is in or near its country.
+            let country = Places.country(String(place.code.prefix(2)))!
+            #expect(Places.distance((place.latitude, place.longitude), (country.latitude, country.longitude)) < 8100, "\(place.code)")
+        }
+    }
+
+    /// Without a location, the time zone has to say which cities are worth measuring.
+    @Test func timeZonesAreInTheRightPart() {
+        let places = [
+            ("Africa/Nairobi", -1.3, 36.8), ("Africa/Cairo", 30.1, 31.3), ("Asia/Jakarta", -6.2, 106.8), ("America/Caracas", 10.5, -66.9), ("Asia/Seoul", 37.6, 127.0),
+            ("Asia/Calcutta", 21.0, 78.0), ("Europe/Kiev", 50.5, 30.5), ("Pacific/Fiji", -18.1, 178.4), ("America/Puerto_Rico", 18.4, -66.1), ("Europe/Belgrade", 44.8, 20.5),
+        ]
+        for (name, latitude, longitude) in places {
+            #expect(Places.distance(Places.rough(TimeZone(identifier: name)!), (latitude, longitude)) < 1200, "\(name)")
+        }
+        // Nobody lives there, but the phone may be set to it.
+        #expect(abs(Places.rough(TimeZone(secondsFromGMT: -18000)!).1 + 75) < 1)
+    }
+
+    @Test func aCountryIsNeverTheNearest() {
+        #expect(Places.nearest(position(45.6, -73.7), among: ["ca-xxx", "us-nyc", "zz-home"]) == "us-nyc")
+        #expect(Places.nearest(position(45.6, -73.7), among: ["ca-xxx", "zz-home"]) == nil)
+    }
+}
+
 @Suite struct WhyTests {
     private let servers = Made.servers("us-lax", "us-sjc", "ca-mtr")
     private func selection(_ position: Position? = nil) -> Selection {

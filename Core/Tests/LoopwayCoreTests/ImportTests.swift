@@ -112,7 +112,7 @@ import Testing
     func findsTheName(_ file: String, _ id: String) { #expect(ConfReader.serverName(in: file) == id) }
 
     @Test(arguments: ["home.conf", "xca-mtr-wg-301.conf", "ca-mtr-wg-.conf", "ca-mtr-wg-12345.conf", "", "ça-mtr-wg-1"])
-    func refusesOtherNames(_ file: String) { #expect(ConfReader.serverName(in: file) == nil) }
+    func otherNamesAreNotLikeThat(_ file: String) { #expect(ConfReader.serverName(in: file) == nil) }
 
     @Test func saysWhatIsWrong() {
         let good = Made.conf()
@@ -123,9 +123,9 @@ import Testing
             (good.replacingOccurrences(of: "Address", with: "Adress"), .noAddress),
             (good.replacingOccurrences(of: "10.99.1.2/32", with: "10.99.1.2/33"), .badAddress),
             (good.replacingOccurrences(of: "10.99.1.2/32", with: "10.99.1.256"), .badAddress),
-            (good.replacingOccurrences(of: "[Peer]", with: "[Pear]"), .noServer), (good + "\n" + good, .noServer),
+            (good.replacingOccurrences(of: "[Peer]", with: "[Pear]"), .noServer), (good + "\n" + good, .severalServers),
             (Made.conf(endpoint: "192.0.2.1"), .badServer), (Made.conf(endpoint: "192.0.2.1:0"), .badServer),
-            (Made.conf(endpoint: "192.0.2.1:70000"), .badServer), (Made.conf(endpoint: "evil.example:51820"), .badServer),
+            (Made.conf(endpoint: "192.0.2.1:70000"), .badServer), (Made.conf(endpoint: "nowhere:51820"), .badServer),
             (Made.conf(endpoint: "2001:db8::1:51820"), .badServer), (Made.conf(endpoint: "[192.0.2.1]:51820"), .badServer),
             (good.replacingOccurrences(of: Made.key("s"), with: "short"), .badServer),
         ]
@@ -133,7 +133,6 @@ import Testing
             #expect(throws: problem) { try read(text) }
         }
         #expect(throws: ConfReader.Problem.notText) { try ConfReader.read(name: "ca-mtr-wg-301.conf", data: Data([0xFF, 0xFE, 0x00])) }
-        #expect(throws: ConfReader.Problem.unknownName) { try read(good, name: "home.conf") }
     }
 
     @Test func neverRunsAnything() throws {
