@@ -19,6 +19,11 @@ public struct Selection: Sendable {
     public struct Candidate: Hashable, Sendable {
         public var server: Server
         public var reason: Reason
+
+        public init(server: Server, reason: Reason) {
+            self.server = server
+            self.reason = reason
+        }
     }
 
     /// More would take longer than it helps.

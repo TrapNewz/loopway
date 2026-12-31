@@ -1,0 +1,366 @@
+import Foundation
+import LoopwayCore
+import Network
+import SwiftUI
+
+@MainActor @Observable
+final class AppModel {
+    /// What the screens show.
+    enum Phase { case off, connecting, waiting, connected }
+
+    let look = Look()
+    private let shelf = Shelf()
+    private let tunnel: any Tunnel
+
+    private(set) var imported: Import?
+    private(set) var facts: [String: ServerFacts] = [:]
+    private var factsDate: Date?
+    /// The same servers, sorted into cities once instead of at every look.
+    private(set) var cities: [City] = []
+
+    private(set) var phase = Phase.off
+    private(set) var status: Status?
+    private(set) var isInstalled = false
+    private(set) var latencies: [String: Double] = [:]
+    private var measured = Date.distantPast
+    private(set) var isMeasuring = false
+    private(set) var log: [LogLine] = []
+
+    var trouble: Trouble?
+    /// The result of an import, good or bad.
+    var notice: Notice?
+    /// Counts up when something was imported, so that the start can go on.
+    private(set) var imports = 0
+
+    var hasStarted: Bool { didSet { shelf.save(hasStarted, "started") } }
+    private(set) var choice: Choice
+    private(set) var settings: TunnelSettings
+    private(set) var auto: AutoConnect
+    private(set) var favourites: [String]
+    private(set) var language: Words.Language
+    private var seed: UInt64
+
+    struct City: Identifiable, Equatable {
+        var id: String
+        var country: String
+        var servers: [Server]
+    }
+
+    enum Notice: Equatable {
+        case imported(servers: Int, skipped: Int)
+        case failed(Import.Problem)
+        case unreadable
+    }
+
+    init() {
+        choice = Choice(text: shelf.load("choice", "")) ?? .smart
+        settings = shelf.load("settings", TunnelSettings())
+        auto = shelf.load("auto", AutoConnect())
+        favourites = shelf.load("favourites", [])
+        hasStarted = shelf.load("started", false)
+        seed = shelf.load("seed", UInt64.random(in: 1...UInt64.max))
+        language = Words.Language(rawValue: shelf.load("language", "")) ?? .system
+        Words.use(language)
+        #if targetEnvironment(simulator)
+            tunnel = DemoTunnel()
+        #else
+            tunnel = RealTunnel()
+        #endif
+        shelf.save(seed, "seed")
+        if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
+        tunnel.changed = { [weak self] in self?.tunnelChanged() }
+        #if targetEnvironment(simulator)
+            pose()
+        #endif
+    }
+
+    // MARK: Life
+
+    /// Runs as long as the app is in front.
+    func live() async {
+        await tunnel.load()
+        if phase == .off { await measure() }
+        await refreshFacts()
+        while !Task.isCancelled {
+            await look(atLog: false)
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func tunnelChanged() {
+        isInstalled = tunnel.isInstalled
+        Task { await look(atLog: false) }
+    }
+
+    private var wasStarting = false
+
+    /// Asks the tunnel how it is. iOS only knows whether the extension runs, which is not the
+    /// same as being connected.
+    private func look(atLog: Bool) async {
+        let state = tunnel.state
+        var answer: Status?
+        if state == .on || state == .starting, case .status(let status) = await tunnel.send(.status) { answer = status }
+        let new: Phase
+        switch state {
+        case .off, .stopping: new = .off
+        case .starting: new = .connecting
+        case .on:
+            switch answer?.phase {
+            case .connected: new = .connected
+            case .offline: new = .waiting
+            default: new = .connecting
+            }
+        }
+        if let answer, !answer.latencies.isEmpty { latencies.merge(answer.latencies) { _, new in new } }
+        if new != phase || answer != status {
+            withAnimation(new == phase ? Motion.spatial : Motion.slow) { (phase, status) = (new, answer) }
+        }
+        // It wanted to start and didn't.
+        if state == .starting || state == .on { wasStarting = state == .starting } else if wasStarting, state == .off {
+            wasStarting = false
+            if let problem = await tunnel.lastProblem() { trouble = .other(problem) }
+        }
+        if atLog, case .log(let lines) = await tunnel.send(.log(after: log.last?.id ?? 0)), !lines.isEmpty {
+            log = Array((log + lines).suffix(400))
+        }
+    }
+
+    func followLog() async {
+        log = []
+        while !Task.isCancelled {
+            await look(atLog: true)
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    // MARK: Connecting
+
+    var canConnect: Bool { imported != nil || !settings.mode.hasVPN }
+
+    private var payload: Payload {
+        // Numbers from another place would choose the wrong city.
+        let fresh = Date.now.timeIntervalSince(measured) < 120 ? latencies : [:]
+        return Payload(
+            identity: imported?.identity, servers: imported?.servers ?? [], facts: facts, settings: settings, choice: choice,
+            latencies: fresh, seed: seed)
+    }
+
+    func toggle() {
+        Task { if phase == .off { await connect() } else { await tunnel.stop() } }
+    }
+
+    func connect() async {
+        guard canConnect else { return }
+        withAnimation(Motion.slow) { phase = .connecting }
+        do { try await tunnel.start(payload, auto) } catch {
+            withAnimation(Motion.slow) { phase = .off }
+            trouble = error as? Trouble ?? .other(error.localizedDescription)
+        }
+    }
+
+    /// The question iOS asks once.
+    func allow() async {
+        do { try await tunnel.install(settings, auto) } catch {
+            trouble = error as? Trouble ?? .other(error.localizedDescription)
+        }
+    }
+
+    func choose(_ new: Choice) {
+        withAnimation(Motion.spatial) { choice = new }
+        shelf.save(new.text, "choice")
+        pass()
+    }
+
+    func change(_ work: (inout TunnelSettings) -> Void) {
+        let old = settings
+        withAnimation(Motion.spatial) { work(&settings) }
+        guard settings != old else { return }
+        shelf.save(settings, "settings")
+        // These belong to the VPN as iOS keeps it, not to the running tunnel.
+        let isDeeper = old.blocksWithoutVPN != settings.blocksWithoutVPN || old.allowsLocalNetwork != settings.allowsLocalNetwork || old.mode.hasVPN != settings.mode.hasVPN
+        if isDeeper, isInstalled { saveVPN() }
+        pass()
+    }
+
+    func change(_ work: (inout AutoConnect) -> Void) {
+        let old = auto
+        withAnimation(Motion.spatial) { work(&auto) }
+        guard auto != old else { return }
+        shelf.save(auto, "auto")
+        if isInstalled { saveVPN() }
+    }
+
+    private func saveVPN() {
+        Task { do { try await tunnel.install(settings, auto) } catch { trouble = error as? Trouble } }
+    }
+
+    /// Tells the running tunnel. Also saves its copy, for the next time iOS starts it.
+    private func pass() {
+        guard phase != .off else { return }
+        let payload = payload
+        Task {
+            _ = await tunnel.send(.apply(payload))
+            await look(atLog: false)
+        }
+    }
+
+    // MARK: Servers
+
+    func isFavourite(_ choice: Choice) -> Bool { favourites.contains(choice.text) }
+
+    func toggleFavourite(_ choice: Choice) {
+        withAnimation(Motion.spatial) {
+            if let place = favourites.firstIndex(of: choice.text) { favourites.remove(at: place) } else { favourites.append(choice.text) }
+        }
+        shelf.save(favourites, "favourites")
+    }
+
+    private func take(_ what: Import, _ facts: [String: ServerFacts], _ date: Date?) {
+        (imported, self.facts, factsDate) = (what, facts, date)
+        cities = Dictionary(grouping: what.servers, by: \.city)
+            .map { City(id: $0.key, country: String($0.key.prefix(2)), servers: $0.value) }
+            .sorted { $0.id < $1.id }
+    }
+
+    func add(_ urls: [URL]) async {
+        // Read and unpacked away from the screen.
+        let result = await Task.detached { () -> Result<Import, Import.Problem>? in
+            var files: [(name: String, data: Data)] = []
+            for url in urls.prefix(1000) {
+                let isOpen = url.startAccessingSecurityScopedResource()
+                defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32 << 20,
+                    let data = try? Data(contentsOf: url)
+                else { return nil }
+                files.append((url.lastPathComponent, data))
+                // The share sheet leaves a copy with us. It holds the key, so it goes at once.
+                if url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/") { try? FileManager.default.removeItem(at: url) }
+            }
+            do { return .success(try Import.read(files)) } catch { return .failure(error) }
+        }.value
+        switch result {
+        case nil: notice = .unreadable
+        case .failure(let problem): notice = .failed(problem)
+        case .success(let new): keep(new)
+        }
+    }
+
+    private func keep(_ new: Import) {
+        let all = new.added(to: imported)
+        do { try shelf.save(all, facts: facts, date: factsDate) } catch {
+            trouble = error as? Trouble ?? .other(error.localizedDescription)
+            return
+        }
+        withAnimation(Motion.spatial) { take(all, facts, factsDate) }
+        // A choice that no longer exists would never connect.
+        if Selection(servers: all.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
+        notice = .imported(servers: all.servers.count, skipped: new.skipped)
+        imports += 1
+        pass()
+        Task {
+            await refreshFacts()
+            await measure()
+        }
+    }
+
+    /// Times for the cities people are likely to want. While connected, the tunnel measures
+    /// by itself: what the app sends would go through it.
+    func measure() async {
+        guard let imported, settings.mode.hasVPN, !isMeasuring else { return }
+        guard phase == .off else {
+            _ = await tunnel.send(.measure)
+            return
+        }
+        guard Date.now.timeIntervalSince(measured) > 60 else { return }
+        #if targetEnvironment(simulator)
+            measured = .now
+            withAnimation(Motion.spatial) { latencies = Demo.latencies }
+        #else
+            isMeasuring = true
+            defer { isMeasuring = false }
+            let selection = Selection(servers: imported.servers, facts: facts)
+            var codes = selection.cities(for: choice)
+            for code in [Choice.smart, .country("ca"), .country("us")].flatMap(selection.cities) where !codes.contains(code) { codes.append(code) }
+            let targets = codes.compactMap { city in selection.probe(for: city).map { Probe.Target(city: city, host: $0.host) } }
+            let result = await Probe.measure(targets, over: nil)
+            guard phase == .off, !result.isEmpty else { return }
+            measured = .now
+            withAnimation(Motion.spatial) { latencies = result }
+        #endif
+    }
+
+    /// Mullvad's public list, at most twice a day. Nothing about the user is in the request.
+    private func refreshFacts() async {
+        guard let imported, settings.mode.hasVPN, Date.now.timeIntervalSince(factsDate ?? .distantPast) > 43200 else { return }
+        #if !targetEnvironment(simulator)
+            let quiet = URLSessionConfiguration.ephemeral
+            quiet.httpCookieStorage = nil
+            quiet.timeoutIntervalForRequest = 15
+            guard let (data, response) = try? await URLSession(configuration: quiet).data(from: URL(string: ServerList.address)!),
+                (response as? HTTPURLResponse)?.statusCode == 200, let new = ServerList.read(data)
+            else { return }
+            (facts, factsDate) = (new, .now)
+            try? shelf.save(imported, facts: facts, date: factsDate)
+        #endif
+    }
+
+    // MARK: Other
+
+    func speak(_ new: Words.Language) {
+        language = new
+        shelf.save(new.rawValue, "language")
+        Words.use(new)
+    }
+
+    func deleteAll() async {
+        do {
+            try await tunnel.remove()
+            try shelf.deleteAll()
+        } catch {
+            // Saying "deleted" when it isn't would be the worst answer.
+            trouble = error as? Trouble ?? .other(error.localizedDescription)
+            return
+        }
+        withAnimation(Motion.slow) {
+            (imported, facts, factsDate, cities, latencies, log) = (nil, [:], nil, [], [:], [])
+            (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
+            (measured, hasStarted) = (.distantPast, false)
+        }
+    }
+
+    #if targetEnvironment(simulator)
+        /// For pictures: `-state connected -mode dark -language fr -color rose`.
+        private func pose() {
+            let wanted = UserDefaults.standard
+            if let mode = wanted.string(forKey: "mode").flatMap(Look.Mode.init) { look.mode = mode }
+            if let color = wanted.string(forKey: "color").flatMap(ColorChoice.init) { look.color = color }
+            if let language = wanted.string(forKey: "language").flatMap(Words.Language.init) { speak(language) }
+            look.isBlack = wanted.bool(forKey: "black")
+            guard let state = wanted.string(forKey: "state"), let demo = tunnel as? DemoTunnel else { return }
+            (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:us-lax-wg-002"], AutoConnect())
+            if state == "welcome" {
+                (imported, cities, hasStarted) = (nil, [], false)
+                return
+            }
+            take(Demo.made, Demo.facts, .now)
+            hasStarted = state != "step2" && state != "step3"
+            (latencies, measured) = (Demo.latencies, .now)
+            switch state {
+            case "step3": Task { try? await demo.install(settings, auto) }
+            case "connecting":
+                demo.isStuck = true
+                demo.begin(payload, since: .now)
+            case "connected": demo.begin(payload, since: .now.addingTimeInterval(-4322))
+            case "loopback":
+                settings.mode = .loopbackOnly
+                demo.begin(payload, since: .now.addingTimeInterval(-752))
+            case "noEntitlement": trouble = .noEntitlement
+            case "noExtension": trouble = .noExtension
+            default: break
+            }
+        }
+
+        /// What a file picker would bring, for trying the start in the simulator.
+        func addDemo() { keep(Demo.made) }
+    #endif
+}

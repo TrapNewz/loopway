@@ -1,0 +1,72 @@
+#!/bin/bash
+# Takes pictures of every screen in a simulator: tools/pictures.sh <Loopway.app> <folder> <light|dark>
+# English in both, French in both. Everything on them is made up, see DemoTunnel.swift.
+set -euo pipefail
+app=$1 out=$2 mode=$3
+id=com.trapnewz.loopway
+mkdir -p "$out"
+
+phone=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+phones = [d for r, devices in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in devices if "iPhone" in d["name"]]
+print(([d for d in phones if "Pro Max" in d["name"]] or phones)[-1]["udid"])')
+xcrun simctl boot "$phone" || true
+xcrun simctl bootstatus "$phone" -b > /dev/null
+xcrun simctl status_bar "$phone" override --time 9:41 --batteryLevel 100 --cellularBars 4 || true
+xcrun simctl install "$phone" "$app"
+
+picture() { # name, seconds, arguments
+  local name=$1 wait=$2
+  shift 2
+  xcrun simctl terminate "$phone" $id 2> /dev/null || true
+  xcrun simctl launch "$phone" $id -mode "$mode" "$@" > /dev/null
+  sleep "$wait"
+  xcrun simctl io "$phone" screenshot "$out/$name.png" 2> /dev/null
+}
+
+# The very first start takes long on a new simulator.
+picture warm-up 20 -state off
+rm "$out/warm-up.png"
+for language in en fr; do
+  p() { local name=$1; shift; picture "$language-$name" 3 -language $language "$@"; }
+  p welcome-1 -state welcome
+  p welcome-2 -state step2
+  p welcome-3 -state step3
+  p home-off -state off
+  p home-connecting -state connecting
+  p home-connected -state connected
+  p home-loopback -state loopback
+  p servers -state connected -tab servers
+  p servers-canada -state off -tab servers -area ca
+  p servers-usa -state off -tab servers -area us
+  p servers-all -state off -tab servers -area all
+  p servers-search -state off -tab servers -search lond
+  p city -state connected -tab servers -page city:us-lax
+  p settings -state connected -tab settings
+  for page in mode blocking auto protection look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
+  p trouble-entitlement -state noEntitlement
+  p trouble-extension -state noExtension
+done
+
+# The other colours, black, large text and strong contrast.
+for color in sky fern iris rose honey mocha; do picture "color-$color" 3 -language en -state connected -color $color; done
+picture color-mocha-servers 3 -language en -state connected -color mocha -tab servers
+picture black 3 -language en -state off -black YES -tab settings
+xcrun simctl ui "$phone" content_size accessibility-large
+picture large-home 3 -language en -state connected
+picture large-servers 3 -language en -state connected -tab servers
+picture large-welcome 3 -language fr -state welcome
+xcrun simctl ui "$phone" content_size large
+xcrun simctl ui "$phone" increase_contrast enabled
+picture contrast 3 -language en -state connected -tab servers
+xcrun simctl ui "$phone" increase_contrast disabled
+
+# A crash leaves a report behind.
+reports=$(find ~/Library/Logs/DiagnosticReports -name 'Loopway*' 2> /dev/null || true)
+if [ -n "$reports" ]; then
+  cp $reports "$out/"
+  echo "The app crashed:"
+  head -c 6000 "$(echo "$reports" | head -1)"
+  exit 1
+fi
+ls "$out" | wc -l
