@@ -218,6 +218,11 @@ import Testing
         let other = try read("tun:\n  loopback-address: [198.51.100.1]\n")
         #expect(!other.asksForLoopback && other.left.contains(.init(.loopbacks)))
         #expect(try !read("tun:\n  enable: false\n  loopback-address: [10.7.0.1]\n").asksForLoopback)
+        // As text, twice the same, or something that is no address at all.
+        for (text, isOurs, others) in [("'10.7.0.1, 198.51.100.9'", true, 1), ("[10.7.0.1/32, 'fd00::1', 'fd00::1/128']", true, 1), ("[null, 10.7.0.1]", true, 0), ("10.7.0.0/24", false, 1), ("", false, 0), ("~", false, 0), ("{a: 10.7.0.1}", false, 0)] {
+            let found = try read("tun:\n  loopback-address: \(text)\n")
+            #expect(found.asksForLoopback == isOurs && found.left.first { $0.kind == .loopbacks }?.count ?? 0 == others, "\(text)")
+        }
         #expect(try !read("").asksForLoopback)
         // Together with what is there, only the new file counts.
         #expect(try !read("").added(to: all).asksForLoopback)

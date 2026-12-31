@@ -49,6 +49,9 @@ final class DNSWatch {
         state = .unknown
     }
 
+    /// A check comes in a moment. Until then nobody else has to begin one.
+    func expect() { state = .checking }
+
     #if targetEnvironment(simulator)
         /// For pictures.
         func pose(_ new: State) { state = new }
@@ -85,11 +88,12 @@ final class DNSWatch {
             guard asked == mine, !Task.isCancelled else { return }
             if let time {
                 if !worked { state = .works(milliseconds: time) }
-            } else if worked {
-                // One lookup can get lost. This asks more than once before it says so.
+            } else if worked || state == .unclear {
+                // One lookup can get lost. This asks more than once before it says so. And whose
+                // fault it is may be known now.
                 let found = await look()
                 guard asked == mine, !Task.isCancelled else { return }
-                if case .works = found {} else { state = found }
+                if case .works = found, worked {} else if found != state { state = found }
             }
         }
     }
