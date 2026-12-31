@@ -12,7 +12,7 @@ let package = Package(name: "probe", platforms: [.macOS(.v15)], dependencies: [.
     .executableTarget(name: "probe", dependencies: [.product(name: "LoopwayCore", package: "Core")]),
 ])
 SWIFT
-cp "$root/Shared/Probe.swift" "$root/Shared/Names.swift" "$folder/Sources/probe/"
+cp "$root/Shared/Probe.swift" "$root/Shared/HostNames.swift" "$folder/Sources/probe/"
 cat > "$folder/Sources/probe/main.swift" << 'SWIFT'
 import Foundation
 import LoopwayCore

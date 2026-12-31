@@ -84,7 +84,7 @@ actor Engine {
     private var address: String?
     /// Nobody knows where the server is, so nobody can answer.
     private var isLost = false
-    private var finding: Task<Names.Answer, Never>?
+    private var finding: Task<HostNames.Answer, Never>?
 
     init(backend: Backend, log: Log) {
         self.backend = backend
@@ -255,7 +255,7 @@ actor Engine {
         let identity = server.flatMap { source?.identity(for: $0) }
         return Wish(
             plan: NetworkPlan(settings: settings, identity: identity), hasLoopback: settings.mode.hasLoopback,
-            identity: identity, server: server, tries: tries, network: server.map { Names.isName($0.host) } == true ? networks : 0)
+            identity: identity, server: server, tries: tries, network: server.map { HostNames.isName($0.host) } == true ? networks : 0)
     }
 
     /// Lets the adapter run what is wished for. One change at a time, and each takes the wish
@@ -279,7 +279,7 @@ actor Engine {
         defer { change = nil }
         guard let wish, !isStopped else { throw CancellationError() }
         var new = wish.server?.host
-        if let server = wish.server, Names.isName(server.host) {
+        if let server = wish.server, HostNames.isName(server.host) {
             // Before anything changes: at the start the tunnel isn't there yet, and later the
             // server before it still works.
             new = await find(server)
@@ -321,7 +321,7 @@ actor Engine {
         let mine = Task { [bad = silent[server.host]] in
             var way = way
             if way == nil { way = await Probe.wayOut() }
-            return await Names.address(of: server.host, over: way, without: bad)
+            return await HostNames.address(of: server.host, over: way, without: bad)
         }
         finding = mine
         let answer = await mine.value
@@ -381,7 +381,7 @@ actor Engine {
         unanswered += 1
         if !isLost { log.add("\(old.server.id) doesn't answer", isError: true) }
         // An address that was looked up may be the wrong one of several, or an old one.
-        if let address, done?.server == old.server, Names.isName(old.server.host) { silent[old.server.host] = address }
+        if let address, done?.server == old.server, HostNames.isName(old.server.host) { silent[old.server.host] = address }
         latencies[old.server.city] = nil
         since = nil
         // Its city may still answer pings. Going back at once would only end here again. Another

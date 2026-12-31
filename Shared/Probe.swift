@@ -54,7 +54,7 @@ enum Probe {
 
     private static func time(_ name: String, _ interface: NWInterface?) async -> Double? {
         // Looked up before the clock starts.
-        guard case .address(let host) = await Names.address(of: name, over: interface, seconds: 1.5) else { return nil }
+        guard case .address(let host) = await HostNames.address(of: name, over: interface, seconds: 1.5) else { return nil }
         let index = interface?.index
         let ping = await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: self.ping(host, index: index)) }

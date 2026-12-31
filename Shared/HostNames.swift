@@ -8,7 +8,7 @@ import dnssd
 /// While the tunnel is up, iOS sends every lookup into it. The one for a new server would then
 /// wait for a connection that waits for this lookup. So the question goes out over Wi-Fi or mobile
 /// data directly, to the DNS server of that network.
-enum Names {
+enum HostNames {
     static func isName(_ host: String) -> Bool { IPRange(host) == nil }
 
     struct Found: Sendable {
@@ -73,13 +73,13 @@ enum Names {
 private final class Lookup: @unchecked Sendable {
     private let queue = DispatchQueue(label: "loopway.names")
     private var service: DNSServiceRef?
-    private var done: CheckedContinuation<Names.Found, Never>?
-    private var found = Names.Found()
+    private var done: CheckedContinuation<HostNames.Found, Never>?
+    private var found = HostNames.Found()
     /// How often the answer was "none", for one of the two kinds.
     private var refusals = 0
     private var isOver = false
 
-    func ask(_ name: String, over index: UInt32, seconds: Double) async -> Names.Found {
+    func ask(_ name: String, over index: UInt32, seconds: Double) async -> HostNames.Found {
         await withTaskCancellationHandler {
             await withCheckedContinuation { done in queue.async { self.begin(name, index, seconds, done) } }
         } onCancel: {
@@ -87,7 +87,7 @@ private final class Lookup: @unchecked Sendable {
         }
     }
 
-    private func begin(_ name: String, _ index: UInt32, _ seconds: Double, _ done: CheckedContinuation<Names.Found, Never>) {
+    private func begin(_ name: String, _ index: UInt32, _ seconds: Double, _ done: CheckedContinuation<HostNames.Found, Never>) {
         guard !isOver else { return done.resume(returning: found) }
         self.done = done
         // Who asks waits for `finish`, so this object is there as long as answers can come.
