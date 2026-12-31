@@ -35,8 +35,9 @@ asked = {language: read(language, "InfoPlist") for language in ("en", "fr")}
 problems += [f"only in one language, InfoPlist: {key}" for key in asked["en"].keys() ^ asked["fr"].keys()]
 problems += [f"straight apostrophe, InfoPlist: {key}" for one in asked.values() for key in one if "'" in one[key]]
 
-# The app names no VPN company. Services for DNS are fine, because one has to pick them.
-company = re.compile("mullvad|clash|nordvpn|protonvpn|expressvpn|surfshark|tailscale", re.I)
+# The app names no VPN company. Services for DNS are fine, because one has to pick them. "Clash
+# file" is what people call the format.
+company = re.compile("mullvad|(?<!fichier )(?<!fichiers )clash(?! files?\\b)|nordvpn|protonvpn|expressvpn|surfshark|tailscale", re.I)
 for one in (english, french, asked["en"], asked["fr"]):
     problems += [f"names a VPN company: {key}" for key in one if company.search(one[key])]
 
@@ -59,7 +60,7 @@ for start, names, end in [
     ("tab.", "home servers settings", ""), ("area.", "smart ca us all", ""), ("settings.", "mode location auto protection dns nextdns look files log about", ""),
     ("mode.", "vpnAndLoopback vpnOnly loopbackOnly", ""), ("mode.", "vpnAndLoopback vpnOnly loopbackOnly", ".text"), ("color.", "lagoon sky fern iris rose ember honey mocha", ""),
     ("look.", "system light dark", ""), ("language.", "system en fr", ""), ("welcome.", "bring allow connect", ".title"), ("welcome.", "bring allow connect", ".text"),
-    ("trouble.", "entitlement extension denied keychain start silent nobody other", ".title"), ("trouble.", "entitlement extension denied keychain start silent nobody other", ".text"), ("how.", "1 2 3 4", ""),
+    ("trouble.", "entitlement extension denied keychain start silent nobody other", ".title"), ("trouble.", "entitlement extension denied keychain start silent nobody other", ".text"), ("kind.", "wireGuard clash openVPN", ".title"), ("kind.", "wireGuard clash openVPN", ".text"), ("kind.wireGuard.", "1 2 3", ""), ("kind.clash.", "1 2 3", ""),
     ("blocking.", "ads trackers malware", ""), ("dns.", "cloudflare quad9 adguard google", ".text"), ("dns.way.", "https tls", ""), ("nextdns.range.", "day week month", ""),
 ]:
     problems += [f"missing: {start}{name}{end}" for name in names.split() if start + name + end not in english]

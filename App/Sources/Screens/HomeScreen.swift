@@ -4,6 +4,7 @@ import SwiftUI
 struct HomeScreen: View {
     var shared: Namespace.ID
     var openServers: () -> Void
+    var openFiles: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
     @Environment(\.insets) private var insets
@@ -53,7 +54,7 @@ struct HomeScreen: View {
 
     /// Where the phone is only matters while Loopway may choose the city.
     private var showsPlace: Bool {
-        guard model.settings.mode.hasVPN else { return false }
+        guard model.settings.mode.hasVPN, model.canConnect else { return false }
         return switch model.choice {
         case .smart, .country: true
         case .city, .server: false
@@ -74,7 +75,7 @@ struct HomeScreen: View {
 
     @ViewBuilder private var place: some View {
         if model.settings.mode.hasVPN {
-            Button(action: openServers) {
+            Button(action: model.canConnect ? openServers : openFiles) {
                 VStack(spacing: 6) {
                     Text(Sentences.place(model))
                         .font(.title1)
@@ -95,7 +96,7 @@ struct HomeScreen: View {
                 .frame(minHeight: 64)
             }
             .buttonStyle(Soft())
-            .accessibilityHint(t("home.place.hint"))
+            .accessibilityHint(t(model.canConnect ? "home.place.hint" : "home.files.hint"))
             .accessibilityIdentifier("place")
         } else {
             VStack(spacing: 6) {
@@ -299,22 +300,27 @@ private struct LoopbackSwitch: View {
 enum Sentences {
     /// Where it is connected, or what is chosen.
     static func place(_ model: AppModel) -> String {
-        if model.phase != .off, let id = model.status?.server { return Names.city(String(id.prefix(6))) }
-        return choice(model.choice)
+        // The VPN mode was chosen, but there is no file yet.
+        guard model.canConnect else { return t("files.none") }
+        if model.phase != .off, let id = model.status?.server { return model.server(id).map(Names.place) ?? id }
+        return choice(model.choice, model)
     }
 
-    static func choice(_ choice: Choice) -> String {
+    static func choice(_ choice: Choice, _ model: AppModel) -> String {
         switch choice {
         case .smart: t("choice.smart")
         case .country("ca"): t("choice.canada")
         case .country("us"): t("choice.usa")
         case .country(let code): t("choice.country", Names.country(code))
         case .city(let code): Names.city(code)
-        case .server(let id): id
+        case .server(let id): server(id, model)
         }
     }
 
+    static func server(_ id: String, _ model: AppModel) -> String { model.server(id).map(Names.server) ?? id }
+
     static func reason(_ model: AppModel) -> String? {
+        guard model.canConnect else { return t("home.files") }
         guard model.phase != .off, let status = model.status, let server = status.server, let reason = status.reason else {
             return model.phase == .off ? t("home.tap") : model.phase == .waiting ? t("home.waiting.text") : t("home.measuring")
         }
@@ -325,8 +331,9 @@ enum Sentences {
             let number = now ?? t("ms", milliseconds)
             return count > 1 ? t("reason.quickest", number, count) : number
         case .chosenCity, .chosenServer: return [now, t("reason.chosen")].compactMap(\.self).joined(separator: ", ")
-        case .nearest: return t("reason.nearest")
-        case .instead(let old): return [now, t("reason.instead", old == server ? "" : old)].compactMap(\.self).joined(separator: ", ")
+        // Of a server without a place nobody knows how near it is.
+        case .nearest: return t(model.server(server)?.country == Server.unknownPlace ? "reason.unmeasured" : "reason.nearest")
+        case .instead(let old): return [now, old == server ? nil : t("reason.instead", self.server(old, model))].compactMap(\.self).joined(separator: ", ")
         }
     }
 }

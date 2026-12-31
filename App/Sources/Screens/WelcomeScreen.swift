@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Three short steps: import, allow the VPN, connect.
 struct WelcomeScreen: View {
@@ -28,6 +27,9 @@ struct WelcomeScreen: View {
                     .multilineTextAlignment(.center)
                     .id(step)
                     .transition(Motion.isReduced ? .opacity : .asymmetric(insertion: .offset(x: 60).combined(with: .opacity), removal: .offset(x: -60).combined(with: .opacity)))
+                    if step == .bring, let result = model.result {
+                        ResultCard(report: Report(result, model)).id(model.told).padding(.top, 20).transition(.opacity)
+                    }
                     Spacer(minLength: 28)
                     buttons
                     steps.padding(.top, 8)
@@ -53,13 +55,20 @@ struct WelcomeScreen: View {
             Themed(look: model.look) {
                 ScrollView {
                     VStack(spacing: 12) {
-                        HowTo()
+                        Text(t("how.title"))
+                            .font(.title1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .accessibilityAddTraits(.isHeader)
+                        // What comes of it is said on the first step, so that has to be in sight.
+                        ImportKinds { isShowingHow = false }
+                        Note(t("files.key"))
                         Button(t("close")) { isShowingHow = false }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("closeHow")
                     }
                     .padding(20)
                     .padding(.top, 12)
                 }
-                .background(HowTo.ground)
+                .background { palette[.surface].ignoresSafeArea() }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -108,9 +117,17 @@ struct WelcomeScreen: View {
             case .bring:
                 ImportButton(words: t("import.choose"))
                 Button(t("welcome.how")) { isShowingHow = true }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("how")
-                Button(t("welcome.loopback")) { model.change { $0.mode = .loopbackOnly } }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justLoopback")
+                Button(t("welcome.loopback")) {
+                    model.result = nil
+                    model.change { $0.mode = .loopbackOnly }
+                }
+                .buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justLoopback")
             case .allow:
                 Button(t("welcome.allow.button")) { Task { await model.allow() } }.buttonStyle(MaterialButton(isWide: true)).accessibilityIdentifier("allow")
+                // Whoever took the other way by mistake can still turn around.
+                if model.imported == nil {
+                    Button(t("welcome.back")) { model.change { $0.mode = .vpnAndLoopback } }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("back")
+                }
             case .connect:
                 Button(t("welcome.later")) { withAnimation(Motion.slow) { model.hasStarted = true } }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("later")
             }
@@ -127,88 +144,5 @@ struct WelcomeScreen: View {
         .frame(minHeight: 44)
         // The title says it.
         .accessibilityHidden(true)
-    }
-}
-
-/// Opens the file picker. The same in the first launch and in Settings.
-struct ImportButton: View {
-    var words: String
-    @Environment(AppModel.self) private var model
-    @State private var isPicking = false
-
-    var body: some View {
-        Button {
-            #if targetEnvironment(simulator)
-                model.addDemo()
-            #else
-                isPicking = true
-            #endif
-        } label: { Label(words, systemImage: "folder.fill") }
-            .buttonStyle(MaterialButton(isWide: true))
-            .accessibilityIdentifier("import")
-            .fullScreenCover(isPresented: $isPicking) {
-                FilePicker { urls in
-                    isPicking = false
-                    // Closing the picker is no mistake, so nothing is said then.
-                    if !urls.isEmpty { Task { await model.add(urls) } }
-                }
-                .ignoresSafeArea()
-            }
-    }
-}
-
-/// Apple's picker, asked for a copy. SwiftUI's `fileImporter` opens the file where it lies, and
-/// apps that were signed again often have no right to that: the picker closes and nothing comes.
-/// The copy lies in the app's own folder and is deleted once it was read.
-private struct FilePicker: UIViewControllerRepresentable {
-    var done: ([URL]) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        // Everything can be tapped: iOS doesn't know `.conf` on every phone and would grey it
-        // out. The app says itself when a file is the wrong one.
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
-        picker.allowsMultipleSelection = true
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let done: ([URL]) -> Void
-
-        init(done: @escaping ([URL]) -> Void) { self.done = done }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(urls) }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done([]) }
-    }
-}
-
-/// How to get the zip from a VPN provider.
-struct HowTo: View {
-    @Environment(\.palette) private var palette
-
-    static var ground: some View { Ground() }
-
-    private struct Ground: View {
-        @Environment(\.palette) private var palette
-        var body: some View { palette[.surface].ignoresSafeArea() }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Heading(words: t("how.title"))
-            ForEach(1...4, id: \.self) { number in
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text("\(number)").font(.title2).foregroundStyle(palette[.primary]).frame(minWidth: 18)
-                    Text(t("how.\(number)")).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(18)
-                .card(number - 1, of: 4)
-            }
-            Text(t("how.note")).font(.label1).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(3).padding(8).padding(.top, 4)
-        }
     }
 }

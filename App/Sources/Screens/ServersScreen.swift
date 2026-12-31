@@ -4,6 +4,7 @@ import SwiftUI
 struct ServersScreen: View {
     var stage: Stage
     var shared: Namespace.ID
+    var openFiles: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
     @Environment(\.insets) private var insets
@@ -24,12 +25,16 @@ struct ServersScreen: View {
                         .padding(.top, insets.top + 28)
                         .accessibilityAddTraits(.isHeader)
                         .id("top")
-                    searchField.padding(.top, 12)
-                    if search.isEmpty {
-                        chips.padding(.top, 10)
-                        content
+                    if model.imported == nil {
+                        empty
                     } else {
-                        results
+                        searchField.padding(.top, 12)
+                        if words.isEmpty {
+                            chips.padding(.top, 10)
+                            content
+                        } else {
+                            results
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -74,29 +79,71 @@ struct ServersScreen: View {
 
     private var chips: some View {
         Flow {
-            ForEach(Area.allCases, id: \.self) { one in
-                Chip(words: t("area.\(one.rawValue)"), isOn: area == one) { withAnimation(Motion.spatial) { area = one } }
+            ForEach(areas, id: \.self) { one in
+                Chip(words: t("area.\(one.rawValue)"), isOn: here == one) { withAnimation(Motion.spatial) { area = one } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private var content: some View {
-        if model.imported == nil {
-            Text(t("servers.none")).foregroundStyle(palette[.onSurfaceVariant]).frame(maxWidth: .infinity, alignment: .leading).padding(8).padding(.top, 16)
-        } else {
-            switch area {
-            case .smart: smart
-            case .ca, .us:
-                let choice = Choice.country(area.rawValue)
-                ChoiceRow(choice: choice, place: 0, count: 1).padding(.top, 14)
-                cities(model.cities.filter { $0.country == area.rawValue }, heading: t("servers.cities"))
-            case .all:
-                ForEach(countries, id: \.self) { country in
-                    cities(model.cities.filter { $0.country == country }, heading: Names.country(country), country: country)
-                }
+    /// Without a file there is nothing to choose or to look for.
+    @ViewBuilder private var empty: some View {
+        Text(t("servers.none"))
+            .foregroundStyle(palette[.onSurfaceVariant])
+            .lineSpacing(3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .padding(.vertical, 12)
+        Button(t("servers.none.button"), action: openFiles).buttonStyle(MaterialButton(isWide: true)).accessibilityIdentifier("openFiles")
+    }
+
+    private var words: String { search.trimmingCharacters(in: .whitespaces) }
+
+    /// A country without a server could be chosen, but never connect.
+    private var areas: [Area] {
+        Area.allCases.filter { one in
+            switch one {
+            case .smart, .all: true
+            case .ca, .us: model.cities.contains { $0.country == one.rawValue }
             }
         }
+    }
+
+    /// The file with the servers of `area` may be gone since.
+    private var here: Area { areas.contains(area) ? area : .smart }
+
+    @ViewBuilder private var content: some View {
+        switch here {
+        case .smart: smart
+        case .ca, .us:
+            let choice = Choice.country(here.rawValue)
+            ChoiceRow(choice: choice, place: 0, count: 1).padding(.top, 14)
+            cities(model.cities.filter { $0.country == here.rawValue }, heading: t("servers.cities"))
+        case .all:
+            ForEach(countries, id: \.self) { country in
+                cities(model.cities.filter { $0.country == country }, heading: Names.country(country), country: country)
+            }
+            single(unplaced(model.unplaced), heading: t("servers.unplaced"))
+        }
+    }
+
+    /// Servers that aren't in a city: a tap chooses them. One after the other in the lazy list,
+    /// because there can be hundreds.
+    @ViewBuilder private func single(_ servers: [Server], heading: String, showsPlace: Bool = false) -> some View {
+        if !servers.isEmpty {
+            Heading(words: heading)
+            ForEach(servers.indexed, id: \.element.id) { place, server in
+                ServerRow(server: server, showsPlace: showsPlace, showsPing: true).card(place, of: servers.count).enters(place + 1)
+            }
+        }
+    }
+
+    /// Measured ones first, like the cities. The rest is sorted already.
+    private func unplaced(_ all: [AppModel.City]) -> [Server] {
+        let measured = all.filter { model.latencies[$0.id] != nil }
+        guard !measured.isEmpty else { return all.compactMap(\.servers.first) }
+        let first = measured.sorted { model.latencies[$0.id]! < model.latencies[$1.id]! }
+        return (first + all.filter { model.latencies[$0.id] == nil }).compactMap(\.servers.first)
     }
 
     @ViewBuilder private var smart: some View {
@@ -121,9 +168,24 @@ struct ServersScreen: View {
                 }
             }
         }
-        let quick = model.cities.filter { model.latencies[$0.id] != nil && !favourites.contains(.city($0.id)) }
+        let quick = (model.cities + model.unplaced).filter { model.latencies[$0.id] != nil && !isAmong(favourites, $0) }
             .sorted { model.latencies[$0.id]! < model.latencies[$1.id]! }.prefix(5)
-        if !quick.isEmpty { cities(Array(quick), heading: t("servers.quick")) }
+        if !quick.isEmpty {
+            Heading(words: t("servers.quick"))
+            ForEach(Array(quick).indexed, id: \.element.id) { place, city in quickRow(city, place, quick.count).enters(place + 1) }
+        }
+    }
+
+    private func isAmong(_ favourites: [Choice], _ city: AppModel.City) -> Bool {
+        favourites.contains(city.isUnplaced ? .server(city.servers[0].id) : .city(city.id))
+    }
+
+    @ViewBuilder private func quickRow(_ city: AppModel.City, _ place: Int, _ count: Int) -> some View {
+        if city.isUnplaced {
+            ServerRow(server: city.servers[0], showsPlace: true, showsPing: true).card(place, of: count)
+        } else {
+            CityRow(city: city, stage: stage, place: place, count: count)
+        }
     }
 
     private func exists(_ choice: Choice) -> Bool {
@@ -131,7 +193,7 @@ struct ServersScreen: View {
         case .smart: true
         case .country(let code): model.cities.contains { $0.country == code }
         case .city(let code): model.cities.contains { $0.id == code }
-        case .server(let id): model.imported?.servers.contains { $0.id == id } == true
+        case .server(let id): model.server(id) != nil
         }
     }
 
@@ -164,13 +226,19 @@ struct ServersScreen: View {
     }
 
     @ViewBuilder private var results: some View {
-        let words = search.trimmingCharacters(in: .whitespaces)
+        let fits = { [words] (text: String) in text.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         let found = model.cities.filter { city in
-            // In both languages: "Londres" finds London.
-            [Places.name(city.id), Places.name(city.id, french: true), Names.country(city.country), Names.region(city.id) ?? "", city.id]
-                .contains { $0.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            // In both languages: "Londres" finds London. But nobody looks for "XXX".
+            let code = city.id.hasSuffix(Server.unknownCity) ? city.country : city.id
+            return [Places.name(code), Places.name(code, french: true), Names.country(city.country), Names.region(city.id) ?? "", code].contains(where: fits)
         }
-        let servers = words.count < 3 ? [] : (model.imported?.servers ?? []).filter { $0.id.contains(words.lowercased()) }.prefix(20)
+        // Whoever finds the city finds its servers in there.
+        let inside = Set(found.map(\.id))
+        let others = words.count < 2 ? [] : model.cities.filter { !inside.contains($0.id) } + model.unplaced
+        let findsAll = fits(t("servers.unplaced"))
+        let servers = others.flatMap(\.servers).filter { server in
+            fits(server.id) || fits(server.name ?? "") || findsAll && server.country == Server.unknownPlace
+        }
         if found.isEmpty, servers.isEmpty {
             VStack(spacing: 14) {
                 Badge(icon: "magnifyingglass")
@@ -180,10 +248,7 @@ struct ServersScreen: View {
             .padding(.top, 56)
         }
         if !found.isEmpty { cities(found, heading: t("servers.cities")) }
-        if !servers.isEmpty, found.count != 1 {
-            Heading(words: t("servers.servers"))
-            ForEach(Array(servers).indexed, id: \.element.id) { place, server in ChoiceRow(choice: .server(server.id), place: place, count: servers.count) }
-        }
+        single(servers, heading: t("servers.servers"), showsPlace: true)
     }
 }
 
@@ -228,6 +293,11 @@ struct ChoiceRow: View {
         .accessibilityIdentifier(choice.text)
     }
 
+    /// "The quickest of 1 cities" would say nothing.
+    private func quickest(_ cities: [AppModel.City]) -> String {
+        cities.count == 1 ? Names.whole(cities[0].id) : t("choice.country.text", cities.count)
+    }
+
     private var icon: String {
         switch choice {
         case .smart: "sparkles"
@@ -240,15 +310,16 @@ struct ChoiceRow: View {
     }
 
     private var title: String {
-        if case .server(let id) = choice { return "\(Names.city(String(id.prefix(6)))) \(id.split(separator: "-").last ?? "")" }
-        return Sentences.choice(choice)
+        // One with a name of its own keeps it. `us-lax-wg-002` is "Los Angeles 002".
+        if case .server(let id) = choice, let server = model.server(id), server.name == nil { return "\(Names.city(server.city)) \(server.number)" }
+        return Sentences.choice(choice, model)
     }
 
     private var text: String? {
         switch choice {
         case .smart: t("choice.smart.text")
-        case .country(let code): t("choice.country.text", model.cities.filter { $0.country == code }.count)
-        case .server(let id): id
+        case .country(let code): quickest(model.cities.filter { $0.country == code })
+        case .server(let id): model.server(id).map { $0.name == nil ? id : Names.whole($0.city) }
         case .city(let code): Names.about(code)
         }
     }
@@ -297,13 +368,13 @@ struct CityHeader: View {
     private var isChosen: Bool {
         switch model.choice {
         case .city(let code): code == city.id
-        case .server(let id): id.hasPrefix(city.id)
+        case .server(let id): model.server(id)?.city == city.id
         default: false
         }
     }
 
     private var about: String {
-        let count = city.servers.count == 1 ? t("servers.one") : t("servers.count", city.servers.count)
+        let count = city.servers.count == 1 ? Names.server(city.servers[0]) : t("servers.count", city.servers.count)
         return [Names.about(city.id), count].joined(separator: ", ")
     }
 }
@@ -339,31 +410,43 @@ struct CityPage: View {
         ExpandedPage(stage: stage) {
             CityHeader(city: city, stage: stage)
         } content: {
-            VStack(spacing: 3) {
+            // Of a country without cities there can be hundreds in here.
+            LazyVStack(spacing: 3) {
                 HStack(spacing: 10) {
                     Button { model.choose(.city(city.id)) } label: {
-                        Label(t(isChosen ? "city.chosen" : "city.choose"), systemImage: isChosen ? "checkmark" : "arrow.right")
+                        Label(t(isChosen ? "city.chosen" : hasCity ? "city.choose" : "city.these"), systemImage: isChosen ? "checkmark" : "arrow.right")
                     }
                     .buttonStyle(MaterialButton(kind: isChosen ? .tonal : .filled, isWide: true))
                     .accessibilityIdentifier("choose")
-                    favourite(.city(city.id), size: 56)
+                    FavouriteButton(choice: .city(city.id), size: 56)
                 }
                 .padding(.top, 12)
                 Heading(words: t("servers.servers"))
                 let servers = Selection(servers: city.servers, facts: model.facts).servers(in: city.id)
                 ForEach(servers.indexed, id: \.element.id) { place, server in
-                    row(server).card(place, of: servers.count).enters(place)
+                    ServerRow(server: server).card(place, of: servers.count).enters(place)
                 }
             }
         }
     }
 
     private var isChosen: Bool { model.choice == .city(city.id) }
+    private var hasCity: Bool { !city.id.hasSuffix(Server.unknownCity) }
+}
 
-    private func row(_ server: Server) -> some View {
+/// One server. A tap chooses it, the star keeps it.
+struct ServerRow: View {
+    var server: Server
+    /// Outside of its city it has to say where it is.
+    var showsPlace = false
+    var showsPing = false
+    @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var palette
+
+    var body: some View {
         let isOn = model.choice == .server(server.id)
         let fact = model.facts[server.id]
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             Button { model.choose(.server(server.id)) } label: {
                 HStack(spacing: 14) {
                     Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
@@ -372,28 +455,40 @@ struct CityPage: View {
                         .contentTransition(.symbolEffect(.replace))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(server.id).font(.title2)
+                        Text(Names.server(server)).font(.title2)
+                        if showsPlace { Text(Names.whole(server.city)).font(.label1).foregroundStyle(palette[.onSurfaceVariant]) }
                         if let fact { Text(about(fact)).font(.label1).foregroundStyle(fact.isActive ? palette[.onSurfaceVariant] : palette[.error]) }
                     }
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if showsPing { Ping(milliseconds: model.latencies[server.city]) }
                 }
                 .padding(.leading, 18)
                 .padding(.vertical, 12)
                 .frame(minHeight: 60)
             }
             .buttonStyle(Soft(scale: 0.985))
+            .sensoryFeedback(.selection, trigger: isOn)
             .accessibilityAddTraits(isOn ? .isSelected : [])
-            favourite(.server(server.id), size: 48).padding(.trailing, 8)
+            .accessibilityIdentifier("server:\(server.id)")
+            FavouriteButton(choice: .server(server.id), size: 48).padding(.trailing, 8)
         }
     }
 
     private func about(_ fact: ServerFacts) -> String {
         fact.isActive ? (fact.gigabits > 0 ? t("server.speed", fact.gigabits) : t("server.online")) : t("server.offline")
     }
+}
 
-    private func favourite(_ choice: Choice, size: Double) -> some View {
+private struct FavouriteButton: View {
+    var choice: Choice
+    var size: Double
+    @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var palette
+
+    var body: some View {
         let isOn = model.isFavourite(choice)
-        return Button { model.toggleFavourite(choice) } label: {
+        Button { model.toggleFavourite(choice) } label: {
             Image(systemName: isOn ? "star.fill" : "star")
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(isOn ? palette[.primary] : palette[.onSurfaceVariant])

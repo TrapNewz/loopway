@@ -32,9 +32,19 @@ struct Shelf {
     }
 
     func save(_ what: Import, facts: [String: ServerFacts], date: Date?) throws {
-        do { try keychain.save(JSONEncoder().encode(what.identities)) } catch { throw Trouble.noKeychain }
-        try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(Saved(servers: what.servers, facts: facts, factsDate: date)).write(to: file, options: .atomic)
+        let before: Data?
+        do {
+            before = try keychain.load()
+            try keychain.save(JSONEncoder().encode(what.identities))
+        } catch { throw Trouble.noKeychain }
+        do {
+            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+            try JSONEncoder().encode(Saved(servers: what.servers, facts: facts, factsDate: date)).write(to: file, options: .atomic)
+        } catch {
+            // A full phone: the servers of before would point at the wrong keys.
+            if let before { try? keychain.save(before) } else { try? keychain.delete() }
+            throw error
+        }
         var place = file
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -50,9 +60,13 @@ struct Shelf {
         defaults.set((try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) }, forKey: key)
     }
 
-    func deleteAll() throws {
+    func deleteServers() throws {
         try keychain.delete()
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+    }
+
+    func deleteAll() throws {
+        try deleteServers()
         if let id = Bundle.main.bundleIdentifier { defaults.removePersistentDomain(forName: id) }
     }
 }

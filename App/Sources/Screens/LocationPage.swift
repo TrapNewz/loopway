@@ -104,7 +104,9 @@ struct LocationPage: View {
         switch model.whereabouts {
         case .near(_, let date): t("location.checked", Sentences.time(date))
         case .searching: t("location.searching")
-        case .unasked, .denied, .failed: t("location.zone")
+        case .unasked, .denied: t("location.zone")
+        // An older place may still count, so this doesn't say that the time zone decides.
+        case .failed: t("location.failed")
         // The title says it already.
         case .off: nil
         }

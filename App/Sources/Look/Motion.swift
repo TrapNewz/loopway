@@ -25,20 +25,30 @@ enum Motion {
 }
 
 extension View {
-    /// Lists come in one after the other. Only the first few wait, so that nobody has to.
+    /// Lists come in one after the other. Only the first few do: whoever scrolls to the others
+    /// wants to see them at once.
     func enters(_ place: Int) -> some View { modifier(Entering(place: place)) }
 }
 
 private struct Entering: ViewModifier {
     var place: Int
-    @State private var isHere = false
+    @State private var isHere: Bool
+
+    /// About what fits on the screen.
+    private static let most = 12
+
+    init(place: Int) {
+        self.place = place
+        _isHere = State(wrappedValue: place > Self.most)
+    }
 
     func body(content: Content) -> some View {
         content
             .opacity(isHere ? 1 : 0)
             .offset(y: isHere || Motion.isReduced ? 0 : 24)
             .onAppear {
-                withAnimation(Motion.spatial.delay(Double(min(place, 8)) * 0.035)) { isHere = true }
+                guard !isHere else { return }
+                withAnimation(Motion.spatial.delay(Double(place) * 0.03)) { isHere = true }
             }
     }
 }
