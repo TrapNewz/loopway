@@ -460,7 +460,7 @@ private struct AboutPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             NameMark()
-            Text(t("about.text")).lineSpacing(4)
+            Text(t("about.text")).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(20)
         .card()

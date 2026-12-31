@@ -12,7 +12,7 @@
 "tab.settings" = "Réglages";
 
 "home.off" = "Déconnecté";
-"home.connecting" = "Connexion";
+"home.connecting" = "Connexion en cours";
 "home.connected" = "Connecté";
 "home.waiting" = "En attente";
 "home.waiting.text" = "Pas d’Internet pour le moment";
@@ -35,7 +35,7 @@
 "choice.canada" = "Canada automatique";
 "choice.usa" = "États-Unis automatique";
 "choice.country" = "Le plus rapide : %@";
-"choice.country.text" = "La plus rapide de %d";
+"choice.country.text" = "La plus rapide de %d villes";
 "servers.title" = "Serveurs";
 "servers.search" = "Ville ou pays";
 "servers.clear" = "Effacer la recherche";

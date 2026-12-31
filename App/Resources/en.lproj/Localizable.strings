@@ -37,7 +37,7 @@
 "choice.canada" = "Smart Canada";
 "choice.usa" = "Smart USA";
 "choice.country" = "Quickest in %@";
-"choice.country.text" = "The quickest of %d";
+"choice.country.text" = "The quickest of %d cities";
 "servers.title" = "Servers";
 "servers.search" = "City or country";
 "servers.clear" = "Clear search";
