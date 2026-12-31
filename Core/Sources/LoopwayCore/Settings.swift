@@ -101,7 +101,11 @@ public struct NetworkPlan: Equatable, Sendable {
         dns = settings.dns.servers(usual: identity.dns)
         // The most exact route wins. Mullvad's DNS and the loopback have addresses like those
         // at home, so they get routes of their own.
-        included = Self.ranges(["0.0.0.0/0", "::/0"] + dns) + (settings.mode.hasLoopback ? Self.ranges(["\(Self.loopback)/32"]) : [])
+        // A DNS server of the user's own at home is only reachable there, though.
+        let isHome = { (address: String) in
+            settings.allowsLocalNetwork && settings.dns.custom.contains(address) && Self.ranges(Self.local).contains { $0.contains(address) }
+        }
+        included = Self.ranges(["0.0.0.0/0", "::/0"] + dns.filter { !isHome($0) }) + (settings.mode.hasLoopback ? Self.ranges(["\(Self.loopback)/32"]) : [])
         if settings.allowsLocalNetwork { excluded = Self.ranges(Self.local) }
     }
 

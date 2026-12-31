@@ -32,6 +32,8 @@ actor Engine {
     /// Counts up with everything that chooses a server. Whoever waited in between can see
     /// that someone else decided meanwhile.
     private var attempt = 0
+    /// True from the moment the adapter is told to start.
+    private var isRunning = false
 
     init(backend: Backend, log: Log) {
         self.backend = backend
@@ -44,7 +46,7 @@ actor Engine {
         self.payload = payload
         latencies = payload.latencies
         followNetwork()
-        try await connect(isFirst: true)
+        try await connect()
         startWatching()
     }
 
@@ -52,6 +54,9 @@ actor Engine {
         watch?.cancel()
         paths?.cancel()
         (watch, paths, current, since) = (nil, nil, nil, nil)
+        // Whoever still waits for a measurement must not start it again.
+        attempt += 1
+        isRunning = false
         await backend.stop()
     }
 
@@ -63,12 +68,13 @@ actor Engine {
         let isSameChoice = old.choice == new.choice && old.identity == new.identity && old.servers == new.servers
         if isSameChoice, old.settings.mode.hasVPN == new.settings.mode.hasVPN {
             // Only DNS, routes or the loopback: the server stays.
-            guard old.settings != new.settings else { return }
+            // While it is still choosing, the start takes them along.
+            guard old.settings != new.settings, isRunning else { return }
             log.add("New settings")
             try await backend.update(new, server: current?.server)
             return
         }
-        try await connect(isFirst: false)
+        try await connect()
     }
 
     func measureNow() { nextMeasurement = .now }
@@ -83,11 +89,12 @@ actor Engine {
 
     // MARK: Connecting
 
-    private func connect(isFirst: Bool) async throws {
+    private func connect() async throws {
         guard let payload else { return }
         guard payload.settings.mode.hasVPN else {
+            attempt += 1
             (queue, current) = ([], nil)
-            if isFirst { try await backend.start(payload, server: nil) } else { try await backend.update(payload, server: nil) }
+            try await run(payload, server: nil)
             (phase, since) = (.connected, .now)
             nextMeasurement = .distantFuture
             log.add("Loopback only")
@@ -104,12 +111,22 @@ actor Engine {
             if !selection.cities(for: payload.choice).allSatisfy({ latencies[$0] != nil }) { await measure() }
         }
         guard mine == attempt else { return }
-        try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed), isFirst: isFirst)
+        try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
+    }
+
+    /// The first time this starts the adapter, afterwards it changes what runs.
+    private func run(_ payload: Payload, server: Server?) async throws {
+        guard !isRunning else { return try await backend.update(payload, server: server) }
+        isRunning = true
+        do { try await backend.start(payload, server: server) } catch {
+            isRunning = false
+            throw error
+        }
     }
 
     private var selection: Selection { Selection(servers: payload?.servers ?? [], facts: payload?.facts ?? [:]) }
 
-    private func take(_ candidates: [Selection.Candidate], isFirst: Bool) async throws {
+    private func take(_ candidates: [Selection.Candidate]) async throws {
         guard let payload, let first = candidates.first else { throw Backend.Problem.badConfiguration }
         attempt += 1
         queue = Array(candidates.dropFirst())
@@ -117,11 +134,7 @@ actor Engine {
         phase = .connecting
         health = HealthRule(at: .now)
         log.add("Trying \(first.server.id)")
-        if isFirst {
-            try await backend.start(payload, server: first.server)
-        } else {
-            try await backend.update(payload, server: first.server)
-        }
+        try await run(payload, server: first.server)
         // The wait for iOS doesn't count against the server.
         health = HealthRule(at: .now)
         nextMeasurement = .now + (latencies[first.server.city] == nil ? 3 : 600)
@@ -136,7 +149,7 @@ actor Engine {
         do {
             if !queue.isEmpty {
                 let next = queue.map { Selection.Candidate(server: $0.server, reason: .instead(of: old.server.id)) }
-                try await take(next, isFirst: false)
+                try await take(next)
             } else {
                 // Everyone was tried. Look at the world again, and don't hurry.
                 phase = .choosing
@@ -144,7 +157,7 @@ actor Engine {
                 latencies = [:]
                 await measure()
                 guard mine == attempt else { return }
-                try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed), isFirst: false)
+                try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
             }
         } catch is CancellationError {} catch {
             log.add("Could not change the server: \(error.localizedDescription)", isError: true)
@@ -211,7 +224,7 @@ actor Engine {
         log.add("\(Places.name(city)) is clearly quicker now")
         switching.switched(at: .now)
         do {
-            try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed), isFirst: false)
+            try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
         } catch { log.add("Could not change the city: \(error.localizedDescription)", isError: true) }
     }
 

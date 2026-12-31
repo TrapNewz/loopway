@@ -150,6 +150,15 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         #expect(play(Array(repeating: ["ca-mtr": 160, "us-lax": 10], count: 3), isBusy: true) == [2: "us-lax"])
     }
 
+    @Test func quickRoundsCountOnce() {
+        var rule = SwitchRule()
+        for second in 0..<29 {
+            #expect(rule.round(current: "ca-mtr", latencies: ["ca-mtr": 90, "us-lax": 10], at: start.addingTimeInterval(Double(second))) == nil)
+        }
+        #expect(rule.round(current: "ca-mtr", latencies: ["ca-mtr": 90, "us-lax": 10], at: start.addingTimeInterval(30)) == nil)
+        #expect(rule.round(current: "ca-mtr", latencies: ["ca-mtr": 90, "us-lax": 10], at: start.addingTimeInterval(60)) == "us-lax")
+    }
+
     @Test func doesNothingWithoutNumbers() {
         #expect(play(Array(repeating: ["us-lax": 10], count: 5)) == [:])
         #expect(play(Array(repeating: ["ca-mtr": 90], count: 5)) == [:])
@@ -184,6 +193,7 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         var rule = HealthRule(at: start)
         _ = rule.check(received: 5000, sent: 5000, handshake: shake(1), isOnline: true, at: at(1))
         #expect(rule.check(received: 5000, sent: 6000, handshake: shake(1), isOnline: true, at: at(2)) == .healthy)
+        #expect(rule.check(received: 5000, sent: 6500, handshake: shake(1), isOnline: true, at: at(14)) == .healthy)
         #expect(rule.check(received: 5000, sent: 7000, handshake: shake(1), isOnline: true, at: at(26)) == .healthy)
         #expect(rule.check(received: 5000, sent: 8000, handshake: shake(1), isOnline: true, at: at(27)) == .dead)
     }
@@ -193,14 +203,34 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         _ = rule.check(received: 5000, sent: 5000, handshake: shake(1), isOnline: true, at: at(1))
         _ = rule.check(received: 5000, sent: 6000, handshake: shake(1), isOnline: true, at: at(2))
         _ = rule.check(received: 5032, sent: 6000, handshake: shake(1), isOnline: true, at: at(12))
+        _ = rule.check(received: 5032, sent: 6000, handshake: shake(1), isOnline: true, at: at(26))
         #expect(rule.check(received: 5032, sent: 6000, handshake: shake(1), isOnline: true, at: at(40)) == .healthy)
     }
 
     @Test func noticesOldKeys() {
         var rule = HealthRule(at: start)
-        _ = rule.check(received: 92, sent: 148, handshake: shake(0), isOnline: true, at: at(1))
-        #expect(rule.check(received: 92, sent: 340, handshake: shake(0), isOnline: true, at: at(180)) == .healthy)
+        for second in stride(from: 1.0, through: 180, by: 5) {
+            #expect(rule.check(received: 92, sent: 148 + Int64(second), handshake: shake(0), isOnline: true, at: at(second)) == .healthy)
+        }
+        #expect(rule.check(received: 92, sent: 340, handshake: shake(0), isOnline: true, at: at(185)) == .healthy)
         #expect(rule.check(received: 92, sent: 340, handshake: shake(0), isOnline: true, at: at(192)) == .dead)
+    }
+
+    @Test func wakingUpIsNotAFailure() {
+        var rule = HealthRule(at: start)
+        _ = rule.check(received: 5000, sent: 5000, handshake: shake(1), isOnline: true, at: at(1))
+        _ = rule.check(received: 5000, sent: 6000, handshake: shake(1), isOnline: true, at: at(6))
+        // An hour of sleep. The first check comes before the new handshake.
+        #expect(rule.check(received: 5000, sent: 6148, handshake: shake(1), isOnline: true, at: at(3600)) == .healthy)
+        #expect(rule.check(received: 5092, sent: 6148, handshake: shake(3601), isOnline: true, at: at(3605)) == .healthy)
+        // But a server that went away during that hour is noticed.
+        var dead = HealthRule(at: start)
+        _ = dead.check(received: 5000, sent: 5000, handshake: shake(1), isOnline: true, at: at(1))
+        var verdicts: [HealthRule.Verdict] = []
+        for second in stride(from: 3600, through: 3640, by: 5) {
+            verdicts.append(dead.check(received: 5000, sent: Int64(5000 + (second - 3595) * 60), handshake: shake(1), isOnline: true, at: at(Double(second))))
+        }
+        #expect(verdicts.first == .healthy && verdicts.last == .dead)
     }
 
     @Test func doesNotBlameTheServerWhenOffline() {

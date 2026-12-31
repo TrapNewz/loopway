@@ -38,6 +38,23 @@ import Testing
         #expect(!NetworkPlan(settings: settings, identity: identity).included.contains(IPRange("10.7.0.1/32")!))
     }
 
+    @Test func dnsAtHomeStaysAtHome() {
+        var settings = TunnelSettings()
+        settings.dns.custom = ["192.168.1.2", "9.9.9.9"]
+        let plan = NetworkPlan(settings: settings, identity: identity)
+        #expect(plan.dns == ["192.168.1.2", "9.9.9.9"])
+        #expect(!plan.included.contains(IPRange("192.168.1.2")!) && plan.included.contains(IPRange("9.9.9.9")!))
+        settings.allowsLocalNetwork = false
+        #expect(NetworkPlan(settings: settings, identity: identity).included.contains(IPRange("192.168.1.2")!))
+    }
+
+    @Test func networks() {
+        let cases = [("10.0.0.0/8", "10.255.1.2", true), ("10.0.0.0/8", "11.0.0.1", false), ("172.16.0.0/12", "172.31.9.9", true),
+            ("172.16.0.0/12", "172.32.0.0", false), ("0.0.0.0/0", "8.8.8.8", true), ("fc00::/7", "fd12::1", true), ("fe80::/10", "fec0::1", false),
+            ("10.7.0.1/32", "10.7.0.1", true), ("10.7.0.1/32", "10.7.0.2", false), ("0.0.0.0/0", "::1", false), ("10.0.0.0/8", "x", false)]
+        for (network, address, isIn) in cases { #expect(IPRange(network)!.contains(address) == isIn, "\(address) in \(network)") }
+    }
+
     @Test func loopbackAloneTouchesNothingElse() {
         var settings = TunnelSettings()
         settings.mode = .loopbackOnly

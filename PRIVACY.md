@@ -21,7 +21,7 @@ Loopway has no server, no account, no analytics and no ads. Nobody who works on 
 
 With *Loopback only*, none of this happens.
 
-If you type your own DNS server, your lookups go there, through the tunnel.
+If you type your own DNS server, your lookups go there: through the tunnel, or directly if it is a device in your home network.
 
 ## What Loopway doesn't ask for
 

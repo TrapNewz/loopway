@@ -100,6 +100,22 @@ public struct IPRange: Hashable, Sendable {
         }
     }
 
+    /// Whether an address lies in this network.
+    public func contains(_ other: String) -> Bool {
+        guard let mine = Self.bytes(address), let theirs = Self.bytes(other), mine.count == theirs.count else { return false }
+        return zip(mine, theirs).enumerated().allSatisfy { place, pair in
+            let bits = min(8, max(0, length - place * 8))
+            let mask = bits == 0 ? 0 : UInt8(truncatingIfNeeded: 0xFF00 >> bits)
+            return pair.0 & mask == pair.1 & mask
+        }
+    }
+
+    private static func bytes(_ address: String) -> [UInt8]? {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        if inet_pton(AF_INET, address, &bytes) == 1 { return Array(bytes[..<4]) }
+        return inet_pton(AF_INET6, address, &bytes) == 1 ? bytes : nil
+    }
+
     /// `255.255.255.0` for 24
     public var mask: String {
         let bits = length == 0 ? 0 : ~UInt32(0) << UInt32(32 - min(length, 32))

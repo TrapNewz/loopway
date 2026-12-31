@@ -127,6 +127,9 @@ public struct SwitchRule: Sendable, Equatable {
     public static let leastGain = 15.0
     public static let leastPart = 0.25
     public static let rounds = 3
+    /// Seconds between two rounds that count. Someone who opens the list of servers three
+    /// times doesn't want another city.
+    public static let pause: TimeInterval = 30
     /// Seconds between two switches.
     public static let rest: TimeInterval = 600
     /// While a lot is loaded, only a gain like this is worth it.
@@ -135,6 +138,7 @@ public struct SwitchRule: Sendable, Equatable {
     private var challenger: String?
     private var streak = 0
     private var last: Date?
+    private var lastRound: Date?
 
     public init() {}
 
@@ -149,6 +153,8 @@ public struct SwitchRule: Sendable, Equatable {
     public mutating func round(
         current: String, latencies: [String: Double], isBusy: Bool = false, at now: Date
     ) -> String? {
+        if let lastRound, now >= lastRound, now.timeIntervalSince(lastRound) < Self.pause { return nil }
+        lastRound = now
         // Without a number for the own city there is nothing to compare. If the server is
         // down, `HealthRule` notices.
         guard let own = latencies[current],
@@ -192,11 +198,20 @@ public struct HealthRule: Sendable, Equatable {
     private var sentBefore: Int64 = 0
     /// Since when real data has been without an answer.
     private var asked: Date?
+    private var lastCheck: Date?
+    /// A longer time without a check means that the phone was asleep.
+    static let longestPause: TimeInterval = 20
 
     public init(at now: Date) { since = now }
 
     /// `handshake` is in seconds since 1970, 0 for none.
     public mutating func check(received: Int64, sent: Int64, handshake: Int64, isOnline: Bool, at now: Date) -> Verdict {
+        defer { lastCheck = now }
+        if let lastCheck, abs(now.timeIntervalSince(lastCheck)) > Self.longestPause {
+            // Nothing was sent or heard meanwhile, and the keys got old. That's no one's fault.
+            since = now
+            (asked, self.received, sentBefore) = (nil, received, sent)
+        }
         guard isOnline else {
             // Without a network nobody can answer. Start counting when it is back.
             since = now
