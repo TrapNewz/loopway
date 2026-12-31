@@ -59,8 +59,9 @@ final class AppModel {
         favourites = shelf.load("favourites", [])
         hasStarted = shelf.load("started", false)
         seed = shelf.load("seed", UInt64.random(in: 1...UInt64.max))
-        language = Words.Language(rawValue: shelf.load("language", "")) ?? .system
-        Words.use(language)
+        let spoken = Words.Language(rawValue: shelf.load("language", "")) ?? .system
+        language = spoken
+        Words.use(spoken)
         #if targetEnvironment(simulator)
             tunnel = DemoTunnel()
         #else
@@ -93,6 +94,9 @@ final class AppModel {
     }
 
     private var wasStarting = false
+    /// While the app starts or removes the VPN, iOS may still say "off" or report an end that
+    /// was wanted.
+    private var isBusy = false
 
     /// Asks the tunnel how it is. iOS only knows whether the extension runs, which is not the
     /// same as being connected.
@@ -102,7 +106,7 @@ final class AppModel {
         if state == .on || state == .starting, case .status(let status) = await tunnel.send(.status) { answer = status }
         let new: Phase
         switch state {
-        case .off, .stopping: new = .off
+        case .off, .stopping: new = isBusy && phase == .connecting ? .connecting : .off
         case .starting: new = .connecting
         case .on:
             switch answer?.phase {
@@ -118,7 +122,7 @@ final class AppModel {
         // It wanted to start and didn't.
         if state == .starting || state == .on { wasStarting = state == .starting } else if wasStarting, state == .off {
             wasStarting = false
-            if let problem = await tunnel.lastProblem() { trouble = .other(problem) }
+            if !isBusy, let problem = await tunnel.lastProblem() { trouble = .other(problem) }
         }
         if atLog, case .log(let lines) = await tunnel.send(.log(after: log.last?.id ?? 0)), !lines.isEmpty {
             log = Array((log + lines).suffix(400))
@@ -151,6 +155,8 @@ final class AppModel {
 
     func connect() async {
         guard canConnect else { return }
+        isBusy = true
+        defer { isBusy = false }
         withAnimation(Motion.slow) { phase = .connecting }
         do { try await tunnel.start(payload, auto) } catch {
             withAnimation(Motion.slow) { phase = .off }
@@ -178,8 +184,18 @@ final class AppModel {
         shelf.save(settings, "settings")
         // These belong to the VPN as iOS keeps it, not to the running tunnel.
         let isDeeper = old.blocksWithoutVPN != settings.blocksWithoutVPN || old.allowsLocalNetwork != settings.allowsLocalNetwork || old.mode.hasVPN != settings.mode.hasVPN
-        if isDeeper, isInstalled { saveVPN() }
-        pass()
+        if isDeeper, isInstalled { Task { await restart() } } else { pass() }
+    }
+
+    /// iOS only looks at some settings when it starts the VPN.
+    private func restart() async {
+        guard phase != .off else { return saveVPN() }
+        guard canConnect else { return await tunnel.stop() }
+        isBusy = true
+        withAnimation(Motion.slow) { phase = .connecting }
+        await tunnel.stop()
+        for _ in 0..<60 where tunnel.state != .off { try? await Task.sleep(for: .milliseconds(50)) }
+        await connect()
     }
 
     func change(_ work: (inout AutoConnect) -> Void) {
@@ -313,6 +329,8 @@ final class AppModel {
     }
 
     func deleteAll() async {
+        isBusy = true
+        defer { isBusy = false }
         do {
             try await tunnel.remove()
             try shelf.deleteAll()

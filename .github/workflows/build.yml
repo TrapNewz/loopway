@@ -171,3 +171,15 @@ jobs:
           name: taps
           path: build/taps.xcresult
           if-no-files-found: ignore
+
+  # Not needed for a release: Mullvad's servers aren't ours to call with every build.
+  probe:
+    name: Do servers answer pings?
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./tools/xcode.sh
+      - run: ./tools/probe.sh

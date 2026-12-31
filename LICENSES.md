@@ -10,7 +10,7 @@ Loopway itself is released under [GPL-3.0](LICENSE).
 | [Google Sans Flex](https://fonts.google.com/specimen/Google+Sans+Flex), © Google | `App/Resources/GoogleSansFlex.ttf` | [OFL 1.1](App/Resources/GoogleSansFlex-OFL.txt) |
 | [Material Color Utilities](https://github.com/material-foundation/material-color-utilities), © Google | Only used by `tools/palettes.mjs` to work out the colours | Apache-2.0 |
 | [Catppuccin](https://github.com/catppuccin/catppuccin), © 2021 Catppuccin | The colours of "Mocha" | MIT |
-| [Mullvad VPN app](https://github.com/mullvad/mullvadvpn-app), © Mullvad VPN AB | Names and rough places of cities in `PlaceTable.swift` come from its server list. No code. | GPL-3.0 |
+| Mullvad's [public server list](https://api.mullvad.net/app/v1/relays) | Names and rough places of cities in `PlaceTable.swift` | Public facts, no code |
 | [PinchyPlay](https://github.com/TrapNewz/PinchyPlay), © TrapNewz | Ideas and pieces of the Material parts | GPL-3.0 |
 
 Mullvad is a trademark of Mullvad VPN AB, WireGuard of Jason A. Donenfeld. Loopway isn't connected to either.

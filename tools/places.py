@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Writes Core/Sources/LoopwayCore/PlaceTable.swift, the cities Mullvad has servers in.
 
-tools/places.py <relays.json>, a list like ios/MullvadREST/Assets/relays-test-data.json in
-Mullvad's open source app. Only names and rough coordinates are taken, rounded to 0.1 degrees.
+tools/places.py <relays.json>, the list from https://api.mullvad.net/app/v1/relays. Only names and rough coordinates are taken, rounded to 0.1 degrees.
 """
 import json
 import sys
