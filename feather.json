@@ -20,13 +20,28 @@
         "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/servers-light.png",
         "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/city-dark.png"
       ],
-      "versions": [],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "4",
+          "date": "2026-12-31T12:13:40Z",
+          "localizedDescription": "Your own WireGuard VPN and the sideloading loopback in one iPhone app. The loopback works on a real iPhone. The VPN is tested on a Mac but not yet confirmed on an iPhone. Needs iOS 26 and a certificate with Network Extensions.",
+          "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.1.0/Loopway.ipa",
+          "size": 2948231,
+          "minOSVersion": "26.0"
+        }
+      ],
       "appPermissions": {
         "entitlements": [
           "com.apple.developer.networking.networkextension"
         ],
         "privacy": {}
-      }
+      },
+      "version": "0.1.0",
+      "versionDate": "2026-12-31T12:13:40Z",
+      "versionDescription": "Your own WireGuard VPN and the sideloading loopback in one iPhone app. The loopback works on a real iPhone. The VPN is tested on a Mac but not yet confirmed on an iPhone. Needs iOS 26 and a certificate with Network Extensions.",
+      "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.1.0/Loopway.ipa",
+      "size": 2948231
     }
   ],
   "news": []
