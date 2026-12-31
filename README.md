@@ -13,7 +13,7 @@ Free and open source. No ads, no tracking, no server of its own. You bring your 
 > Loopway isn't made by or connected to any VPN provider.
 
 > [!WARNING]
-> **0.1.0 is a test version.** Its parts are tested automatically, and the loopback works on a real iPhone. Whether the VPN does too still has to be confirmed. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
+> **0.1.0 is a test version, and not published yet:** the source below is still empty. Its parts are tested automatically, and the loopback works on a real iPhone. Whether the VPN does too still has to be confirmed. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
 
 | Connected | Servers | A city | Settings |
 |---|---|---|---|
@@ -33,7 +33,7 @@ You need an iPhone with iOS 26 or newer, and a certificate that allows **Network
 2. Get Loopway from there, sign it with your certificate, and install it. Leave options that remove extensions or PlugIns off: the VPN is one.
 3. Open Loopway. It leads you through three steps: import, allow the VPN, connect.
 
-**To update,** open Feather. Once the source is added, it shows new versions of Loopway by itself. Sign and install them over the old one, with the same certificate, and your settings stay. The source is empty until the first version is published.
+**To update,** open Feather. Once the source is added, it shows new versions of Loopway by itself. Sign and install them over the old one, with the same certificate, and your settings stay.
 
 You can also download `Loopway.ipa` from [Releases](https://github.com/TrapNewz/Loopway/releases) and open it in your signing app.
 
