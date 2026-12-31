@@ -69,6 +69,20 @@ import Testing
         #expect(try JSONDecoder().decode(Payload.self, from: Data(text.utf8)).line == nil)
     }
 
+    /// Written by 0.2.1, as the VPN part still has it after an update. iOS may start it with that before
+    /// the app was opened.
+    @Test func theCopyFromBeforeAnUpdate() throws {
+        let text = #"{"choice":{"city":{"_0":"ca-mtr"}},"facts":{"ca-mtr-wg-001":{"gigabits":10,"isActive":true}},"identity":{"addresses":["10.99.1.2/32"],"dns":["10.64.0.1"],"key":"\#(Made.key("p"))"},"latencies":{"ca-mtr":12},"line":{"port":50000,"secret":"\#(Made.key("l"))"},"position":{"date":800000000,"latitude":45.5,"longitude":-73.6,"zone":"America/Toronto"},"seed":18446744073709551615,"servers":[{"host":"192.0.2.1","id":"ca-mtr-wg-001","port":51820,"publicKey":"\#(Made.key("s"))"}],"settings":{"allowsLocalNetwork":true,"blocksWithoutVPN":true,"dns":{"ads":true,"custom":[],"malware":false,"overrides":true,"server":{"nextDNS":{"_0":{"profile":"abc123"}}},"trackers":false,"way":"tls"},"mode":"vpnOnly"}}"#
+        let old = try JSONDecoder().decode(Payload.self, from: Data(text.utf8))
+        #expect(old.usable.map(\.city) == ["ca-mtr"] && old.identity(for: old.servers[0])?.key.base64 == Made.key("p") && old.cutsOff && old.choice == .city("ca-mtr") && old.position != nil)
+        let plan = NetworkPlan(settings: old.settings, identity: old.identity(for: old.servers[0]))
+        #expect(plan.dns == NextDNS.Resolver.addresses.filter { !$0.contains(":") } && plan.dnsKind == .tls(host: "abc123.dns.nextdns.io") && plan.lookups == nil)
+        for server in [#"{"known":{"_0":"quad9"}}"#, #"{"typed":{"_0":{"addresses":["192.0.2.53"],"kind":{"plain":{}}}}}"#, #"{"typed":{"_0":{"addresses":["192.0.2.53"],"kind":{"https":{"_0":"https://dns.example/q"}}}}}"#, #"{"typed":{"_0":{"addresses":["192.0.2.53"],"kind":{"tls":{"host":"dns.example"}}}}}"#] {
+            let settings = try JSONDecoder().decode(TunnelSettings.self, from: Data(#"{"allowsLocalNetwork":true,"blocksWithoutVPN":false,"dns":{"ads":false,"custom":[],"malware":false,"overrides":true,"server":\#(server),"trackers":false,"way":"tls"},"mode":"vpnAndLoopback"}"#.utf8))
+            #expect(settings.mode == .vpnAndLoopback && settings.dns.chosen != nil && settings.dns.isOverriding, "\(server)")
+        }
+    }
+
     @Test func whatMattersStaysInTheLog() {
         var log = LogBook(most: 5)
         log.add("Trying us-lax-wg-001")

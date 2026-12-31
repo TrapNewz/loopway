@@ -166,6 +166,12 @@ final class AppModel {
             // That took a while.
             state = tunnel.state
         } else { (loopback, loopbackReason, loopbackTried, vpn, vpnReason, vpnTried) = (nil, "", .distantPast, nil, "", .distantPast) }
+        // The VPN was chosen, but there is no file, and iOS started what was chosen before. "Connected"
+        // would say that this is the VPN.
+        if let answer, !answer.mode.hasVPN, !canConnect, !isBusy {
+            wasWanted = false
+            return await tunnel.stop()
+        }
         let new: Phase
         switch state {
         case .off, .stopping: new = phase == .connecting && (isBusy || isExpected) ? .connecting : .off
@@ -266,7 +272,7 @@ final class AppModel {
         case .works(let milliseconds): (vpn, vpnReason) = (milliseconds, "it works, \(milliseconds) ms")
         case .failed(let why): (vpn, vpnReason) = (nil, why)
         }
-        if vpn == nil ? old.1 != vpnReason : old.0 { tunnel.note("Tried the \(settings.mode.hasVPN ? "VPN" : "DNS") myself: \(vpnReason)", isError: vpn == nil) }
+        if vpn == nil ? old.1 != vpnReason : old.0 { tunnel.note("Tried the \(settings.mode.hasVPN ? "VPN" : "tunnel") myself: \(vpnReason)", isError: vpn == nil) }
         vpnTried = .now
     }
 
@@ -360,8 +366,11 @@ final class AppModel {
         withAnimation(Motion.spatial) { work(&settings) }
         guard settings != old else { return }
         shelf.save(settings, "settings")
-        // Nobody looked while only the loopback was wanted.
-        if settings.mode.hasVPN, !old.mode.hasVPN { checkPlace() }
+        // Nobody looked while there was no VPN.
+        if settings.mode.hasVPN, !old.mode.hasVPN {
+            checkPlace()
+            Task { await refreshFacts() }
+        }
         if settings.dns != old.dns || settings.mode.way != old.mode.way {
             #if targetEnvironment(simulator)
                 isNamesPosed = false
@@ -438,9 +447,13 @@ final class AppModel {
         dns.reset()
         nextDNS.connectionChanged()
         guard phase == .connected, settings.mode.way != .loopback else { return }
+        dns.expect()
         namesCheck = Task {
             // The VPN part waits half a second for more taps, and iOS needs a moment for a new DNS.
             try? await Task.sleep(for: .seconds(2))
+            // Sometimes several seconds. Until then the one from before answers, and would count as
+            // the new one.
+            while deliveries > 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)) }
             guard !Task.isCancelled else { return }
             await dns.check()
             guard !Task.isCancelled, usesNextDNS else { return }
@@ -483,12 +496,8 @@ final class AppModel {
         guard isOn != usesLocation else { return }
         usesLocation = isOn
         shelf.save(isOn, "location")
-        if isOn {
-            // Whoever turns it on may be asked again.
-            hasAskedPlace = false
-            shelf.save(false, "asked")
-            checkPlace()
-        } else {
+        // Not a reason to ask by itself once more. The button beside it does.
+        if isOn { checkPlace() } else {
             forgetPlace()
             tellPlace()
         }
@@ -557,7 +566,11 @@ final class AppModel {
 
     /// It was allowed once, and iOS has forgotten that. So every tap on the arrow brings its question
     /// back, and only a choice in the iPhone's settings ends that.
-    var isAllowedOnce: Bool { usesLocation && hasAskedPlace && whereabouts != .off && locator.permission == .unasked }
+    /// Only with a place from then: while the question is open, or without an answer, nothing was allowed.
+    var isAllowedOnce: Bool { usesLocation && hasPlace && locator.permission == .unasked }
+
+    /// Whether connecting brings up iOS's question, to say so before.
+    var asksForPlace: Bool { usesLocation && locator.permission == .unasked && AskRule.asks(.connecting, hasAsked: hasAskedPlace, hasPlace: hasPlace) }
 
     /// One search at a time. Whoever comes later waits for the same one.
     @discardableResult private func seekPlace(_ reason: AskRule.Reason) -> Task<Void, Never> {

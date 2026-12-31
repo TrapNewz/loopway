@@ -18,10 +18,11 @@ enum VPNCheck {
 
     private static func check(_ settings: TunnelSettings, _ identity: Identity?, _ others: [Identity]) -> Result {
         guard settings.mode.hasVPN else {
-            // Loopway itself answers in there, and says so also when nobody answers it.
+            // Loopway itself answers in there. For most names it has to ask the chosen server first, and
+            // a dead one takes longer than anyone waits here. For this one it doesn't, see `Tunnel/dns`.
             let plan = NetworkPlan(settings: settings, identity: nil)
             guard let server = plan.inside else { return .failed("no DNS here") }
-            return ask(server, Set(plan.addresses.map(\.address)))
+            return ask(server, Set(plan.addresses.map(\.address)), Self.ours)
         }
         let mine = addresses()
         let own = { (identity: Identity) in Set(identity.addresses.compactMap(IPRange.init).compactMap { normal($0.address) }) }
@@ -47,7 +48,12 @@ enum VPNCheck {
         return found
     }
 
-    private static func ask(_ host: String, _ own: Set<String>) -> Result {
+    /// A name and a kind, as they are written in a question: the name servers (2) of "".
+    private static let root: [UInt8] = [0, 0, 2]
+    /// How this server can be reached encrypted (64).
+    private static let ours: [UInt8] = ["_dns", "resolver", "arpa"].flatMap { [UInt8($0.utf8.count)] + Array($0.utf8) } + [0, 0, 64]
+
+    private static func ask(_ host: String, _ own: Set<String>, _ what: [UInt8] = root) -> Result {
         // An address in numbers, so nothing is looked up here.
         var hints = addrinfo()
         hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
@@ -71,8 +77,8 @@ enum VPNCheck {
         // The same number every time: on a slow network the answer to the first question comes
         // after the second one was sent.
         let id = UInt16.random(in: 1...UInt16.max)
-        // One question: the name servers (2) of the internet (1) for "".
-        let question: [UInt8] = [UInt8(id >> 8), UInt8(id & 0xFF), 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1]
+        // One question, about the internet (1).
+        let question: [UInt8] = [UInt8(id >> 8), UInt8(id & 0xFF), 1, 0, 0, 1, 0, 0, 0, 0, 0, 0] + what + [0, 1]
         // The first packets may be lost while WireGuard shakes hands.
         for _ in 0..<3 {
             guard send(number, question, question.count, 0) == question.count else { return errno == ECONNREFUSED ? worked() : problem("send") }
