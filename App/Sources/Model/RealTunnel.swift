@@ -28,7 +28,9 @@ final class RealTunnel: Tunnel {
     /// shared.
     private static var signature: String {
         let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) }
-        var parts = ["App \(Bundle.main.bundleIdentifier ?? "?"): Network Extensions \(Signature.vpn(profile: profile))"]
+        let about = Bundle.main.infoDictionary
+        let version = "\(about?["CFBundleShortVersionString"] ?? "?") (\(about?["CFBundleVersion"] ?? "?")), iOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        var parts = ["Loopway \(version). App \(Bundle.main.bundleIdentifier ?? "?"): Network Extensions \(Signature.vpn(profile: profile))"]
         if let part = extensionPart(), let id = part.bundleIdentifier {
             let own = try? Data(contentsOf: part.bundleURL.appending(path: "embedded.mobileprovision"))
             let covers = Signature.covers(id, profile: own ?? profile).map { $0 ? "yes" : "NO" } ?? "unknown"

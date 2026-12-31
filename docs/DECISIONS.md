@@ -19,6 +19,8 @@ What was open, what was chosen, and why.
 | A single server that is down | Its neighbours in the same city | Closest to what was chosen. The app says so. |
 | Files whose name isn't Mullvad's | Refused with an explanation | City and country come from the name. |
 | Zip and deflate | Written here | iOS can't read zips by itself, and a hostile file shouldn't meet a big library. About 250 lines, tested with broken files. |
+| File picker | Apple's `UIDocumentPickerViewController`, asked for a copy | SwiftUI's own one opens files where they lie. Apps that were signed again often may not do that, and then nothing happens. The copy is deleted once it was read. |
+| When the VPN part doesn't start | Show what iOS said, and write into the live log how the app was signed | Signing is the most likely reason, and only the phone knows. |
 | Colours | Worked out with Google's library at development time | The app needs no colour library. Contrast is checked by the same script. |
 | Font | Google Sans Flex (OFL), as in PinchyPlay | Fits Material. |
 | Haptics, motion | One set of springs in `Motion` | Same feeling everywhere. With Reduce Motion things fade. |

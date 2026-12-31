@@ -35,6 +35,8 @@ You need an iPhone with iOS 26 or newer, and a certificate that allows **Network
 
 You can also download `Loopway.ipa` from [Releases](https://github.com/TrapNewz/Loopway/releases) and open it in your signing app.
 
+**It doesn't connect?** Open *Settings › Live log* and look at the first lines. They say whether the app and its VPN part were signed with Network Extensions, and whether the profile fits the ID of the VPN part. A profile for one single ID fits only the app, not its VPN part. You can share this log in an issue: keys are left out.
+
 **"This signature can't do VPN"** means that the certificate or its profile lacks Network Extensions. In Feather, tap your certificate and look for `com.apple.developer.networking.networkextension` in its entitlements.
 
 ### Your Mullvad file
