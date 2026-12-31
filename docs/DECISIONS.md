@@ -7,7 +7,7 @@ What was open, what was chosen, and why.
 | Which WireGuardKit? | The original at its last commit, copied into this repository, with a new bridge and the newest wireguard-go | Forks were looked at in December 2026. Mullvad's is maintained but made for its own app, with multihop and post-quantum parts. Amnezia's brings Xray and about 50 more dependencies. The Swift part of the original still works; what gets old is wireguard-go, and that is a normal pinned dependency here. |
 | Which Go? | Exactly 1.27.5 | WireGuard's patch for Go's clock has to fit. `Tunnel/build.sh` stops if it doesn't apply or the version is another. |
 | Which Xcode? | 27, with iOS 26 as the oldest system | GitHub's `xcode-27` Macs. |
-| How to measure? | Ping, then TCP to port 443 | Several community tools rely on Mullvad's servers answering ping. A handshake would need the key and could disturb the running tunnel. TCP to 443 is one round trip too, also when it is refused. |
+| How to measure? | Ping, then TCP to port 443 | Mullvad's servers answer both. Checked on 31 December 2026 from a Mac at GitHub with the app's own code (`tools/probe.sh`): 5 of 5 servers, the same times as the system's `ping`. A handshake would need the key and could disturb the running tunnel. |
 | Where is the user? | Time zone | Needs no permission. It only decides which cities are measured. |
 | Address of the phone in *loopback only* | `10.7.0.0/32` | What other loopback apps use, as far as is known. With `/32` nothing else in `10.7.0.x` is touched. |
 | Address of the phone with VPN | Only Mullvad's | The swap works with any address. A second one could end up as the sender of normal traffic, which Mullvad would drop. |
