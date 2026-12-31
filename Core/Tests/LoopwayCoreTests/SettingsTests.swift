@@ -24,6 +24,24 @@ import Testing
         for bad in ["1.1.1", "dns.example", "1.1.1.1/32", "1.1.1.1 1.1.1.2 1.1.1.3 1.1.1.4 1.1.1.5"] { #expect(DNSChoice.parse(bad) == nil) }
     }
 
+    @Test func theLineToTheExtension() throws {
+        let line = try #require(Line(port: 20_000, secret: Data(repeating: 7, count: 32)))
+        #expect(line.ports == [20_000, 20_001, 20_002, 20_003, 20_004])
+        // No ports that others are used to, none past the end, and no short secret.
+        #expect(Line(port: 80, secret: Data(repeating: 7, count: 32)) == nil)
+        #expect(Line(port: 65_533, secret: Data(repeating: 7, count: 32)) == nil)
+        #expect(Line(port: 20_000, secret: Data(repeating: 7, count: 16)) == nil)
+        #expect(!"\(line)".contains(line.secret.base64))
+
+        let payload = Payload(identity: identity, servers: [], settings: TunnelSettings(), choice: .smart, line: line)
+        #expect(try JSONDecoder().decode(Payload.self, from: JSONEncoder().encode(payload)).line == line)
+        // What an older version kept has none.
+        let old = Payload(identity: identity, servers: [], settings: TunnelSettings(), choice: .smart)
+        let text = String(decoding: try JSONEncoder().encode(old), as: UTF8.self)
+        #expect(!text.contains("\"line\""))
+        #expect(try JSONDecoder().decode(Payload.self, from: Data(text.utf8)).line == nil)
+    }
+
     @Test func routesOfTheVPN() {
         var settings = TunnelSettings()
         let plan = NetworkPlan(settings: settings, identity: identity)

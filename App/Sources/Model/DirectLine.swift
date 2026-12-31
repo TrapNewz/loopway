@@ -42,7 +42,7 @@ enum DirectLine {
 
     private static func ask(_ question: Data, _ line: Line, _ port: UInt16) async -> Reply {
         let connection = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: .insidePhone)
-        let found = Mutex<(isReady: Bool, why: String)>((false, "no answer"))
+        let found = Mutex<(isReady: Bool, why: String?)>((false, nil))
         connection.stateUpdateHandler = { [weak connection] state in
             switch state {
             case .ready: found.withLock { $0.isReady = true }
@@ -70,7 +70,7 @@ enum DirectLine {
         } catch {
             let (isReady, why) = found.withLock { $0 }
             // Hung up at once: someone else's port.
-            return isReady && start.duration(to: .now) > .seconds(3) ? .silent : .nobody(isReady ? "\(error)" : why)
+            return isReady && start.duration(to: .now) > .seconds(3) ? .silent : .nobody(why ?? "\(error)")
         }
     }
 }

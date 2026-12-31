@@ -21,6 +21,9 @@ What was open, what was chosen, and why.
 | Zip and deflate | Written here | iOS can't read zips by itself, and a hostile file shouldn't meet a big library. About 250 lines, tested with broken files. |
 | File picker | Apple's `UIDocumentPickerViewController`, asked for a copy | SwiftUI's own one opens files where they lie. Apps that were signed again often may not do that, and then nothing happens. The copy is deleted once it was read. |
 | When the VPN part doesn't start | Show what iOS said, and write into the live log how the app was signed | Signing is the most likely reason, and only the phone knows. |
+| How app and extension talk | A port on 127.0.0.1, encrypted; iOS's own way only as a second choice | iOS's way depends on the signature, and Loopway is mostly signed again by others. |
+| New sockets and a new configuration | Never at the same time, and shorter queues than wireguard-go's own on iOS | Both could make wireguard-go wait for itself forever. Shown with tests on 31 December 2026. |
+| Names of other companies | Not in the app | The owner's wish. Documents name them where it matters, as in `PRIVACY.md`. |
 | Colours | Worked out with Google's library at development time | The app needs no colour library. Contrast is checked by the same script. |
 | Font | Google Sans Flex (OFL), as in PinchyPlay | Fits Material. |
 | Haptics, motion | One set of springs in `Motion` | Same feeling everywhere. With Reduce Motion things fade. |

@@ -175,7 +175,8 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         var rule = HealthRule(at: start)
         #expect(rule.check(received: 0, sent: 148, handshake: 0, isOnline: true, at: at(1)) == .waiting)
         #expect(rule.check(received: 0, sent: 296, handshake: 0, isOnline: true, at: at(7.9)) == .waiting)
-        #expect(rule.check(received: 0, sent: 444, handshake: 0, isOnline: true, at: at(8)) == .dead)
+        #expect(rule.check(received: 0, sent: 444, handshake: 0, isOnline: true, at: at(11)) == .waiting)
+        #expect(rule.check(received: 0, sent: 592, handshake: 0, isOnline: true, at: at(12)) == .dead)
     }
 
     @Test func aQuietTunnelIsHealthy() {

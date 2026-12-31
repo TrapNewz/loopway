@@ -55,7 +55,9 @@ WireGuardKit gives the tunnel's file descriptor to Go, so Swift never sees packe
 
 iOS says "connected" as soon as the extension runs. The app shows "Connected" only after a real handshake.
 
-If the extension doesn't answer the app's questions, the app writes the reason into the live log and tries the loopback itself: it listens on a port and calls itself at `10.7.0.1`. That needs no answer from the extension.
+The app asks the extension over a line of its own: a port on `127.0.0.1`, on which the extension listens. iOS has a way for this too (`sendProviderMessage`), but on an iPhone where the signing profile didn't fit the IDs of app and extension it handed back an empty answer, although the loopback ran. That way is only the second choice now. Every app on the phone can reach the port, so each question and answer is encrypted with a secret that the app makes once and hands over with the start options. An answer fits only its question, and old questions are refused.
+
+If the extension still doesn't answer, the app writes the reason into the live log and tries both halves itself: it calls itself at `10.7.0.1`, and it asks the DNS server inside the tunnel. Neither needs the extension's word.
 
 ## Choosing and changing
 
