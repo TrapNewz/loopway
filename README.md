@@ -68,7 +68,9 @@ Turn **Loopback** on in Loopway, connect, and use the tool as usual. Turn other 
 
 ## Build it yourself
 
-You need Xcode 27, the Go version in [`Tunnel/go.mod`](Tunnel/go.mod) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+Until the first version is published, the code is in [pull request 1](https://github.com/TrapNewz/Loopway/pull/1).
+
+You need Xcode 27, the Go version in `Tunnel/go.mod` and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
 ./Tunnel/build.sh           # wireguard-go with the loopback
