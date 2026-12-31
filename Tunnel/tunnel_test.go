@@ -86,12 +86,18 @@ func newKey() *ecdh.PrivateKey {
 // server is one out there, on a port of this computer.
 type server struct {
 	key    *ecdh.PrivateKey
+	shared string
 	inside *madeUp
 	device *device.Device
 	port   string
 }
 
 func newServer(t *testing.T, client *ecdh.PrivateKey) server {
+	return newServerWith(t, client, "", device.NewLogger(device.LogLevelSilent, ""))
+}
+
+// newServerWith is one that shares a second secret with the client, and writes a log.
+func newServerWith(t *testing.T, client *ecdh.PrivateKey, shared string, log *device.Logger) server {
 	t.Helper()
 	free, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
@@ -99,10 +105,10 @@ func newServer(t *testing.T, client *ecdh.PrivateKey) server {
 	}
 	_, port, _ := net.SplitHostPort(free.LocalAddr().String())
 	free.Close()
-	s := server{key: newKey(), inside: newMadeUp(), port: port}
-	s.device = device.NewDevice(s.inside, conn.NewStdNetBind(), device.NewLogger(device.LogLevelSilent, ""))
+	s := server{key: newKey(), shared: shared, inside: newMadeUp(), port: port}
+	s.device = device.NewDevice(s.inside, conn.NewStdNetBind(), log)
 	t.Cleanup(s.device.Close)
-	if err := s.device.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%s\npublic_key=%x\nallowed_ip=0.0.0.0/0\n", s.key.Bytes(), port, client.PublicKey().Bytes())); err != nil {
+	if err := s.device.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%s\npublic_key=%x\n%sallowed_ip=0.0.0.0/0\n", s.key.Bytes(), port, client.PublicKey().Bytes(), s.sharedLine())); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.device.Up(); err != nil {
@@ -111,10 +117,17 @@ func newServer(t *testing.T, client *ecdh.PrivateKey) server {
 	return s
 }
 
+func (s server) sharedLine() string {
+	if s.shared == "" {
+		return ""
+	}
+	return "preshared_key=" + s.shared + "\n"
+}
+
 // settings are what the app writes for this server.
 func (s server) settings(client *ecdh.PrivateKey) string {
-	return fmt.Sprintf("private_key=%x\nreplace_peers=true\npublic_key=%x\nendpoint=127.0.0.1:%s\npersistent_keepalive_interval=25\nreplace_allowed_ips=true\nallowed_ip=0.0.0.0/0\n",
-		client.Bytes(), s.key.PublicKey().Bytes(), s.port)
+	return fmt.Sprintf("private_key=%x\nreplace_peers=true\npublic_key=%x\n%sendpoint=127.0.0.1:%s\npersistent_keepalive_interval=25\nreplace_allowed_ips=true\nallowed_ip=0.0.0.0/0\n",
+		client.Bytes(), s.key.PublicKey().Bytes(), s.sharedLine(), s.port)
 }
 
 // calls makes this server ask the client for a new handshake, as it does for two minutes when
@@ -192,6 +205,80 @@ func TestTheOldServerIsNotHeardAnymore(t *testing.T) {
 		t.Errorf("the old server was heard %d times", count)
 	}
 	new.hears(t, phone, "another packet at the second server")
+}
+
+// Servers of two providers: each knows the phone by another key, and one shares a second secret
+// with it. The one that is left must never be called with the key for the other, also while a lot
+// is being sent.
+func TestAnotherIdentity(t *testing.T) {
+	forFirst, forSecond := newKey(), newKey()
+	heard := &notes{}
+	shared := fmt.Sprintf("%x", newKey().Bytes())
+	first, second := newServerWith(t, forFirst, "", heard.logger()), newServerWith(t, forSecond, shared, heard.logger())
+	phone := newMadeUp()
+	tunnel, err := start(phone, first.settings(forFirst), true, (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.wireguard.Close()
+	first.hears(t, phone, "a packet at the first server")
+
+	phone.endless.Store(true)
+	phone.in <- hello
+	for range 50 {
+		if err := tunnel.set(second.settings(forSecond)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Millisecond)
+		if err := tunnel.set(first.settings(forFirst)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	phone.endless.Store(false)
+	// Two right calls within 20 ms are refused as well.
+	if count := heard.count("Received invalid initiation") - heard.count("handshake flood") - heard.count("handshake replay"); count != 0 {
+		t.Errorf("a server was called %d times with the key for the other", count)
+	}
+
+	// To the one with the second secret, and back to the one without: nothing of it may be left.
+	time.Sleep(100 * time.Millisecond)
+	if err := tunnel.set(second.settings(forSecond)); err != nil {
+		t.Fatal(err)
+	}
+	second.hears(t, phone, "a packet at the server with a second secret")
+	if err := tunnel.set(first.settings(forFirst)); err != nil {
+		t.Fatal(err)
+	}
+	first.hears(t, phone, "a packet at the server without one")
+	settings, _ := tunnel.wireguard.IpcGet()
+	if strings.Contains(settings, shared) {
+		t.Error("the second secret is left")
+	}
+	if strings.Count(settings, "public_key=") != 1 {
+		t.Error("the other server is still there")
+	}
+}
+
+// After a change of the network only the address of the server is written again. If that server is
+// gone by then, it must not come back.
+func TestAnAddressAloneBringsNoServerBack(t *testing.T) {
+	client := newKey()
+	old, new := newServer(t, client), newServer(t, client)
+	tunnel, err := start(newMadeUp(), old.settings(client), true, (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.wireguard.Close()
+	if err := tunnel.set(new.settings(client)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tunnel.set(fmt.Sprintf("public_key=%x\nupdate_only=true\nendpoint=127.0.0.1:%s\n", old.key.PublicKey().Bytes(), old.port)); err != nil {
+		t.Fatal(err)
+	}
+	if settings, _ := tunnel.wireguard.IpcGet(); strings.Count(settings, "public_key=") != 1 {
+		t.Error("the old server is back")
+	}
 }
 
 // iOS takes the interface away for a moment when it gets new settings. WireGuard would stop, and

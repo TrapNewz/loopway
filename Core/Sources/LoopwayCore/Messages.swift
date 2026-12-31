@@ -36,6 +36,34 @@ public struct Payload: Hashable, Codable, Sendable {
         return identities.indices.contains(place) ? identities[place] : nil
     }
 
+    /// The servers that can stand in for each other. A way into one network at home is no
+    /// replacement for the VPN: whoever is sent there would be without it and not know. And the
+    /// other way around, nobody finds their home behind another server.
+    public var usable: [Server] {
+        let ways = (identities ?? [identity].compactMap(\.self)).map(\.takesInternet)
+        guard ways.contains(false) else { return servers.filter { identity(for: $0) != nil } }
+        let takesInternet = { (server: Server) -> Bool? in
+            let place = server.identity ?? 0
+            return ways.indices.contains(place) ? ways[place] : nil
+        }
+        let isWanted: Bool
+        switch choice {
+        case .smart: isWanted = servers.contains { takesInternet($0) == true }
+        case .country(let country): isWanted = servers.contains { $0.country == country && takesInternet($0) == true }
+        case .city(let city): isWanted = servers.contains { $0.city == city && takesInternet($0) == true }
+        case .server(let id): isWanted = servers.first { $0.id == id }.flatMap(takesInternet) ?? true
+        }
+        return servers.filter { takesInternet($0) == isWanted }
+    }
+
+    /// Whether what was chosen is a way into the internet, and not only into some networks.
+    public var takesInternet: Bool { usable.first.flatMap(identity(for:))?.takesInternet != false }
+
+    /// Whether iOS should let nothing out around the VPN. Not if the server is only a way into
+    /// some networks: everything else would be cut off, also with the VPN on. iOS only looks at
+    /// this when it starts the VPN, so whoever changes it has to start again.
+    public var cutsOff: Bool { settings.mode.hasVPN && settings.blocksWithoutVPN && takesInternet }
+
     /// Names of the start options.
     public static let optionKey = "loopway"
     /// Starts the extension only to let it delete its copy.
@@ -181,17 +209,22 @@ public struct LogBook: Sendable {
 
     public mutating func clear() { (lines, repeated) = ([], [:]) }
 
-    /// Blacks out keys, account numbers, the phone's own address in the tunnel, the ID of a
-    /// NextDNS profile, and places. WireGuard shortens keys by itself; this is for whatever slips
-    /// through.
+    /// Blacks out keys, account numbers, the phone's own address in the tunnel, the address of the
+    /// server (it may stand at the user's home), the ID of a NextDNS profile, and places. WireGuard
+    /// shortens keys by itself; this is for whatever slips through.
     public static func clean(_ text: String) -> String {
         let clean = text
             .replacing(#/[A-Za-z0-9+\/]{42,}={0,2}/#, with: "[hidden]")
             // API keys
             .replacing(#/[A-Fa-f0-9]{24,}/#, with: "[hidden]")
             .replacing(#/\b[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}\b/#, with: "[hidden]")
-            .replacing(#/\b10\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b/#, with: "[address]")
+            // Those inside networks. The loopback's own are the same on every phone.
+            .replacing(#/\b(?!10\.7\.0\.[01]\b)(?:10|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)(?:\.[0-9]{1,3}){2,3}\b/#) {
+                $0.0.split(separator: ".").count == 4 ? "[address]" : String($0.0)
+            }
             .replacing(#/\b[Ff][CcDd][0-9A-Fa-f]{2}:[0-9A-Fa-f:]+/#, with: "[address]")
+            // With a port it's a server. Behind 127.0.0.1 the app and its VPN part talk.
+            .replacing(#/(?:\b(?!127\.0\.0\.1:)(?!0\.0\.0\.0:)[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[[0-9A-Fa-f]{1,4}:[0-9A-Fa-f:.]+\]):([0-9]{1,5})\b/#) { "[server]:\($0.1)" }
             .replacing(#/nextdns\.io\/[^\s"'<>)]+/#.ignoresCase(), with: "nextdns.io/[profile]")
             .replacing(#/[A-Za-z0-9\-]+\.dns\.nextdns\.io/#.ignoresCase(), with: "[profile].dns.nextdns.io")
             // The ID stands at the end of these addresses.

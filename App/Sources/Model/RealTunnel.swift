@@ -110,13 +110,16 @@ final class RealTunnel: Tunnel {
         return Self.best(of: try await NETunnelProviderManager.loadAllFromPreferences()) ?? NETunnelProviderManager()
     }
 
-    func install(_ settings: TunnelSettings, _ auto: AutoConnect) async throws {
+    func install(_ settings: TunnelSettings, _ auto: AutoConnect) async throws { try await install(settings, auto, takesInternet: nil) }
+
+    /// Without `takesInternet` it stays as it was at the last start.
+    private func install(_ settings: TunnelSettings, _ auto: AutoConnect, takesInternet: Bool?) async throws {
         try Self.checkSignature()
         let id = try Self.extensionID()
         do {
-            do { try await save(id, settings, auto) } catch let error as NSError where Self.isStale(error) {
+            do { try await save(id, settings, auto, takesInternet) } catch let error as NSError where Self.isStale(error) {
                 // Something else saved in the same moment.
-                try await save(id, settings, auto)
+                try await save(id, settings, auto, takesInternet)
             }
         } catch {
             log.add("iOS didn't save the VPN: \(Self.about(error))", isError: true)
@@ -129,15 +132,21 @@ final class RealTunnel: Tunnel {
         error.domain == NEVPNErrorDomain && error.code == NEVPNError.Code.configurationStale.rawValue
     }
 
-    private func save(_ id: String, _ settings: TunnelSettings, _ auto: AutoConnect) async throws {
+    private static let someNetworks = "someNetworks"
+
+    private func save(_ id: String, _ settings: TunnelSettings, _ auto: AutoConnect, _ takesInternet: Bool?) async throws {
         let isWanted = state == .on || state == .starting
         let manager = try await newest()
+        let old = (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
+        let isPartial = takesInternet.map { !$0 } ?? (old?[Self.someNetworks] as? Bool ?? false)
         let about = NETunnelProviderProtocol()
+        about.providerConfiguration = [Self.someNetworks: isPartial]
         about.providerBundleIdentifier = id
         about.serverAddress = "Loopway"
         // iOS then lets nothing out while the VPN is on but has no server. With the loopback
-        // alone there is no way out, so it would cut the phone off.
-        about.includeAllNetworks = settings.mode.hasVPN && settings.blocksWithoutVPN
+        // alone there is no way out, so it would cut the phone off. The same with a server that
+        // only leads into some networks, see `Payload.cutsOff`.
+        about.includeAllNetworks = settings.mode.hasVPN && settings.blocksWithoutVPN && !isPartial
         about.excludeLocalNetworks = settings.allowsLocalNetwork
         about.enforceRoutes = settings.mode.hasVPN && !settings.allowsLocalNetwork
         manager.protocolConfiguration = about
@@ -184,7 +193,7 @@ final class RealTunnel: Tunnel {
     }
 
     func start(_ payload: Payload, _ auto: AutoConnect) async throws {
-        try await install(payload.settings, auto)
+        try await install(payload.settings, auto, takesInternet: payload.takesInternet)
         guard let manager, let session = manager.connection as? NETunnelProviderSession else { throw Trouble.noExtension }
         do {
             var payload = payload

@@ -495,13 +495,12 @@ public class WireGuardAdapter {
         for case .some(let result) in resolutionResults {
             switch result {
             case .success((let sourceEndpoint, let resolvedEndpoint)):
-                if sourceEndpoint.host == resolvedEndpoint.host {
-                    self.logHandler(.verbose, "DNS64: mapped \(sourceEndpoint.host) to itself.")
-                } else {
-                    self.logHandler(.verbose, "DNS64: mapped \(sourceEndpoint.host) to \(resolvedEndpoint.host)")
+                // Without the addresses: the server may stand at the user's home.
+                if sourceEndpoint.host != resolvedEndpoint.host {
+                    self.logHandler(.verbose, "DNS64: this network needs another address for the server")
                 }
             case .failure(let resolutionError):
-                self.logHandler(.error, "Failed to resolve endpoint \(resolutionError.address): \(resolutionError.errorDescription ?? "(nil)")")
+                self.logHandler(.error, "DNS64: the server's address couldn't be translated: \(resolutionError.errorDescription ?? "(nil)")")
             }
         }
     }

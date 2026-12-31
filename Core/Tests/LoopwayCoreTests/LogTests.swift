@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct LogTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
-    private let call = LogBook.wireGuard + "Received invalid initiation message from 192.0.2.1:51820"
+    private let call = LogBook.wireGuard + "Received invalid initiation message from [server]:51820"
 
     /// What an old server did for two minutes in a real log.
     @Test func whatKeepsComingIsWrittenOnce() {
@@ -56,7 +56,12 @@ import Testing
         ("nextDNS(Resolver(profile: \"abc123\"))", "nextDNS(Resolver(profile: \"[profile]\"))"),
         ("from fc00:bbbb:bbbb:bb01::1:2 to 2001:db8::1", "from [address] to 2001:db8::1"),
         ("Position(latitude: 33.7, longitude: -117.9)", "Position(latitude: [place], longitude: [place])"),
+        // Any provider's network, and a server that may stand at home.
+        ("from 10.2.0.2, 10.14.0.2/16, 172.16.0.2, 192.168.1.7 and 100.64.0.9", "from [address], [address]/16, [address], [address] and [address]"),
+        ("write udp4 0.0.0.0:51234->192.0.2.1:51820: sendto", "write udp4 0.0.0.0:51234->[server]:51820: sendto"),
+        ("write udp6 [::]:51234->[2001:db8::1]:51820: no route", "write udp6 [::]:51234->[server]:51820: no route"),
         // What has to stay readable.
+        ("10.7.0.1 and 10.7.0.0, version 10.2.1, 127.0.0.1:20001", "10.7.0.1 and 10.7.0.0, version 10.2.1, 127.0.0.1:20001"),
         ("profile fits its ID: yes, own profile no", "profile fits its ID: yes, own profile no"),
         ("https://api.nextdns.io said 403, test.nextdns.io said ok", "https://api.nextdns.io said 403, test.nextdns.io said ok"),
         ("face:b00c is no address of ours", "face:b00c is no address of ours"),

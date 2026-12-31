@@ -193,6 +193,11 @@ import Testing
         var pong = ping
         pong[0] = 0
         #expect(Echo.answer(pong, identifier: 0xABCD) == 7 && Echo.answer(pong, identifier: 1) == nil)
+        // IPv6 has other numbers, and the system does the sum.
+        var other = Echo.request(identifier: 0xABCD, sequence: 7, isIPv6: true)
+        #expect(other[0] == 128 && other[2] == 0 && other[3] == 0 && Echo.answer(other, identifier: 0xABCD, isIPv6: true) == nil)
+        other[0] = 129
+        #expect(Echo.answer(other, identifier: 0xABCD, isIPv6: true) == 7 && Echo.answer(pong, identifier: 0xABCD, isIPv6: true) == nil)
         let header: [UInt8] = [0x45] + [UInt8](repeating: 0, count: 19)
         #expect(Echo.answer(header + pong, identifier: 0xABCD) == 7)
         #expect(Echo.answer(header, identifier: 0) == nil && Echo.answer([], identifier: 0) == nil && Echo.answer([0x4F], identifier: 0) == nil)

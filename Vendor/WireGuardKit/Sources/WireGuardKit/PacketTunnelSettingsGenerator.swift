@@ -27,7 +27,8 @@ class PacketTunnelSettingsGenerator {
 
         assert(tunnelConfiguration.peers.count == resolvedEndpoints.count)
         for (peer, resolvedEndpoint) in zip(self.tunnelConfiguration.peers, self.resolvedEndpoints) {
-            wgSettings.append("public_key=\(peer.publicKey.hexKey)\n")
+            // Never a new peer: without the rest of its settings it would only be in the way.
+            wgSettings.append("public_key=\(peer.publicKey.hexKey)\nupdate_only=true\n")
 
             let result = resolvedEndpoint.map(Self.reresolveEndpoint)
             if case .success((_, let resolvedEndpoint)) = result {
