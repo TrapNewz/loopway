@@ -1,9 +1,10 @@
 #!/bin/bash
-# Takes pictures in a simulator: tools/pictures.sh <Loopway.app> <folder> <light|dark> <en|fr|more>
+# Takes pictures in a simulator: tools/pictures.sh <Loopway.app> <folder> <light|dark> <en|fr|more>...
 # "en" and "fr" are every screen, "more" is other colours, large text and strong contrast.
 # Everything on them is made up, see DemoTunnel.swift.
 set -euo pipefail
-app=$1 out=$2 mode=$3 set=$4
+app=$1 out=$2 mode=$3
+shift 3
 id=com.trapnewz.loopway
 mkdir -p "$out"
 
@@ -29,9 +30,10 @@ picture() { # name, seconds, arguments
 # The very first start takes long on a new simulator.
 picture warm-up 20 -state off
 rm "$out/warm-up.png"
+for set in "$@"; do
 if [ "$set" != more ]; then
   language=$set
-  p() { local name=$1; shift; picture "$language-$name" 3 -language $language "$@"; }
+  p() { local name=$1; shift; picture "$language-$name" 2 -language $language "$@"; }
   p welcome-1 -state welcome
   p welcome-2 -state step2
   p welcome-3 -state step3
@@ -62,6 +64,7 @@ xcrun simctl ui "$phone" increase_contrast enabled
 picture contrast 3 -language en -state connected -tab servers
 xcrun simctl ui "$phone" increase_contrast disabled
 fi
+done
 
 # A crash leaves a report behind.
 reports=$(find ~/Library/Logs/DiagnosticReports -name 'Loopway*' 2> /dev/null || true)

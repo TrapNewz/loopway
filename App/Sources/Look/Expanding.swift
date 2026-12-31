@@ -10,6 +10,7 @@ final class Stage {
     /// 0 is the card, 1 is the page.
     private(set) var progress = 0.0
     private var isClosing = false
+    private var closing = 0
     /// Where the cards are now. Not watched, or every scroll would redraw everything.
     @ObservationIgnored fileprivate var frames: [String: CGRect] = [:]
 
@@ -30,11 +31,21 @@ final class Stage {
         guard let id = open else { return }
         if let frame = frames[id] { start = frame }
         isClosing = true
-        withAnimation(Motion.slow, completionCriteria: .logicallyComplete) { progress = 0 } completion: {
-            // Someone may have opened it again meanwhile.
-            guard self.isClosing else { return }
-            (self.open, self.isClosing) = (nil, false)
+        closing += 1
+        let mine = closing
+        withAnimation(Motion.slow, completionCriteria: .logicallyComplete) { progress = 0 } completion: { self.finish(mine) }
+        // The screen below stays out of reach until the page is gone, so that must not depend
+        // on an animation alone.
+        Task {
+            try? await Task.sleep(for: .seconds(0.9))
+            finish(mine)
         }
+    }
+
+    /// Someone may have opened it again meanwhile.
+    private func finish(_ number: Int) {
+        guard isClosing, number == closing else { return }
+        (open, isClosing) = (nil, false)
     }
 
     fileprivate func pull(_ distance: Double) { progress = max(0.55, 1 - max(0, distance) / 700) }

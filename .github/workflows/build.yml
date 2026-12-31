@@ -115,17 +115,17 @@ jobs:
           archive: false
 
   pictures:
-    name: Pictures (${{ matrix.mode }}, ${{ matrix.set }})
+    name: Pictures (${{ matrix.mode }})
     needs: app
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        mode: [light, dark]
-        set: [en, fr]
+        # Two Macs, not more: GitHub has few, and jobs that wait too long are given up.
         include:
-          - {mode: dark, set: more}
+          - {mode: light, sets: en fr}
+          - {mode: dark, sets: en fr more}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,23 +140,19 @@ jobs:
       - name: Take pictures
         run: |
           tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
-          ./tools/pictures.sh build/app/Debug-iphonesimulator/Loopway.app build/pictures ${{ matrix.mode }} ${{ matrix.set }}
+          ./tools/pictures.sh build/app/Debug-iphonesimulator/Loopway.app build/pictures ${{ matrix.mode }} ${{ matrix.sets }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: pictures-${{ matrix.mode }}-${{ matrix.set }}
+          name: pictures-${{ matrix.mode }}
           path: build/pictures
           if-no-files-found: ignore
 
   taps:
-    name: Try it (${{ matrix.what }})
+    name: Taps and accessibility
     needs: app
     runs-on: xcode-27
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        what: [taps, audit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,11 +167,11 @@ jobs:
       - name: Tap through the app
         run: |
           tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
-          ./tools/taps.sh build/app ${{ matrix.what }}
+          ./tools/taps.sh build/app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: ${{ matrix.what }}
+          name: taps
           path: build/taps.xcresult
           if-no-files-found: ignore
 
