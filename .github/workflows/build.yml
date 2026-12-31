@@ -1,0 +1,105 @@
+# Tests everything, builds the app, takes pictures of every screen and packs an IPA that is
+# not signed for a phone: Feather and others do that.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tunnel:
+    name: Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Tunnel/go.mod
+          cache-dependency-path: Tunnel/go.sum
+      - name: Format, vet and test
+        working-directory: Tunnel
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...
+          go test -run '^$' -fuzz FuzzRead -fuzztime 15s ./loopback
+
+  core:
+    name: Swift tests
+    runs-on: ubuntu-latest
+    container: swift:6.3-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test --package-path Core
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the whole history
+        run: ./tools/secrets.sh
+
+  app:
+    name: iPhone app
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Tunnel/go.mod
+          cache-dependency-path: Tunnel/go.sum
+
+      - name: Take the newest finished Xcode
+        run: ./tools/xcode.sh
+
+      - name: Build wireguard-go with the loopback
+        run: ./Tunnel/build.sh
+
+      - name: Make the project
+        run: |
+          brew install xcodegen
+          xcodegen
+
+      - name: Build for the simulator
+        run: ./tools/build.sh simulator
+
+      - name: Build the IPA
+        run: ./tools/build.sh phone
+
+      - name: Look inside the IPA
+        run: ./tools/check-ipa.sh build/Loopway.ipa
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Loopway.ipa
+          path: build/Loopway.ipa
+          archive: false
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Loopway-simulator.tar.gz
+          path: build/Loopway-simulator.tar.gz
+          archive: false

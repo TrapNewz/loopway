@@ -1,0 +1,102 @@
+# The Xcode project, made by XcodeGen: `Tunnel/build.sh`, then `xcodegen` in this folder.
+name: Loopway
+options:
+  bundleIdPrefix: com.trapnewz
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+packages:
+  LoopwayCore:
+    path: Core
+  WireGuardKit:
+    path: Vendor/WireGuardKit
+
+settings:
+  base:
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    "ARCHS[sdk=iphonesimulator*]": arm64
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  Loopway:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Sources
+      - path: App/Resources
+      - path: App/Assets.xcassets
+      - path: Shared
+        excludes: ["*.entitlements"]
+    dependencies:
+      - target: LoopwayTunnel
+      - package: LoopwayCore
+    info:
+      path: build/App-Info.plist
+      properties:
+        CFBundleDisplayName: Loopway
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, fr]
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIAppFonts: [GoogleSansFlex.ttf]
+        # 120 pictures a second on phones that can
+        CADisableMinimumFrameDurationOnPhone: true
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        LSSupportsOpeningDocumentsInPlace: false
+        # Shows Loopway in the share sheet for Mullvad's files
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: WireGuard configuration
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.wireguard.config.quick, public.zip-archive]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.wireguard.config.quick
+            UTTypeDescription: WireGuard configuration
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [conf]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.trapnewz.loopway
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Shared/Loopway.entitlements
+
+  LoopwayTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extension
+      - path: Shared
+        excludes: ["*.entitlements"]
+    dependencies:
+      - package: LoopwayCore
+      - package: WireGuardKit
+      - sdk: NetworkExtension.framework
+    info:
+      path: build/Tunnel-Info.plist
+      properties:
+        CFBundleDisplayName: Loopway
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.trapnewz.loopway.tunnel
+        CODE_SIGN_ENTITLEMENTS: Shared/Loopway.entitlements
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/build/tunnel/iphoneos
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/build/tunnel/iphonesimulator
+
+schemes:
+  Loopway:
+    build:
+      targets:
+        Loopway: all
