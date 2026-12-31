@@ -57,6 +57,7 @@ if [ "$set" != more ]; then
   p settings-dns-own -state connected -tab settings -page dns -dns cloudflare -open own -end YES
   p settings-dns-fails -state connected -tab settings -page dns -dns quad9 -dnsstate fails
   p settings-nextdns-numbers -state connected -tab settings -page nextdns -dns nextdns -nextdns key
+  p settings-nextdns-unclear -state connected -tab settings -page nextdns -dns nextdns -nextdns unclear
   p settings-nextdns-lists -state connected -tab settings -page nextdns -dns nextdns -nextdns key -end YES
   p trouble-entitlement -state noEntitlement
   p trouble-extension -state noExtension

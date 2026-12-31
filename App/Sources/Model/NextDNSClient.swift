@@ -33,6 +33,8 @@ enum NextDNSClient {
             // Only ever to this one place.
             guard url.scheme == "https", url.host() == NextDNS.profilesURL.host() else { return .failure(.other("address")) }
             request.setValue(key.text, forHTTPHeaderField: "X-Api-Key")
+        } else {
+            request.setValue(NextDNS.testAgent, forHTTPHeaderField: "User-Agent")
         }
         do {
             let (bytes, response) = try await session.bytes(for: request)

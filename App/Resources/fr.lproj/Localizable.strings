@@ -195,9 +195,12 @@
 "nextdns.usage.inactive" = "Cet iPhone n’utilise pas NextDNS";
 "nextdns.usage.inactive.text" = "Ce qu’il fait maintenant n’est pas dans ces chiffres.";
 "nextdns.usage.unknown" = "Pas encore vérifié";
+"nextdns.usage.unknown.text" = "La flèche demande si cet iPhone utilise NextDNS.";
 "nextdns.usage.checking" = "Vérification";
-"nextdns.usage.offline" = "Impossible de joindre NextDNS";
-"nextdns.usage.about" = "Si cet iPhone utilise NextDNS";
+"nextdns.usage.checking.text" = "Loopway demande si cet iPhone utilise NextDNS.";
+"nextdns.usage.unclear" = "Vérification impossible";
+"nextdns.usage.offline.text" = "NextDNS n’a pas répondu. On ne sait donc pas si cet iPhone l’utilise.";
+"nextdns.usage.unclear.text" = "NextDNS n’a pas dit si cet iPhone l’utilise.";
 "nextdns.usage.check" = "Vérifier à nouveau";
 "nextdns.use" = "Utiliser NextDNS dans le VPN";
 "nextdns.profile" = "Profil";

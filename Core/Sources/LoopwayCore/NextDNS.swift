@@ -119,7 +119,10 @@ public enum NextDNS {
         /// NextDNS, but not with the profile chosen here.
         case otherProfile
         case inactive
+        /// No answer. That says nothing about the lookups.
         case offline
+        /// An answer, but not one that says yes or no.
+        case unclear
     }
 }
 
@@ -158,6 +161,9 @@ extension NextDNS {
     public static let profilesURL = URL(string: "https://api.nextdns.io/profiles")!
     /// Says how a lookup of this phone arrived. The key is never sent there.
     public static let testURL = URL(string: "https://test.nextdns.io/")!
+    /// `testURL` answers this name with the bare facts, and everyone else with a web page that has
+    /// to be run in a browser. NextDNS's own tool, github.com/nextdns/diag, asks like this too.
+    public static let testAgent = "curl"
 }
 
 // MARK: Answers
@@ -326,11 +332,12 @@ extension NextDNS {
     /// Reads the answer of `testURL`. It names the profile by its fingerprint, so `known` is needed
     /// to compare it with the ID. Whoever only typed an ID, without an account here, hears that it
     /// is in use as soon as it is any profile.
+    /// Only NextDNS's own word counts as a no. Anything else means that nobody knows.
     public static func usage(_ data: Data, profile: String?, known: [Profile]) -> Usage {
         struct Found: Decodable { var status: String, `protocol`: Maybe<String>?, profile: Maybe<String>? }
         // A page to sign in to a Wi-Fi network answers too, but not like this.
-        guard data.count <= mostBytes, let found = try? JSONDecoder().decode(Found.self, from: data) else { return .offline }
-        guard found.status == "ok" else { return .inactive }
+        guard data.count <= mostBytes, let found = try? JSONDecoder().decode(Found.self, from: data) else { return .unclear }
+        guard found.status == "ok" else { return found.status == "unconfigured" ? .inactive : .unclear }
         guard let arrived = found.profile?.value, !arrived.isEmpty else { return .otherProfile }
         if arrived != profile {
             let mine = known.first { $0.id == profile }?.fingerprint
