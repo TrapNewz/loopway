@@ -25,13 +25,13 @@ final class Backend: @unchecked Sendable {
 
     /// `address` is where the server is. Its file may only have a name, and that was looked up
     /// before. Without any the tunnel is there, and what wants out waits.
-    func start(_ payload: Payload, server: Server?, address: String?) async throws {
-        let setup = try Self.setup(payload, server, address)
+    func start(_ settings: TunnelSettings, _ identity: Identity?, server: Server?, address: String?) async throws {
+        let setup = try Self.setup(settings, identity, server, address)
         try await run { [adapter] in adapter.start(setup, completionHandler: $0) }
     }
 
-    func update(_ payload: Payload, server: Server?, address: String?) async throws {
-        let setup = try Self.setup(payload, server, address)
+    func update(_ settings: TunnelSettings, _ identity: Identity?, server: Server?, address: String?) async throws {
+        let setup = try Self.setup(settings, identity, server, address)
         try await run { [adapter] in adapter.update(setup, completionHandler: $0) }
     }
 
@@ -49,11 +49,10 @@ final class Backend: @unchecked Sendable {
         }
     }
 
-    private static func setup(_ payload: Payload, _ server: Server?, _ address: String?) throws -> TunnelSetup {
-        let identity = payload.identity(for: server)
-        let plan = NetworkPlan(settings: payload.settings, identity: identity)
+    private static func setup(_ settings: TunnelSettings, _ identity: Identity?, _ server: Server?, _ address: String?) throws -> TunnelSetup {
+        let plan = NetworkPlan(settings: settings, identity: identity)
         var configuration: TunnelConfiguration?
-        if payload.settings.mode.hasVPN {
+        if settings.mode.hasVPN {
             guard let server, let identity, let key = PrivateKey(base64Key: identity.key.base64),
                 let publicKey = PublicKey(base64Key: server.publicKey), let port = NWEndpoint.Port(rawValue: server.port)
             else { throw Problem.badConfiguration }
@@ -66,7 +65,7 @@ final class Backend: @unchecked Sendable {
             configuration = TunnelConfiguration(name: nil, interface: InterfaceConfiguration(privateKey: key), peers: [peer])
         }
         return TunnelSetup(
-            wireGuard: configuration, isLoopbackOn: payload.settings.mode.hasLoopback, networkSettings: networkSettings(plan),
+            wireGuard: configuration, isLoopbackOn: settings.mode.hasLoopback, networkSettings: networkSettings(plan),
             networkKey: "\(plan)")
     }
 
