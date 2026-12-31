@@ -19,7 +19,10 @@ final class RealTunnel: Tunnel {
     }
 
     private func note() {
-        if state != lastState { log.add("iOS says: \(state)") }
+        if state != lastState {
+            lastReport = ""
+            log.add("iOS says: \(state)")
+        }
         lastState = state
         changed()
     }
@@ -30,13 +33,16 @@ final class RealTunnel: Tunnel {
         let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) }
         let about = Bundle.main.infoDictionary
         let version = "\(about?["CFBundleShortVersionString"] ?? "?") (\(about?["CFBundleVersion"] ?? "?")), iOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
-        var parts = ["Loopway \(version). App \(Bundle.main.bundleIdentifier ?? "?"): Network Extensions \(Signature.vpn(profile: profile))"]
+        var parts = ["Loopway \(version). App \(Bundle.main.bundleIdentifier ?? "?"): Network Extensions \(Signature.vpn(profile: profile)), profile fits its ID: \(fits(Bundle.main.bundleIdentifier, profile))"]
         if let part = extensionPart(), let id = part.bundleIdentifier {
             let own = try? Data(contentsOf: part.bundleURL.appending(path: "embedded.mobileprovision"))
-            let covers = Signature.covers(id, profile: own ?? profile).map { $0 ? "yes" : "NO" } ?? "unknown"
-            parts.append("VPN part \(id): Network Extensions \(Signature.vpn(profile: own)), own profile \(own == nil ? "no" : "yes"), profile fits its ID: \(covers)")
+            parts.append("VPN part \(id): Network Extensions \(Signature.vpn(profile: own)), own profile \(own == nil ? "no" : "yes"), profile fits its ID: \(fits(id, own ?? profile))")
         } else { parts.append("The VPN part is missing") }
         return parts.joined(separator: ". ")
+    }
+
+    private static func fits(_ id: String?, _ profile: Data?) -> String {
+        id.flatMap { Signature.covers($0, profile: profile) }.map { $0 ? "yes" : "NO" } ?? "unknown"
     }
 
     private static func extensionPart() -> Bundle? {
@@ -169,18 +175,43 @@ final class RealTunnel: Tunnel {
         guard state == .on || state == .starting, let session = manager?.connection as? NETunnelProviderSession,
             let data = try? Wire.pack(request)
         else { return nil }
-        let answer: Data? = await withCheckedContinuation { done in
+        let reply: Reply = await withCheckedContinuation { done in
             // iOS drops the answer when the extension ends meanwhile. Nobody may wait forever.
             let once = Once(done)
             // `@Sendable`: iOS may answer on any thread.
-            do { try session.sendProviderMessage(data) { @Sendable in once.resume($0) } } catch { once.resume(nil) }
+            do { try session.sendProviderMessage(data) { @Sendable in once.resume(.answered($0)) } } catch {
+                once.resume(.refused(Self.about(error)))
+            }
             Task {
                 try? await Task.sleep(for: .seconds(4))
-                once.resume(nil)
+                once.resume(.silent)
             }
         }
-        return answer.flatMap { try? Wire.unpack(Answer.self, from: $0) }
+        // Why there is no answer is the only thing that helps to find out more.
+        switch reply {
+        case .answered(let data?):
+            do {
+                let answer = try Wire.unpack(Answer.self, from: data)
+                report("The VPN part answers")
+                return answer
+            } catch { report("The VPN part answered \(data.count) bytes that can't be read: \(Self.about(error))", isError: true) }
+        case .answered(nil): report("The VPN part answered with nothing", isError: true)
+        case .refused(let why): report("iOS didn't pass on a question: \(why)", isError: true)
+        case .silent: report("The VPN part didn't answer in 4 seconds", isError: true)
+        }
+        return nil
     }
+
+    private var lastReport = ""
+
+    /// Only when it changed: the question is asked every second.
+    private func report(_ text: String, isError: Bool = false) {
+        guard text != lastReport else { return }
+        lastReport = text
+        log.add(text, isError: isError)
+    }
+
+    func note(_ text: String, isError: Bool) { log.add(text, isError: isError) }
 
     func lastProblem() async -> String? {
         guard let connection = manager?.connection else { return nil }
@@ -214,18 +245,25 @@ final class RealTunnel: Tunnel {
     }
 }
 
+/// What came of a question to the VPN part.
+private enum Reply: Sendable {
+    case answered(Data?)
+    case refused(String)
+    case silent
+}
+
 /// Resumes a continuation once, whoever comes first.
 private final class Once: @unchecked Sendable {
     private let lock = NSLock()
-    private var done: CheckedContinuation<Data?, Never>?
+    private var done: CheckedContinuation<Reply, Never>?
 
-    init(_ done: CheckedContinuation<Data?, Never>) { self.done = done }
+    init(_ done: CheckedContinuation<Reply, Never>) { self.done = done }
 
-    func resume(_ data: Data?) {
-        let waiting = lock.withLock { () -> CheckedContinuation<Data?, Never>? in
+    func resume(_ reply: Reply) {
+        let waiting = lock.withLock { () -> CheckedContinuation<Reply, Never>? in
             defer { done = nil }
             return done
         }
-        waiting?.resume(returning: data)
+        waiting?.resume(returning: reply)
     }
 }

@@ -113,6 +113,7 @@ final class AppModel {
         // Asked again, because it may have ended while the question was on its way.
         let state = tunnel.state
         if state != .on { answer = nil }
+        if state == .on, answer == nil { await tryLoopback() } else if state != .on { (loopback, hasTried) = (nil, false) }
         let new: Phase
         switch state {
         case .off, .stopping: new = isBusy && phase == .connecting ? .connecting : .off
@@ -121,6 +122,8 @@ final class AppModel {
             switch answer?.phase {
             case .connected: new = .connected
             case .offline: new = .waiting
+            // Without an answer the loopback alone can still be judged: it was just tried.
+            case nil where !settings.mode.hasVPN && loopback != nil: new = .connected
             default: new = .connecting
             }
         }
@@ -129,7 +132,7 @@ final class AppModel {
             withAnimation(new == phase ? Motion.spatial : Motion.slow) { (phase, status) = (new, answer) }
         }
         // It runs, but says nothing. Turning forever would only hide that.
-        if state == .on, answer == nil { silentSince = silentSince ?? .now } else { silentSince = nil }
+        if state == .on, answer == nil, new != .connected { silentSince = silentSince ?? .now } else { silentSince = nil }
         if let since = silentSince, Date.now.timeIntervalSince(since) > 15, trouble == nil {
             silentSince = nil
             trouble = .silent
@@ -149,6 +152,22 @@ final class AppModel {
     }
 
     private var tunnelLog: [LogLine] = []
+
+    /// Milliseconds, if the app reached itself through the loopback.
+    private var loopback: Int?
+    private var hasTried = false
+
+    /// Once for each connection, when the VPN part says nothing.
+    private func tryLoopback() async {
+        guard !hasTried, settings.mode.hasLoopback else { return }
+        hasTried = true
+        switch await LoopbackCheck.run() {
+        case .works(let milliseconds):
+            loopback = milliseconds
+            tunnel.note("Tried the loopback myself: it works, \(milliseconds) ms", isError: false)
+        case .failed(let why): tunnel.note("Tried the loopback myself: \(why)", isError: true)
+        }
+    }
 
     func followLog() async {
         tunnelLog = []

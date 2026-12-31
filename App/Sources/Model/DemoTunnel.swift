@@ -18,6 +18,8 @@
 
         func load() async {}
 
+        func note(_ text: String, isError: Bool) { log.add(text, isError: isError) }
+
         func install(_ settings: TunnelSettings, _ auto: AutoConnect) async throws {
             isInstalled = true
             changed()

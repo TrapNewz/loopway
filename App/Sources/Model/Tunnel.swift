@@ -27,6 +27,7 @@ protocol Tunnel: AnyObject {
     var isInstalled: Bool { get }
     /// What happened on the app's side, for the live log.
     var log: LogBook { get }
+    func note(_ text: String, isError: Bool)
     /// Called after every change of the state.
     var changed: () -> Void { get set }
 
