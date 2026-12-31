@@ -9,6 +9,7 @@ Taken from [WireGuard/wireguard-apple](https://github.com/WireGuard/wireguard-ap
 | `PacketTunnelSettingsGenerator.swift` | Only makes the text for wireguard-go. Routes and addresses come from `NetworkPlan` in LoopwayCore. |
 | `wireguard.h` | The functions of Loopway's bridge. |
 | `api-apple.go` | Moved to `Tunnel/`. Puts the loopback in front of WireGuard, runs it alone, and gives statistics. Locks around everything Swift can call from several threads. Limits Go's memory. |
+| `WireGuardKitC.h` | Includes `sys/types.h`, which Xcode 27 asks for. |
 | `Package.swift` | iOS only. |
 | everything else | Unchanged. |
 
