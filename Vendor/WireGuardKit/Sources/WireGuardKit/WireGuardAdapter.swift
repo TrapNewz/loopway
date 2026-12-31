@@ -90,6 +90,9 @@ public class WireGuardAdapter {
     /// What was asked for last.
     private var setup: TunnelSetup?
 
+    /// When something that had ended by itself was started again.
+    private var restarted: ContinuousClock.Instant?
+
     /// Tunnel device file descriptor.
     private var tunnelFileDescriptor: Int32? {
         var ctlInfo = ctl_info()
@@ -183,12 +186,18 @@ public class WireGuardAdapter {
             let handle: Int32
             switch self.state {
             case .started(let running, _), .loopback(let running), .temporaryShutdown(_, .some(let running)): handle = running
-            case .temporaryShutdown(_, .none), .stopped:
+            case .stopped:
+                self.startAgain()
+                completionHandler(nil)
+                return
+            case .temporaryShutdown(_, .none):
                 completionHandler(nil)
                 return
             }
             var values = [Int64](repeating: 0, count: 4)
             guard wgGetStats(handle, &values) == 0 else {
+                // It has ended by itself, because the interface failed.
+                self.startAgain()
                 completionHandler(nil)
                 return
             }
@@ -217,6 +226,7 @@ public class WireGuardAdapter {
                 self.networkMonitor = networkMonitor
                 completionHandler(nil)
             } catch {
+                self.setup = nil
                 completionHandler(Self.adapterError(error))
             }
         }
@@ -238,7 +248,8 @@ public class WireGuardAdapter {
         }
     }
 
-    /// Change to another server, or to other settings, while the tunnel stays.
+    /// Change to another server, or to other settings, while the tunnel stays. The same setup
+    /// once more means that the server should be tried again from the beginning.
     public func update(_ setup: TunnelSetup, completionHandler: @escaping (WireGuardAdapterError?) -> Void) {
         workQueue.async {
             guard let before = self.setup else {
@@ -246,12 +257,18 @@ public class WireGuardAdapter {
                 return
             }
 
-            // Tell the system that the tunnel is going to reconnect using new WireGuard
-            // configuration.
-            // This will broadcast the `NEVPNStatusDidChange` notification to the GUI process.
-            self.packetTunnelProvider?.reasserting = true
+            // Only DNS, routes or the loopback: the connection to the server stays as it is.
+            let isOnlyAround = setup.wireGuard == before.wireGuard
+                && (setup.networkKey != before.networkKey || setup.isLoopbackOn != before.isLoopbackOn)
+
+            if !isOnlyAround {
+                // Tell the system that the tunnel is going to reconnect using new WireGuard
+                // configuration.
+                // This will broadcast the `NEVPNStatusDidChange` notification to the GUI process.
+                self.packetTunnelProvider?.reasserting = true
+            }
             defer {
-                self.packetTunnelProvider?.reasserting = false
+                if !isOnlyAround { self.packetTunnelProvider?.reasserting = false }
             }
 
             do {
@@ -261,6 +278,15 @@ public class WireGuardAdapter {
                 self.setup = setup
 
                 switch (self.state, setup.wireGuard) {
+                case (.started(let handle, _), .some) where isOnlyAround:
+                    wgSetLoopback(handle, setup.isLoopbackOn ? 1 : 0)
+
+                case (.temporaryShutdown(_, let loopback), .some(let configuration)) where self.isOffline:
+                    // The server's turn comes with the network. Only the loopback changes now.
+                    let settingsGenerator = try self.makeSettingsGenerator(with: configuration)
+                    if !setup.isLoopbackOn, let loopback = loopback { wgTurnOff(loopback) }
+                    self.state = .temporaryShutdown(settingsGenerator, setup.isLoopbackOn ? loopback ?? self.loopbackWhileOffline() : nil)
+
                 case (.started(let handle, _), .some(let configuration)):
                     let settingsGenerator = try self.makeSettingsGenerator(with: configuration)
                     let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
@@ -341,6 +367,35 @@ public class WireGuardAdapter {
 
     private static func adapterError(_ error: Error) -> WireGuardAdapterError {
         return error as? WireGuardAdapterError ?? .setNetworkSettings(error)
+    }
+
+    private var isOffline: Bool {
+        return self.networkMonitor.map { !$0.currentPath.status.isSatisfiable } ?? false
+    }
+
+    private func loopbackWhileOffline() -> Int32? {
+        do { return try self.startLoopback() } catch {
+            self.logHandler(.error, "The loopback didn't start while offline: \(error)")
+            return nil
+        }
+    }
+
+    /// For what ended by itself. At most every 10 seconds, in case it ends again at once.
+    private func startAgain() {
+        guard let setup = self.setup else { return }
+        let now = ContinuousClock.now
+        if let restarted = self.restarted, now - restarted < .seconds(10) { return }
+        self.restarted = now
+        self.logHandler(.error, "The tunnel ended by itself, starting it again")
+        if case .temporaryShutdown(let settingsGenerator, let loopback) = self.state {
+            if let loopback = loopback { wgTurnOff(loopback) }
+            self.state = .temporaryShutdown(settingsGenerator, setup.isLoopbackOn ? self.loopbackWhileOffline() : nil)
+            return
+        }
+        self.turnOff()
+        do { try self.turnOn(setup) } catch {
+            self.logHandler(.error, "Failed to restart: \(error)")
+        }
     }
 
     /// Starts what the setup asks for. The network settings have to be set already.
@@ -459,6 +514,9 @@ public class WireGuardAdapter {
         switch self.state {
         case .started(let handle, let settingsGenerator):
             if path.status.isSatisfiable {
+                // Also after our own new DNS or routes, which iOS reports the same way. New
+                // sockets cost next to nothing, because the port and the keys stay. Missing a
+                // real change would cost the connection.
                 let (wgConfig, resolutionResults) = settingsGenerator.endpointUapiConfiguration()
                 self.logEndpointResolutionResults(resolutionResults)
 
@@ -469,7 +527,7 @@ public class WireGuardAdapter {
                 self.logHandler(.verbose, "Connectivity offline, pausing WireGuard.")
 
                 wgTurnOff(handle)
-                let loopback = self.setup?.isLoopbackOn == true ? try? self.startLoopback() : nil
+                let loopback = self.setup?.isLoopbackOn == true ? self.loopbackWhileOffline() : nil
                 self.state = .temporaryShutdown(settingsGenerator, loopback)
             }
 

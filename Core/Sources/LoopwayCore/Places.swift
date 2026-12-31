@@ -35,6 +35,14 @@ public enum Places {
         return 12742 * asin(min(1, part.squareRoot()))
     }
 
+    /// Worked out here. Asking iOS for the name of a place would send the place to Apple.
+    public static func nearest(_ position: Position, among cities: some Sequence<String>) -> String? {
+        let here = (position.latitude, position.longitude)
+        return cities.compactMap { all[$0] }
+            .map { (distance(here, ($0.latitude, $0.longitude)), $0.code) }
+            .min { $0 < $1 }?.1
+    }
+
     /// Roughly where the phone is, read from its time zone. No location permission is
     /// needed for that, and it only decides which cities are worth measuring.
     public static func rough(_ zone: TimeZone) -> (Double, Double) {

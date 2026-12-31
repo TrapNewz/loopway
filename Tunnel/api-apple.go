@@ -17,22 +17,15 @@ package main
 import "C"
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"runtime/debug"
-	"strconv"
-	"strings"
 	"sync"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
-	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
-
-	"github.com/TrapNewz/loopway/tunnel/loopback"
 )
 
 // iOS ends a packet tunnel at about 50 MB, everything counted. Go tidies up more often
@@ -59,16 +52,6 @@ func (l cLogger) Printf(format string, args ...any) {
 }
 
 var logger = &device.Logger{Verbosef: cLogger(0).Printf, Errorf: cLogger(1).Printf}
-
-// A tunnel is WireGuard with the loopback in front, or the loopback alone.
-type tunnel struct {
-	wireguard *device.Device
-	loop      *loopback.Device
-	pump      *loopback.Pump
-	// Held while WireGuard gets a new configuration or new sockets. Both at the same time
-	// can wait for each other forever inside wireguard-go.
-	changing *sync.Mutex
-}
 
 var (
 	tunnelsLock sync.Mutex
@@ -127,21 +110,12 @@ func wgTurnOn(settings *C.char, tunFd, loopbackOn int32) int32 {
 		logger.Errorf("%v", err)
 		return -1
 	}
-	// Everything iOS sends into the tunnel passes the loopback before WireGuard.
-	loop := loopback.Wrap(opened, loopbackOn != 0)
-	dev := device.NewDevice(loop, conn.NewStdNetBind(), logger)
-	if err = dev.IpcSet(C.GoString(settings)); err != nil {
-		logger.Errorf("Unable to set IPC settings: %v", err)
-		dev.Close()
+	t, err := start(opened, C.GoString(settings), loopbackOn != 0, logger)
+	if err != nil {
+		logger.Errorf("%v", err)
 		return -1
 	}
-	if err = dev.Up(); err != nil {
-		logger.Errorf("Unable to start: %v", err)
-		dev.Close()
-		return -1
-	}
-	logger.Verbosef("Device started")
-	return keep(tunnel{wireguard: dev, loop: loop, changing: new(sync.Mutex)})
+	return keep(t)
 }
 
 // wgLoopbackOn runs the loopback without any VPN.
@@ -153,9 +127,7 @@ func wgLoopbackOn(tunFd int32) int32 {
 		logger.Errorf("%v", err)
 		return -1
 	}
-	pump := loopback.Start(opened, func(err error) { logger.Errorf("The loopback stopped: %v", err) })
-	logger.Verbosef("Loopback started")
-	return keep(tunnel{loop: pump.Device, pump: pump})
+	return keep(loopbackOnly(opened, logger))
 }
 
 //export wgSetLoopback
@@ -186,10 +158,7 @@ func wgSetConfig(handle int32, settings *C.char) int64 {
 	if !ok || t.wireguard == nil {
 		return 0
 	}
-	t.changing.Lock()
-	err := t.wireguard.IpcSet(C.GoString(settings))
-	t.changing.Unlock()
-	if err != nil {
+	if err := t.set(C.GoString(settings)); err != nil {
 		logger.Errorf("Unable to set IPC settings: %v", err)
 		if ipcErr, ok := err.(*device.IPCError); ok {
 			return ipcErr.ErrorCode()
@@ -200,8 +169,8 @@ func wgSetConfig(handle int32, settings *C.char) int64 {
 }
 
 // wgGetStats fills in: bytes received, bytes sent, time of the last handshake in
-// seconds since 1970, packets turned around by the loopback. There is no way to read the
-// whole configuration, because it holds the private key.
+// seconds since 1970, packets turned around by the loopback. -1 when it has ended by itself.
+// There is no way to read the whole configuration, because it holds the private key.
 //
 //export wgGetStats
 func wgGetStats(handle int32, out *C.int64_t) int32 {
@@ -209,25 +178,12 @@ func wgGetStats(handle int32, out *C.int64_t) int32 {
 	if !ok {
 		return -1
 	}
-	values := unsafe.Slice(out, 4)
-	clear(values)
-	turned, _, _ := t.loop.Counts()
-	values[3] = C.int64_t(turned)
-	if t.wireguard == nil {
-		return 0
-	}
-	settings, err := t.wireguard.IpcGet()
-	if err != nil {
+	values, ok := t.statistics()
+	if !ok {
 		return -1
 	}
-	places := map[string]int{"rx_bytes": 0, "tx_bytes": 1, "last_handshake_time_sec": 2}
-	for lines := bufio.NewScanner(strings.NewReader(settings)); lines.Scan(); {
-		key, value, _ := strings.Cut(lines.Text(), "=")
-		if place, ok := places[key]; ok {
-			if number, err := strconv.ParseInt(value, 10, 64); err == nil {
-				values[place] = C.int64_t(number)
-			}
-		}
+	for place, value := range values {
+		unsafe.Slice(out, len(values))[place] = C.int64_t(value)
 	}
 	return 0
 }
@@ -238,22 +194,7 @@ func wgBumpSockets(handle int32) {
 	if !ok || t.wireguard == nil {
 		return
 	}
-	go func() {
-		for i := range 10 {
-			t.changing.Lock()
-			err := t.wireguard.BindUpdate()
-			if err == nil {
-				t.wireguard.SendKeepalivesToPeersWithCurrentKeypair()
-			}
-			t.changing.Unlock()
-			if err == nil {
-				return
-			}
-			logger.Errorf("Unable to update bind, try %d: %v", i+1, err)
-			time.Sleep(time.Second / 2)
-		}
-		logger.Errorf("Gave up trying to update bind; tunnel is likely dysfunctional")
-	}()
+	go t.newSockets(logger)
 }
 
 //export wgDisableSomeRoamingForBrokenMobileSemantics

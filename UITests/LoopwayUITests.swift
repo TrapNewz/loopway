@@ -21,6 +21,17 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [isThere], timeout: 20), .completed, "says \(text.exists ? text.label : "nothing")", file: file, line: line)
     }
 
+    private func waitFor(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let isSo = expectation(for: NSPredicate(format: what), evaluatedWith: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [isSo], timeout: 10), .completed, "\(what)\n\(app.debugDescription)", file: file, line: line)
+    }
+
+    private func flip(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let one = app.switches[id].firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
+        one.tap()
+    }
+
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let one = button(id)
         XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
@@ -75,7 +86,7 @@ final class LoopwayUITests: XCTestCase {
 
     func testPagesCanBeInterrupted() {
         launch("-state", "off", "-tab", "settings")
-        for page in ["mode", "blocking", "auto", "protection", "look", "files", "log", "about"] {
+        for page in ["mode", "location", "auto", "protection", "dns", "nextdns", "look", "files", "log", "about"] {
             tap("settings.\(page)")
             tap("close")
         }
@@ -95,6 +106,64 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertTrue(button("city:gb-lon").waitForExistence(timeout: 10))
     }
 
+    func testLocationCanBeCheckedAgainAndTurnedOff() {
+        launch("-state", "off", "-place", "near")
+        let words = app.staticTexts["whereabouts"].firstMatch
+        XCTAssertTrue(words.waitForExistence(timeout: 10), app.debugDescription)
+        tap("place.refresh")
+        waitFor(words, "label BEGINSWITH 'Nearest server'")
+        tap("tab.settings")
+        tap("settings.location")
+        flip("location.use")
+        tap("close")
+        tap("tab.home")
+        waitFor(words, "label == 'Using your time zone'")
+        XCTAssertFalse(button("place.refresh").exists)
+        // The place only matters while Loopway may choose.
+        tap("tab.servers")
+        tap("city:us-sjc")
+        tap("choose")
+        tap("close")
+        tap("tab.home")
+        XCTAssertTrue(button("place").waitForExistence(timeout: 5))
+        XCTAssertFalse(words.exists)
+    }
+
+    func testAnotherDNSAndBack() {
+        launch("-state", "connected", "-tab", "settings", "-page", "dns")
+        flip("dns.override")
+        tap("dns.cloudflare")
+        waitFor(button("dns.cloudflare"), "selected == true")
+        tap("dns.way.tls")
+        waitFor(button("dns.way.tls"), "selected == true")
+        // Opens a field, but changes nothing yet.
+        tap("dns.own")
+        tap("close")
+        waitFor(button("settings.dns"), "label CONTAINS 'Cloudflare'")
+        tap("settings.dns")
+        flip("dns.override")
+        XCTAssertTrue(app.switches["Ads"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        tap("close")
+        waitFor(button("settings.dns"), "label CONTAINS 'Your VPN’s DNS'")
+    }
+
+    func testDNSThatFailsCanBeLeftFromHome() {
+        launch("-state", "connected", "-dns", "quad9", "-dnsstate", "fails")
+        tap("dns.back")
+        XCTAssertTrue(button("dns.back").waitForNonExistence(timeout: 10))
+    }
+
+    func testNextDNSNumbers() {
+        launch("-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key")
+        tap("nextdns.range.week")
+        waitFor(button("nextdns.range.week"), "selected == true")
+        tap("nextdns.refresh")
+        tap("Disconnect NextDNS account")
+        tap("Yes, disconnect")
+        XCTAssertTrue(button("nextdns.connect").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(button("nextdns.connect").isEnabled)
+    }
+
     func testDeleteEverything() {
         launch("-state", "connected", "-tab", "settings", "-page", "files")
         tap("Delete everything")
@@ -108,7 +177,7 @@ final class LoopwayUITests: XCTestCase {
         launch("-state", "connected", "-tab", "settings", "-mode", "light")
         XCTAssertTrue(button("settings.mode").waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 2)
-        for page in ["mode", "look", "protection"] {
+        for page in ["mode", "look", "dns"] {
             button("settings.\(page)").tap()
             Thread.sleep(forTimeInterval: 1.5)
             button("close").tap()
@@ -137,6 +206,9 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "connected", "-tab", "servers", "-page", "city:us-lax"], ["-state", "off", "-tab", "settings"],
             ["-state", "off", "-tab", "settings", "-page", "mode"], ["-state", "off", "-tab", "settings", "-page", "protection"],
             ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "noEntitlement"],
+            ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
+            ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
+            ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]
         for mode in ["light", "dark"] {
             for screen in screens {

@@ -28,15 +28,41 @@ actor Engine {
 
     private var paths: Task<Void, Never>?
     private var watch: Task<Void, Never>?
+    private var nap: Task<Void, Never>?
     private var isOnline = true
     private var interface: NWInterface?
     private var network = ""
+
     private var nextMeasurement = Date.distantFuture
-    private var isMeasuring = false
+    private var measuring: Task<Bool, Never>?
+    private var lastMeasured: Date?
+    /// The network changed since `latencies` were measured.
+    private var isOutdated = false
+    /// Someone looks at the list of servers, so it is worth measuring more than one city.
+    private var isAsked = false
+
     /// Counts up with everything that chooses a server. Whoever waited in between can see
     /// that someone else decided meanwhile.
     private var attempt = 0
-    /// True from the moment the adapter is told to start.
+    /// Counts up with every server that is tried, also when it is the same one again.
+    private var tries = 0
+    /// Counts up with every change of the settings.
+    private var wave = 0
+    private var isStopped = false
+
+    /// What the adapter runs, or should run. Not the settings themselves: another DNS picked
+    /// while the VPN's own answers changes nothing.
+    private struct Wish: Equatable {
+        var plan: NetworkPlan
+        var hasLoopback: Bool
+        var identity: Identity?
+        var server: Server?
+        var tries: Int
+    }
+
+    private var done: Wish?
+    private var change: Task<Void, any Error>?
+    /// True once the adapter was started.
     private var isRunning = false
 
     init(backend: Backend, log: Log) {
@@ -47,44 +73,107 @@ actor Engine {
     // MARK: From the app and iOS
 
     func start(_ payload: Payload) async throws {
+        isStopped = false
         self.payload = payload
         latencies = payload.latencies
         followNetwork()
-        try await connect()
+        do { try await connect() } catch {
+            paths?.cancel()
+            throw error
+        }
+        // It may have been stopped before it was up.
+        guard !isStopped else { throw CancellationError() }
         startWatching()
     }
 
     func stop() async {
+        isStopped = true
         watch?.cancel()
         paths?.cancel()
+        nap?.cancel()
         (watch, paths, current, since) = (nil, nil, nil, nil)
         // Whoever still waits for a measurement must not start it again.
         attempt += 1
-        isRunning = false
+        // And a start that is on its way must not come after the end.
+        if let change { _ = await change.result }
         await backend.stop()
+        (isRunning, done) = (false, nil)
     }
 
     /// New settings or another choice while the VPN runs.
     func apply(_ new: Payload) async throws {
-        guard let old = payload else { return }
+        guard let old = payload, !isStopped else { return }
         payload = new
-        latencies.merge(new.latencies) { _, new in new }
+        // Its own numbers are newer than what the app remembers.
+        latencies.merge(new.latencies) { own, _ in own }
+        if let position = new.position, position.isUsable(), position.isFar(from: old.position) {
+            nextMeasurement = min(nextMeasurement, MeasureRule.next(after: lastMeasured, at: .now))
+            nap?.cancel()
+        }
         // Still starting: the start takes the new wish along. Two at once would let iOS say
         // "connected" with nothing behind it.
-        guard isRunning || watch != nil else { return }
-        let isSameChoice = old.choice == new.choice && old.identity == new.identity && old.servers == new.servers
-        if isSameChoice, old.settings.mode.hasVPN == new.settings.mode.hasVPN {
-            // Only DNS, routes or the loopback: the server stays.
-            // While it is still choosing, the start takes them along.
-            guard old.settings != new.settings, isRunning else { return }
-            log.add("New settings")
-            try await backend.update(new, server: current?.server)
-            return
-        }
-        try await connect()
+        guard isRunning || change != nil else { return }
+        guard isSame(old, new) else { return try await connect() }
+        // Only DNS, routes or the loopback: the server stays.
+        guard old.settings != new.settings else { return }
+        // Someone who tries a few switches gets one change, or none if all is as before.
+        wave += 1
+        let mine = wave
+        try? await Task.sleep(for: .milliseconds(500))
+        guard mine == wave, !isStopped, let wish, wish != done else { return }
+        log.add("New settings")
+        try await settle()
     }
 
-    func measureNow() { nextMeasurement = .now }
+    /// The same for choosing a server.
+    private func isSame(_ old: Payload, _ new: Payload) -> Bool {
+        old.choice == new.choice && old.identity == new.identity && old.servers == new.servers
+            && old.settings.mode.hasVPN == new.settings.mode.hasVPN
+    }
+
+    /// The list of servers is open.
+    func measureNow() {
+        isAsked = true
+        nextMeasurement = min(nextMeasurement, MeasureRule.next(after: lastMeasured, at: .now))
+        nap?.cancel()
+    }
+
+    /// The user wants the best server from where the phone is now. Measuring can take longer
+    /// than the app waits for an answer, so this answers at once. The app sees the end by the
+    /// new numbers.
+    func refresh(_ new: Payload) async throws {
+        guard let old = payload, !isStopped else { return }
+        payload = new
+        // Numbers from another place say nothing.
+        latencies = [:]
+        isAsked = true
+        guard isRunning || change != nil else { return }
+        Task { await lookAgain(insteadOf: old) }
+    }
+
+    private func lookAgain(insteadOf old: Payload) async {
+        guard let new = payload else { return }
+        do {
+            // That chooses anyway.
+            guard isSame(old, new) else { return try await connect() }
+            if old.settings != new.settings { try await settle() }
+            guard new.settings.mode.hasVPN else { return }
+            let mine = attempt
+            let isNew = await measure()
+            // While it is choosing, whoever does that takes the new numbers.
+            guard isNew, mine == attempt, phase != .choosing, let payload, let current else { return }
+            switch payload.choice {
+            case .city, .server: return
+            case .smart, .country: break
+            }
+            guard let city = RefreshRule.city(current: current.server.city, latencies: comparable) else {
+                return log.add("Looked again: \(Places.name(current.server.city)) stays")
+            }
+            log.add("Looked again: \(Places.name(city)) is quicker from here")
+            switching.switched(at: .now)
+            try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
+        } catch is CancellationError {} catch { log.add("Could not look for a better server: \(error)", isError: true) }
+    }
 
     /// Answers from what is known. It never waits for WireGuard: if that hangs, the app has to
     /// hear about it.
@@ -98,63 +187,116 @@ actor Engine {
     // MARK: Connecting
 
     private func connect() async throws {
-        guard let payload else { return }
-        guard payload.settings.mode.hasVPN else {
-            attempt += 1
-            (queue, current) = ([], nil)
-            try await run(payload, server: nil)
-            (phase, since) = (.connected, .now)
-            nextMeasurement = .distantFuture
-            log.add("Loopback only")
-            return
-        }
-        phase = .choosing
-        since = nil
+        guard let payload, !isStopped else { throw CancellationError() }
         attempt += 1
         let mine = attempt
+        if payload.settings.mode.hasVPN { (phase, since) = (.choosing, nil) }
+        // The wish and the place may change while it measures. Cities that didn't answer won't
+        // answer a second time, though.
+        var asked: Set<String> = []
+        while let missing = unmeasured, !missing.isSubset(of: asked) {
+            asked.formUnion(missing)
+            await measure()
+            guard !isStopped else { throw CancellationError() }
+            guard mine == attempt else { return }
+        }
+        guard let now = self.payload else { return }
+        guard now.settings.mode.hasVPN else {
+            (queue, current) = ([], nil)
+            try await settle()
+            guard mine == attempt else { return }
+            (phase, since) = (.connected, .now)
+            nextMeasurement = .distantFuture
+            return log.add("Loopback only")
+        }
+        switching.connected(at: .now)
+        try await take(selection.queue(for: now.choice, latencies: isOutdated ? [:] : latencies, seed: now.seed))
+    }
+
+    /// The cities to measure before a server can be chosen, if any.
+    private var unmeasured: Set<String>? {
+        guard let payload, payload.settings.mode.hasVPN else { return nil }
         switch payload.choice {
         // Nothing to compare: connect at once and measure afterwards.
-        case .city, .server: break
+        case .city, .server: return nil
         case .smart, .country:
-            if !selection.cities(for: payload.choice).allSatisfy({ latencies[$0] != nil }) { await measure() }
-        }
-        // The wish may have changed meanwhile.
-        guard mine == attempt, let now = self.payload else { return }
-        try await take(selection.queue(for: now.choice, latencies: latencies, seed: now.seed))
-    }
-
-    /// The first time this starts the adapter, afterwards it changes what runs.
-    private func run(_ payload: Payload, server: Server?) async throws {
-        guard !isRunning else { return try await backend.update(payload, server: server) }
-        isRunning = true
-        do { try await backend.start(payload, server: server) } catch {
-            isRunning = false
-            throw error
+            let missing = selection.cities(for: payload.choice).filter { isOutdated || latencies[$0] == nil }
+            return missing.isEmpty ? nil : Set(missing)
         }
     }
 
-    private var selection: Selection { Selection(servers: payload?.servers ?? [], facts: payload?.facts ?? [:]) }
+    private var wish: Wish? {
+        payload.map {
+            Wish(
+                plan: NetworkPlan(settings: $0.settings, identity: $0.identity), hasLoopback: $0.settings.mode.hasLoopback,
+                identity: $0.identity, server: $0.settings.mode.hasVPN ? current?.server : nil, tries: tries)
+        }
+    }
+
+    /// Lets the adapter run what is wished for. One change at a time, and each takes the wish
+    /// as it is when its turn comes. So the newest wins, in whatever order they came.
+    private func settle() async throws {
+        while !isStopped {
+            // The task clears `change` itself, or this would turn around forever.
+            if let change {
+                _ = await change.result
+                continue
+            }
+            guard let wish, wish != done else { return }
+            let mine = Task { try await bring() }
+            change = mine
+            try await mine.value
+        }
+        throw CancellationError()
+    }
+
+    private func bring() async throws {
+        defer { change = nil }
+        guard let payload, let wish, !isStopped else { throw CancellationError() }
+        // What runs is unknown until it is done.
+        done = nil
+        if isRunning {
+            try await backend.update(payload, server: wish.server)
+        } else {
+            try await backend.start(payload, server: wish.server)
+            isRunning = true
+        }
+        done = wish
+    }
+
+    private var selection: Selection {
+        Selection(servers: payload?.servers ?? [], facts: payload?.facts ?? [:], position: payload?.position)
+    }
 
     private func take(_ candidates: [Selection.Candidate]) async throws {
-        guard let payload, let first = candidates.first else { throw Backend.Problem.badConfiguration }
+        guard let first = candidates.first else { throw Backend.Problem.badConfiguration }
         attempt += 1
+        tries += 1
+        let mine = attempt
         queue = Array(candidates.dropFirst())
         current = first
-        phase = .connecting
-        health = HealthRule(at: .now)
-        log.add("Trying \(first.server.id)")
-        try await run(payload, server: first.server)
+        (phase, since) = (.connecting, nil)
+        (traffic, isBusy) = (nil, false)
+        log.add(selection.note(for: first))
+        try await settle()
+        guard mine == attempt else { return }
         // The wait for iOS doesn't count against the server.
         health = HealthRule(at: .now)
-        nextMeasurement = .now + (latencies[first.server.city] == nil ? 3 : 600)
+        // What the app measured, or what was measured a while ago, is checked soon. Then a bad
+        // choice doesn't last.
+        let isFresh = lastMeasured.map { abs($0.timeIntervalSinceNow) < 60 } ?? false
+        nap?.cancel()
+        nextMeasurement = .now + (isFresh && latencies[first.server.city] != nil ? 600 : 4)
     }
 
     private func moveOn() async {
-        guard let payload, let old = current else { return }
+        guard let old = current else { return }
         unanswered += 1
         log.add("\(old.server.id) doesn't answer", isError: true)
         latencies[old.server.city] = nil
         since = nil
+        // Its city may still answer pings. Going back at once would only end here again.
+        switching.switched(at: .now)
         let mine = attempt
         do {
             if !queue.isEmpty {
@@ -164,9 +306,10 @@ actor Engine {
                 // Everyone was tried. Look at the world again, and don't hurry.
                 phase = .choosing
                 try await Task.sleep(for: .seconds(5))
+                guard mine == attempt else { return }
                 latencies = [:]
                 await measure()
-                guard mine == attempt else { return }
+                guard mine == attempt, let payload else { return }
                 try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
             }
         } catch is CancellationError {} catch {
@@ -183,9 +326,18 @@ actor Engine {
             while !Task.isCancelled {
                 guard let pause = await self?.look(ticks) else { return }
                 ticks += 1
-                try? await Task.sleep(for: pause)
+                await self?.rest(pause)
             }
         }
+    }
+
+    /// The pause between two looks. While connected it is long, so whoever changes something
+    /// ends it. Otherwise "connected" would come seconds too late.
+    private func rest(_ pause: Duration) async {
+        guard !isStopped else { return }
+        let mine = Task { _ = try? await Task.sleep(for: pause) }
+        nap = mine
+        await mine.value
     }
 
     /// One look at the tunnel. Answers how long to wait for the next one.
@@ -193,8 +345,12 @@ actor Engine {
         #if DEBUG
             if tick % 12 == 0 { log.add(String(format: "Memory: %.1f MB", Memory.used)) }
         #endif
-        let before = current
-        guard let statistics = await backend.statistics() else {
+        // What WireGuard says now is still about the server before.
+        guard change == nil else { return .seconds(1) }
+        let before = tries
+        let answer = await backend.statistics()
+        guard change == nil, tries == before else { return .seconds(1) }
+        guard let statistics = answer else {
             missing += 1
             if isOnline, payload?.settings.mode.hasVPN == true, phase != .choosing, missing >= 6 {
                 missing = 0
@@ -206,7 +362,7 @@ actor Engine {
         missing = 0
         turned = statistics.turnedAround
         if tick == 5 { log.add(String(format: "Memory: %.1f MB", Memory.used)) }
-        guard payload?.settings.mode.hasVPN == true, let current, current == before else { return .seconds(2) }
+        guard payload?.settings.mode.hasVPN == true, let current else { return .seconds(2) }
         let now = Date.now
         let bytes = statistics.received + statistics.sent
         if let traffic, bytes >= traffic.bytes, now > traffic.date {
@@ -214,8 +370,7 @@ actor Engine {
         }
         traffic = (now, bytes)
 
-        // Another choice may have come in meanwhile, with a tunnel of its own to judge.
-        guard self.current == current, phase != .choosing else { return .seconds(1) }
+        guard phase != .choosing else { return .seconds(1) }
         switch health.check(
             received: statistics.received, sent: statistics.sent, handshake: statistics.handshake, isOnline: isOnline, at: now)
         {
@@ -229,48 +384,81 @@ actor Engine {
             }
         case .dead: await moveOn()
         }
-        if phase == .connected, isOnline, now >= nextMeasurement { await compare() }
-        return phase == .connected ? .seconds(5) : .seconds(1)
+        if phase == .connected, isOnline, now >= nextMeasurement, measuring == nil { await compare() }
+        return .seconds(phase == .connected ? max(1, min(5, nextMeasurement.timeIntervalSinceNow)) : 1)
     }
 
     /// Measures again, and changes the city if that is clearly worth it.
     private func compare() async {
-        await measure()
-        guard let payload, let current, phase == .connected else { return }
+        let mine = attempt
+        // Without new numbers the old ones would count as another round.
+        guard await measure(), mine == attempt, let payload, let current, phase == .connected else { return }
         switch payload.choice {
         case .city, .server: return
         case .smart, .country: break
         }
-        let city = switching.round(current: current.server.city, latencies: latencies, isBusy: isBusy, at: .now)
-        nextMeasurement = .now + (switching.isWatching ? 40 : 600)
+        let city = switching.round(current: current.server.city, latencies: comparable, isBusy: isBusy, at: .now)
+        nextMeasurement = .now + switching.wait(at: .now)
         guard let city else { return }
         log.add("\(Places.name(city)) is clearly quicker now")
         switching.switched(at: .now)
         do {
             try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
-        } catch { log.add("Could not change the city: \(error)", isError: true) }
+        } catch is CancellationError {} catch { log.add("Could not change the city: \(error)", isError: true) }
     }
 
     // MARK: Measuring
 
-    private func measure() async {
-        guard let payload, !isMeasuring else { return }
-        isMeasuring = true
-        defer { isMeasuring = false }
+    /// The numbers that fit the choice. The app also sends some of other countries.
+    private var comparable: [String: Double] {
+        guard let payload else { return [:] }
+        let cities = selection.cities(for: payload.choice) + [current?.server.city].compactMap(\.self)
+        return latencies.filter { cities.contains($0.key) }
+    }
+
+    /// One at a time. Whoever comes later may ask from another place or about other cities, so
+    /// for them it starts again. Answers whether there are new numbers.
+    @discardableResult private func measure() async -> Bool {
+        // The task clears `measuring` itself, or this would turn around forever.
+        while let measuring { _ = await measuring.value }
+        guard !isStopped else { return false }
+        let mine = Task { await measureAll() }
+        measuring = mine
+        return await mine.value
+    }
+
+    private func measureAll() async -> Bool {
+        defer { measuring = nil }
+        guard let payload else { return false }
         nextMeasurement = .now + 600
         let selection = selection
         var cities = selection.cities(for: payload.choice)
+        // For a fixed choice that is only one, but the list shows more.
+        if isAsked { cities += selection.cities(for: .smart).filter { cities.count == 1 && !cities.contains($0) } }
         // The own city always, or there would be nothing to compare with.
         if let own = current?.server.city, !cities.contains(own) { cities.append(own) }
+        isAsked = false
         let targets = cities.compactMap { city -> Probe.Target? in
             let server = current?.server.city == city ? current?.server : selection.probe(for: city)
             return server.map { Probe.Target(city: city, host: $0.host) }
         }
-        let result = await Probe.measure(targets, over: interface)
+        let before = network
+        var way = interface
+        if way == nil { way = await Probe.wayOut() }
+        let result = await Probe.measure(targets, over: way)
+        lastMeasured = .now
         // No answer from anyone says more about the network than about the cities.
-        if result.isEmpty { return log.add("Nobody answered the measurement") }
+        if result.isEmpty {
+            nextMeasurement = min(nextMeasurement, .now + 60)
+            log.add("Nobody answered the measurement")
+            return false
+        }
+        // In the beginning the network has no name yet.
+        isOutdated = network != before && !before.isEmpty
         latencies = result
         log.add("Measured " + result.sorted { $0.value < $1.value }.map { "\($0.key) \(Selection.shown($0.value)) ms" }.joined(separator: ", "))
+        // After a change of the network the next round is already planned.
+        return !isOutdated
     }
 
     private func followNetwork() {
@@ -288,6 +476,7 @@ actor Engine {
         // Old numbers are from another place. Wait a moment until the new network is ready.
         if !network.isEmpty {
             log.add("The network changed")
+            isOutdated = true
             if isOnline { nextMeasurement = .now + 5 }
         }
         network = new

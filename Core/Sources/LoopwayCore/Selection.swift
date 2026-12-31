@@ -32,11 +32,20 @@ public struct Selection: Sendable {
     public var servers: [Server]
     public var facts: [String: ServerFacts]
     public var position: (latitude: Double, longitude: Double)
+    /// True if iOS said where the phone is, false if only the time zone did.
+    public let isLocated: Bool
 
-    public init(servers: [Server], facts: [String: ServerFacts] = [:], zone: TimeZone = .current) {
+    public init(servers: [Server], facts: [String: ServerFacts] = [:], zone: TimeZone = .current, position: Position? = nil, at now: Date = .now) {
         self.servers = servers
         self.facts = facts
-        self.position = Places.rough(zone)
+        // Where the phone really is, if that is known and not from before a journey.
+        if let position, position.isUsable(at: now, zone: zone.identifier) {
+            self.position = (position.latitude, position.longitude)
+            isLocated = true
+        } else {
+            self.position = Places.rough(zone)
+            isLocated = false
+        }
     }
 
     // MARK: Which cities
@@ -118,10 +127,51 @@ public struct Selection: Sendable {
 
     /// Less than a millisecond is still one.
     public static func shown(_ milliseconds: Double) -> Int { max(1, Int(milliseconds.rounded())) }
+
+    /// Why this one, for the live log. Never where the phone is.
+    public func note(for candidate: Candidate) -> String {
+        let source = isLocated ? "place from the location" : "place from the time zone"
+        let why = switch candidate.reason {
+        case .quickest(let milliseconds, let count): "quickest of \(count), \(milliseconds) ms, \(source)"
+        case .chosenCity: "you picked this city"
+        case .chosenServer: "you picked this server"
+        case .nearest: "nearest, nothing measured, \(source)"
+        case .instead(let id): "\(id) didn't answer"
+        }
+        return "Trying \(candidate.server.id): \(why)"
+    }
+}
+
+/// When the user asks for the best server right now. One fresh look is enough then, but a
+/// change that nobody would feel still isn't worth breaking open connections.
+public enum RefreshRule {
+    public static let leastGain = 5.0
+
+    /// The city to go to, or nothing if the one in use is as good. Without a number for both
+    /// there is nothing to compare.
+    public static func city(current: String, latencies: [String: Double]) -> String? {
+        guard let own = latencies[current],
+            let best = latencies.min(by: { ($0.value, $0.key) < ($1.value, $1.key) }), own - best.value >= leastGain
+        else { return nil }
+        return best.key
+    }
+}
+
+/// Every visit of the list of servers asks for new numbers. That often they don't change.
+public enum MeasureRule {
+    public static let pause: TimeInterval = 30
+
+    public static func next(after last: Date?, at now: Date) -> Date {
+        guard let last, last <= now else { return now }
+        return max(now, last.addingTimeInterval(pause))
+    }
 }
 
 /// Keeps the VPN from jumping between cities. A switch breaks open connections, so another
 /// city has to be clearly better several times in a row.
+///
+/// Right after connecting little is open that could break, and staying in the wrong city for
+/// an hour is worse than one early change. So there less is enough, once.
 public struct SwitchRule: Sendable, Equatable {
     /// It has to save at least this many milliseconds and this part of the time.
     public static let leastGain = 15.0
@@ -135,31 +185,60 @@ public struct SwitchRule: Sendable, Equatable {
     /// While a lot is loaded, only a gain like this is worth it.
     public static let gainWhileBusy = 60.0
 
+    /// Seconds after connecting in which less is enough. It ends with the first switch.
+    public static let early: TimeInterval = 180
+    /// What it has to save then. More than two cities that are the same differ by chance.
+    public static let earlyGain = 8.0
+    public static let earlyPart = 0.15
+    public static let earlyRounds = 2
+    public static let earlyPause: TimeInterval = 10
+
     private var challenger: String?
     private var streak = 0
     private var last: Date?
     private var lastRound: Date?
+    /// When the user connected, or chose something else. Nothing once it switched by itself.
+    private var began: Date?
 
     public init() {}
 
     /// True while a switch may be close, so the next round should come sooner.
     public var isWatching: Bool { streak > 0 }
 
+    /// Seconds until the next round is worth it.
+    public func wait(at now: Date) -> TimeInterval {
+        guard isWatching else { return 600 }
+        return isEarly(at: now) ? Self.earlyPause : 40
+    }
+
+    /// The user connected or chose. Everything before that doesn't count anymore.
+    public mutating func connected(at now: Date) {
+        self = SwitchRule()
+        began = now
+    }
+
     public mutating func switched(at now: Date) {
-        (challenger, streak, last) = (nil, 0, now)
+        (challenger, streak, last, began) = (nil, 0, now, nil)
+    }
+
+    private func isEarly(at now: Date) -> Bool {
+        guard let began else { return false }
+        return now >= began && now.timeIntervalSince(began) < Self.early
     }
 
     /// Takes one round of measurements and answers with the city to go to, or nothing.
     public mutating func round(
         current: String, latencies: [String: Double], isBusy: Bool = false, at now: Date
     ) -> String? {
-        if let lastRound, now >= lastRound, now.timeIntervalSince(lastRound) < Self.pause { return nil }
+        let isEarly = isEarly(at: now)
+        let (gain, part) = isEarly ? (Self.earlyGain, Self.earlyPart) : (Self.leastGain, Self.leastPart)
+        if let lastRound, now >= lastRound, now.timeIntervalSince(lastRound) < (isEarly ? Self.earlyPause : Self.pause) { return nil }
         lastRound = now
         // Without a number for the own city there is nothing to compare. If the server is
         // down, `HealthRule` notices.
         guard let own = latencies[current],
             let best = latencies.filter({ $0.key != current }).min(by: { ($0.value, $0.key) < ($1.value, $1.key) }),
-            own - best.value >= max(Self.leastGain, own * Self.leastPart),
+            own - best.value >= max(gain, own * part),
             !isBusy || own - best.value >= Self.gainWhileBusy
         else {
             (challenger, streak) = (nil, 0)
@@ -167,7 +246,7 @@ public struct SwitchRule: Sendable, Equatable {
         }
         streak = challenger == best.key ? streak + 1 : 1
         challenger = best.key
-        guard streak >= Self.rounds else { return nil }
+        guard streak >= (isEarly ? Self.earlyRounds : Self.rounds) else { return nil }
         if let last, now.timeIntervalSince(last) < Self.rest { return nil }
         return best.key
     }

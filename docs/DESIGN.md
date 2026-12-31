@@ -50,8 +50,8 @@ WireGuardKit gives the tunnel's file descriptor to Go, so Swift never sees packe
 
 1. The app packs key, servers, settings and its newest measurements, and passes them as start options. No App Group and no shared Keychain, because signing the app again can break both.
 2. The extension keeps a copy in its own Keychain. When iOS starts it later without the app, it uses that.
-3. `Selection` picks up to eight near cities, by time zone. The extension measures them if the app didn't, and builds a queue of servers.
-4. The first one gets 8 seconds for its handshake. Then it's the next one's turn.
+3. `Selection` picks up to eight near cities: by the phone's place if the user allowed it, otherwise by time zone. The app finds the place, because an extension can't ask iOS. The extension measures them if the app didn't, and builds a queue of servers.
+4. The first one gets 12 seconds for its handshake. Then it's the next one's turn.
 
 iOS says "connected" as soon as the extension runs. The app shows "Connected" only after a real handshake.
 
@@ -65,6 +65,9 @@ If the extension still doesn't answer, the app writes the reason into the live l
 - **In a city:** servers that are online first, then the highest speed in Mullvad's list, then spread at random by a number each installation makes once.
 - **Changing the city** breaks open connections. So `SwitchRule` wants at least 15 ms *and* 25 % less, three rounds in a row for the same city, 10 minutes after the last change, and 60 ms less while a lot is being loaded.
 - **A dead server:** `HealthRule` looks for data that gets no answer for 25 seconds, or keys older than 190 seconds. A quiet tunnel is not a dead one, because servers don't answer keepalives.
+- **In the beginning:** for 3 minutes after connecting, little is open yet, so one quicker change is allowed: 8 ms and 15 % less, twice in a row.
+- **When the user asks again:** a new place, new numbers, and another city as soon as it is 5 ms quicker (`RefreshRule`).
+- **One change at a time:** `Engine.settle` hands the newest wish to WireGuardKit when the change before is finished. Settings that are changed within half a second go together.
 - Rounds: 5 seconds after a change of network, then every 10 minutes, or every 40 seconds while a change looks likely.
 
 While the extension looks for another server, its routes stay. Traffic waits instead of going around the VPN.
@@ -78,6 +81,14 @@ While the extension looks for another server, its routes stay. Traffic waits ins
 | Loopback only | `10.7.0.1/32` | everything else |
 
 `10.7.0.1` and Mullvad's DNS lie in ranges that count as home networks. They have their own routes, and the most exact route wins.
+
+## DNS
+
+Without the override, the DNS of the VPN file or its filters answer. With it, `NetworkPlan` takes the chosen server: plain, over HTTPS or over TLS. iOS does the encryption (`NEDNSOverHTTPSSettings`, `NEDNSOverTLSSettings`), and all its addresses have routes into the tunnel. A VPN provider can redirect plain lookups, but not encrypted ones. Before the first encrypted lookup iOS asks the same addresses for the server's name in plain, and then checks its certificate.
+
+New DNS or routes only change iOS's settings. WireGuard goes on untouched. `DNSWatch` in the app looks up a random name after each change. If that fails while the tunnel works, the app says so and offers the way back.
+
+The NextDNS dashboard is only in the app: `NextDNSClient` asks, `NextDNS` in Core reads the answers.
 
 ## Memory
 

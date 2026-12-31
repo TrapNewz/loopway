@@ -14,6 +14,9 @@ final class Desk: @unchecked Sendable {
     private let queue = DispatchQueue(label: "loopway.desk")
     private var listener: NWListener?
     private var line: Line?
+    /// Conversations that go on right now.
+    private var guests = 0
+    private static let mostGuests = 8
 
     init(log: Log, answer: @escaping @Sendable (Data) async -> Data?) {
         (self.log, self.answer) = (log, answer)
@@ -68,18 +71,23 @@ final class Desk: @unchecked Sendable {
     }
 
     private func serve(_ connection: NWConnection, _ line: Line) {
+        // The app needs two or three at once. More would only be someone filling the memory.
+        guard guests < Self.mostGuests else { return connection.cancel() }
+        guests += 1
         connection.start(queue: .global(qos: .userInitiated))
         let limit = Task {
-            try await Task.sleep(for: .seconds(15))
+            // Longer than the app waits, see `RealTunnel.patience`.
+            try await Task.sleep(for: .seconds(20))
             connection.cancel()
         }
-        Task { [answer] in
+        Task { [self, answer] in
             defer {
                 limit.cancel()
                 connection.cancel()
+                queue.async { [self] in guests -= 1 }
             }
             // Whoever doesn't know the secret gets no word.
-            guard let question = try? await connection.receiveWhole(), let data = try? Sealed.open(question: question, line),
+            guard let question = try? await connection.receiveWhole(most: Sealed.mostAsked), let data = try? Sealed.open(question: question, line),
                 let result = await answer(data), let sealed = try? Sealed.answer(result, to: question, line)
             else { return }
             try? await connection.sendWhole(sealed)

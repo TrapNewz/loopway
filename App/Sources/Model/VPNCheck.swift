@@ -2,21 +2,18 @@ import Darwin
 import Foundation
 import LoopwayCore
 
-/// Tries the VPN without the extension's help: asks the DNS server inside the tunnel for the
-/// root of all names. It can only answer if WireGuard has a connection.
+/// Tries the VPN without the extension's help: asks the VPN's own DNS server inside the tunnel for
+/// the root of all names. It can only answer if WireGuard has a connection. Which DNS the user
+/// picked doesn't matter here: others may be encrypted, or reached without the tunnel.
 enum VPNCheck {
     typealias Result = LoopbackCheck.Result
 
     static func run(_ settings: TunnelSettings, _ identity: Identity?) async -> Result {
-        guard let plan = identity.map({ NetworkPlan(settings: settings, identity: $0) }),
-            // Not one at home, which is reached without the tunnel.
-            let server = plan.dns.compactMap(IPRange.init).first(where: { address in
-                !address.isIPv6 && plan.included.contains { $0.length == 32 && $0.address == address.address }
-            })
+        guard let plan = identity.map({ NetworkPlan(settings: settings, identity: $0) }), let server = plan.inside
         else { return .failed("no DNS server inside the tunnel to ask") }
         let own = Set(plan.addresses.map(\.address))
         return await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: ask(server.address, own)) }
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: ask(server, own)) }
         }
     }
 

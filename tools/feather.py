@@ -5,6 +5,7 @@ tools/feather.py <Loopway.ipa>, or without a file to write a list without versio
 """
 import json
 import plistlib
+import re
 import sys
 import zipfile
 from datetime import datetime, timezone
@@ -16,11 +17,16 @@ RAW = "https://raw.githubusercontent.com/TrapNewz/Loopway/main"
 LIST = ROOT / "feather.json"
 ICON = f"{RAW}/App/Assets.xcassets/AppIcon.appiconset/light.png"
 
+# What iOS shows when Loopway asks for the location. From the app itself if there is one.
+KEY = "NSLocationWhenInUseUsageDescription"
+location = re.search(rf"^\s*{KEY}:\s*(.+?)\s*$", (ROOT / "project.yml").read_text(encoding="utf-8"), re.M)[1]
+
 versions = json.loads(LIST.read_text(encoding="utf-8"))["apps"][0]["versions"] if LIST.exists() else []
 if len(sys.argv) > 1:
     ipa = Path(sys.argv[1])
     with zipfile.ZipFile(ipa) as archive:
         about = plistlib.loads(archive.read("Payload/Loopway.app/Info.plist"))
+    location = about[KEY]
     number = about["CFBundleShortVersionString"]
     part = next(p for p in (ROOT / "NEWS.md").read_text(encoding="utf-8").split("\n## ") if p.split("\n", 1)[0].strip() == number)
     new = {
@@ -40,8 +46,9 @@ app = {
     "developerName": "TrapNewz",
     "subtitle": "VPN and sideloading loopback in one",
     "localizedDescription": (
-        "A VPN that finds the quickest server by itself, with the WireGuard files of your own provider, and the loopback that sideloading "
-        "tools need, in one connection. Free and open source, no ads, no tracking. The certificate needs Network Extensions. "
+        "A VPN that finds the quickest server near you by itself, with the WireGuard files of your own provider, the DNS you choose, and "
+        "the loopback that sideloading tools need, in one connection. Your location is optional and stays on the iPhone. Free and open "
+        "source, no ads, no tracking. The certificate needs Network Extensions. "
         "Not made by or connected to any VPN provider."
     ),
     "iconURL": ICON,
@@ -49,7 +56,7 @@ app = {
     "category": "utilities",
     "screenshotURLs": [f"{RAW}/docs/pictures/{name}.png" for name in ("home-light", "servers-light", "city-dark")],
     "versions": versions,
-    "appPermissions": {"entitlements": ["com.apple.developer.networking.networkextension"], "privacy": {}},
+    "appPermissions": {"entitlements": ["com.apple.developer.networking.networkextension"], "privacy": {KEY: location}},
 }
 if versions:
     # Older readers look for these here.

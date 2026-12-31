@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright © 2026 TrapNewz and the Loopway contributors.
+
+package main
+
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun"
+	"golang.zx2c4.com/wireguard/tun/tuntest"
+)
+
+// madeUp is a made-up interface. It hands over what is put into `in`, or packets without
+// end, and counts what reaches it.
+type madeUp struct {
+	in      chan []byte
+	endless atomic.Bool
+	arrived atomic.Int64
+	events  chan tun.Event
+	broken  chan struct{}
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func newMadeUp() *madeUp {
+	return &madeUp{in: make(chan []byte, 16), events: make(chan tun.Event), broken: make(chan struct{}), closed: make(chan struct{})}
+}
+
+var hello = tuntest.Ping(netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("10.66.12.34"))
+
+func (m *madeUp) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if m.endless.Load() {
+		select {
+		case <-m.closed:
+			return 0, os.ErrClosed
+		default:
+			sizes[0] = copy(bufs[0][offset:], hello)
+			return 1, nil
+		}
+	}
+	select {
+	case packet := <-m.in:
+		sizes[0] = copy(bufs[0][offset:], packet)
+		return 1, nil
+	case <-m.broken:
+		return 0, errors.New("the interface is gone")
+	case <-m.closed:
+		return 0, os.ErrClosed
+	}
+}
+
+func (m *madeUp) Write(bufs [][]byte, _ int) (int, error) {
+	m.arrived.Add(int64(len(bufs)))
+	return len(bufs), nil
+}
+
+func (m *madeUp) File() *os.File           { return nil }
+func (m *madeUp) MTU() (int, error)        { return 1280, nil }
+func (m *madeUp) Name() (string, error)    { return "made up", nil }
+func (m *madeUp) Events() <-chan tun.Event { return m.events }
+func (m *madeUp) BatchSize() int           { return 1 }
+func (m *madeUp) Close() error {
+	m.once.Do(func() { close(m.closed); close(m.events) })
+	return nil
+}
+
+func newKey() *ecdh.PrivateKey {
+	key, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	return key
+}
+
+// server is one out there, on a port of this computer.
+type server struct {
+	key    *ecdh.PrivateKey
+	inside *madeUp
+	device *device.Device
+	port   string
+}
+
+func newServer(t *testing.T, client *ecdh.PrivateKey) server {
+	t.Helper()
+	free, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(free.LocalAddr().String())
+	free.Close()
+	s := server{key: newKey(), inside: newMadeUp(), port: port}
+	s.device = device.NewDevice(s.inside, conn.NewStdNetBind(), device.NewLogger(device.LogLevelSilent, ""))
+	t.Cleanup(s.device.Close)
+	if err := s.device.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%s\npublic_key=%x\nallowed_ip=0.0.0.0/0\n", s.key.Bytes(), port, client.PublicKey().Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.device.Up(); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// settings are what the app writes for this server.
+func (s server) settings(client *ecdh.PrivateKey) string {
+	return fmt.Sprintf("private_key=%x\nreplace_peers=true\npublic_key=%x\nendpoint=127.0.0.1:%s\npersistent_keepalive_interval=25\nreplace_allowed_ips=true\nallowed_ip=0.0.0.0/0\n",
+		client.Bytes(), s.key.PublicKey().Bytes(), s.port)
+}
+
+// calls makes this server ask the client for a new handshake, as it does for two minutes when
+// it still has something for a client that left.
+func (s server) calls(client *ecdh.PrivateKey) {
+	peer := s.device.LookupPeer(device.NoisePublicKey(client.PublicKey().Bytes()))
+	peer.ExpireCurrentKeypairs()
+	peer.SendHandshakeInitiation(false)
+}
+
+// notes is a log that can be searched.
+type notes struct {
+	sync.Mutex
+	lines []string
+}
+
+func (n *notes) logger() *device.Logger {
+	add := func(format string, args ...any) {
+		n.Lock()
+		defer n.Unlock()
+		n.lines = append(n.lines, fmt.Sprintf(format, args...))
+	}
+	return &device.Logger{Verbosef: add, Errorf: add}
+}
+
+func (n *notes) count(text string) (count int) {
+	n.Lock()
+	defer n.Unlock()
+	for _, line := range n.lines {
+		if strings.Contains(line, text) {
+			count++
+		}
+	}
+	return count
+}
+
+func eventually(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never happened: %s", what)
+		}
+	}
+}
+
+func (s server) hears(t *testing.T, phone *madeUp, what string) {
+	t.Helper()
+	before := s.inside.arrived.Load()
+	phone.in <- hello
+	eventually(t, what, func() bool { return s.inside.arrived.Load() > before })
+}
+
+// The server before the last one kept calling the phone every 5 seconds, for two minutes.
+func TestTheOldServerIsNotHeardAnymore(t *testing.T) {
+	client := newKey()
+	old, new := newServer(t, client), newServer(t, client)
+	phone, log := newMadeUp(), &notes{}
+	tunnel, err := start(phone, old.settings(client), true, log.logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.wireguard.Close()
+	old.hears(t, phone, "a packet at the first server")
+
+	if err := tunnel.set(new.settings(client)); err != nil {
+		t.Fatal(err)
+	}
+	new.hears(t, phone, "a packet at the second server")
+	for range 3 {
+		old.calls(client)
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	if count := log.count("Received invalid initiation"); count != 0 {
+		t.Errorf("the old server was heard %d times", count)
+	}
+	new.hears(t, phone, "another packet at the second server")
+}
+
+// iOS takes the interface away for a moment when it gets new settings. WireGuard would stop, and
+// start again with new sockets while it may be getting another server.
+func TestTheInterfaceIsUpToIOS(t *testing.T) {
+	client := newKey()
+	there := newServer(t, client)
+	phone, log := newMadeUp(), &notes{}
+	tunnel, err := start(phone, there.settings(client), true, log.logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.wireguard.Close()
+	there.hears(t, phone, "a packet")
+	phone.events <- tun.EventDown
+	phone.events <- tun.EventMTUUpdate
+	phone.events <- tun.EventMTUUpdate
+	there.hears(t, phone, "a packet after the interface went down")
+	if log.count("Sending handshake initiation") != 1 {
+		t.Error("WireGuard began again")
+	}
+}
+
+// Without this nobody would start it again.
+func TestAnEndIsNoticed(t *testing.T) {
+	client := newKey()
+	there := newServer(t, client)
+	phone := newMadeUp()
+	tunnel, err := start(phone, there.settings(client), true, (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tunnel.statistics(); !ok {
+		t.Error("it runs, but there are no numbers")
+	}
+	close(phone.broken)
+	eventually(t, "no numbers after the end", func() bool { _, ok := tunnel.statistics(); return !ok })
+	if tunnel.set(there.settings(client)) == nil {
+		t.Error("it took a server after its end")
+	}
+
+	alone := newMadeUp()
+	pump := loopbackOnly(alone, (&notes{}).logger())
+	if _, ok := pump.statistics(); !ok {
+		t.Error("the loopback runs, but there are no numbers")
+	}
+	close(alone.broken)
+	eventually(t, "no numbers after the end of the loopback", func() bool { _, ok := pump.statistics(); return !ok })
+}
+
+// inTime fails with what everyone is waiting for, instead of hanging.
+func inTime(t *testing.T, what string, limit time.Duration, work func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); work() }()
+	select {
+	case <-done:
+	case <-time.After(limit):
+		all := make([]byte, 1<<20)
+		t.Fatalf("%s hangs\n%s", what, all[:runtime.Stack(all, true)])
+	}
+}
+
+// Everything that can come at once: another server, new sockets, a look at the numbers, and
+// iOS saying that the interface went down and up, while a lot is sent both ways.
+func TestChangesNeverLockUp(t *testing.T) {
+	client := newKey()
+	servers := []server{newServer(t, client), newServer(t, client)}
+	phone, log := newMadeUp(), &notes{}
+	tunnel, err := start(phone, servers[0].settings(client), true, log.logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers[0].hears(t, phone, "a packet at the first server")
+	phone.endless.Store(true)
+	for _, s := range servers {
+		s.inside.endless.Store(true)
+	}
+
+	var group sync.WaitGroup
+	stop := make(chan struct{})
+	again := func(work func()) {
+		group.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					work()
+				}
+			}
+		})
+	}
+	again(func() { tunnel.newSockets(log.logger()) })
+	again(func() { tunnel.statistics(); time.Sleep(time.Millisecond) })
+	again(func() {
+		for _, event := range []tun.Event{tun.EventDown, tun.EventUp, tun.EventMTUUpdate} {
+			select {
+			case phone.events <- event:
+			case <-stop:
+			}
+		}
+	})
+	inTime(t, "changing the server", 60*time.Second, func() {
+		for i := range 100 {
+			if err := tunnel.set(servers[(i+1)%2].settings(client)); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(time.Duration(i%10) * time.Millisecond)
+		}
+	})
+	close(stop)
+	inTime(t, "coming to rest", 20*time.Second, group.Wait)
+	phone.endless.Store(false)
+	for _, s := range servers {
+		s.inside.endless.Store(false)
+	}
+	servers[0].hears(t, phone, "a packet after all that")
+	inTime(t, "closing", 20*time.Second, tunnel.wireguard.Close)
+}

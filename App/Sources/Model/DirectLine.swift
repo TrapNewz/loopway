@@ -34,11 +34,11 @@ enum DirectLine {
 
     static func forget() { try? box.delete() }
 
-    static func ask(_ data: Data, _ line: Line) async -> Reply {
+    static func ask(_ data: Data, _ line: Line, seconds: Int) async -> Reply {
         guard let question = try? Sealed.question(data, line) else { return .nobody("the question could not be sealed") }
         var (reasons, isSilent) = ([String](), false)
         for port in line.ports {
-            switch await ask(question, line, port) {
+            switch await ask(question, line, port, seconds) {
             case .answered(let data): return .answered(data)
             // It may be someone else's port.
             case .silent: isSilent = true
@@ -48,7 +48,7 @@ enum DirectLine {
         return isSilent ? .silent : .nobody(reasons.joined(separator: ", "))
     }
 
-    private static func ask(_ question: Data, _ line: Line, _ port: UInt16) async -> Reply {
+    private static func ask(_ question: Data, _ line: Line, _ port: UInt16, _ seconds: Int) async -> Reply {
         let connection = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: .insidePhone)
         let found = Mutex<(isReady: Bool, why: String?)>((false, nil))
         connection.stateUpdateHandler = { [weak connection] state in
@@ -63,7 +63,7 @@ enum DirectLine {
         }
         connection.start(queue: .global(qos: .userInitiated))
         let limit = Task {
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: .seconds(seconds))
             connection.cancel()
         }
         defer {
@@ -78,7 +78,7 @@ enum DirectLine {
         } catch {
             let (isReady, why) = found.withLock { $0 }
             // Hung up at once: someone else's port.
-            return isReady && start.duration(to: .now) > .seconds(3) ? .silent : .nobody(why ?? "\(error)")
+            return isReady && start.duration(to: .now) > .seconds(seconds - 1) ? .silent : .nobody(why ?? "\(error)")
         }
     }
 }

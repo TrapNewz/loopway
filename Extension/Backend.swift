@@ -80,12 +80,30 @@ final class Backend: @unchecked Sendable {
             settings.ipv6Settings = ipv6
         }
         if !plan.dns.isEmpty {
-            let dns = NEDNSSettings(servers: plan.dns)
+            let dns = dnsSettings(plan)
             // Every lookup goes there.
             dns.matchDomains = [""]
+            // Never the DNS of the network around the tunnel, also when this one doesn't answer.
+            dns.allowFailover = false
             settings.dnsSettings = dns
         }
         return settings
+    }
+
+    /// Encrypted lookups go to the same addresses. iOS may ask one of them for the name of the
+    /// server first, in plain, and checks the certificate for that name.
+    private static func dnsSettings(_ plan: NetworkPlan) -> NEDNSSettings {
+        switch plan.dnsKind {
+        case .plain: return NEDNSSettings(servers: plan.dns)
+        case .https(let url):
+            let dns = NEDNSOverHTTPSSettings(servers: plan.dns)
+            dns.serverURL = url
+            return dns
+        case .tls(let host):
+            let dns = NEDNSOverTLSSettings(servers: plan.dns)
+            dns.serverName = host
+            return dns
+        }
     }
 
     private static func routes4(_ ranges: [IPRange]) -> [NEIPv4Route] {

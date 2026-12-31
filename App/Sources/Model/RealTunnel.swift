@@ -12,6 +12,9 @@ final class RealTunnel: Tunnel {
     var changed: () -> Void = {}
 
     init() {
+        // iOS breaks sockets into the tunnel when its routes change. Writing to one must be an
+        // error, not the end of the app.
+        signal(SIGPIPE, SIG_IGN)
         watching = Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) { self?.note() }
         }
@@ -20,7 +23,7 @@ final class RealTunnel: Tunnel {
 
     private func note() {
         if state != lastState {
-            lastReport = ""
+            (lastReport, unheard) = ("", nil)
             log.add("iOS says: \(state)")
         }
         lastState = state
@@ -79,16 +82,56 @@ final class RealTunnel: Tunnel {
     }
 
     func load() async {
-        do { manager = try await NETunnelProviderManager.loadAllFromPreferences().first } catch {
+        do { manager = Self.best(of: try await NETunnelProviderManager.loadAllFromPreferences()) } catch {
             log.add("iOS didn't show the saved VPN: \(Self.about(error))", isError: true)
         }
         changed()
     }
 
+    /// Usually there is one. If more were left behind, the one that runs counts, then the one
+    /// that is switched on, then the one for this VPN part.
+    private static func best(of all: [NETunnelProviderManager]) -> NETunnelProviderManager? {
+        let id = extensionPart()?.bundleIdentifier
+        let rank = { (manager: NETunnelProviderManager) -> Int in
+            let isRunning = ![.invalid, .disconnected].contains(manager.connection.status)
+            let isFitting = (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == id
+            return (isRunning ? 4 : 0) + (manager.isEnabled ? 2 : 0) + (isFitting ? 1 : 0)
+        }
+        return all.max { rank($0) < rank($1) }
+    }
+
+    /// As iOS has it right now: it may have been changed or deleted in Settings, and iOS doesn't
+    /// save over that. A second new one would stand in Settings twice.
+    private func newest() async throws -> NETunnelProviderManager {
+        if let manager {
+            do { try await manager.loadFromPreferences() } catch { log.add("iOS didn't show the saved VPN: \(Self.about(error))", isError: true) }
+            if manager.connection.status != .invalid { return manager }
+        }
+        return Self.best(of: try await NETunnelProviderManager.loadAllFromPreferences()) ?? NETunnelProviderManager()
+    }
+
     func install(_ settings: TunnelSettings, _ auto: AutoConnect) async throws {
         try Self.checkSignature()
         let id = try Self.extensionID()
-        let manager = self.manager ?? NETunnelProviderManager()
+        do {
+            do { try await save(id, settings, auto) } catch let error as NSError where Self.isStale(error) {
+                // Something else saved in the same moment.
+                try await save(id, settings, auto)
+            }
+        } catch {
+            log.add("iOS didn't save the VPN: \(Self.about(error))", isError: true)
+            throw Self.trouble(error)
+        }
+        changed()
+    }
+
+    private static func isStale(_ error: NSError) -> Bool {
+        error.domain == NEVPNErrorDomain && error.code == NEVPNError.Code.configurationStale.rawValue
+    }
+
+    private func save(_ id: String, _ settings: TunnelSettings, _ auto: AutoConnect) async throws {
+        let isWanted = state == .on || state == .starting
+        let manager = try await newest()
         let about = NETunnelProviderProtocol()
         about.providerBundleIdentifier = id
         about.serverAddress = "Loopway"
@@ -101,17 +144,11 @@ final class RealTunnel: Tunnel {
         manager.localizedDescription = "Loopway"
         manager.isEnabled = true
         manager.onDemandRules = auto.rules.map(Self.rule)
-        manager.isOnDemandEnabled = auto.isOn && (state == .on || state == .starting || manager.isOnDemandEnabled)
-        do {
-            try await manager.saveToPreferences()
-            // Without this the first start fails: iOS changes what it saved.
-            try await manager.loadFromPreferences()
-        } catch {
-            log.add("iOS didn't save the VPN: \(Self.about(error))", isError: true)
-            throw Self.trouble(error)
-        }
+        manager.isOnDemandEnabled = auto.isOn && (isWanted || manager.isOnDemandEnabled)
+        try await manager.saveToPreferences()
+        // Without this the first start fails: iOS changes what it saved.
+        try await manager.loadFromPreferences()
         self.manager = manager
-        changed()
     }
 
     private static func rule(_ rule: AutoConnect.Rule) -> NEOnDemandRule {
@@ -168,11 +205,14 @@ final class RealTunnel: Tunnel {
 
     func stop() async {
         guard let manager else { return }
-        // Or iOS would start it again at once.
-        if manager.isOnDemandEnabled {
-            manager.isOnDemandEnabled = false
-            try? await manager.saveToPreferences()
-        }
+        // Or iOS would start it again at once. It may have been switched on in Settings.
+        do {
+            try await manager.loadFromPreferences()
+            if manager.isOnDemandEnabled {
+                manager.isOnDemandEnabled = false
+                try await manager.saveToPreferences()
+            }
+        } catch { log.add("iOS didn't save that the VPN stays off, so it may start again: \(Self.about(error))", isError: true) }
         manager.connection.stopVPNTunnel()
     }
 
@@ -187,25 +227,41 @@ final class RealTunnel: Tunnel {
     func send(_ request: Request) async -> Answer? {
         guard state != .off else { return nil }
         var request = request
-        if case .apply(var payload) = request {
+        // The VPN part keeps what it gets for the next time iOS starts it, so the line has to
+        // be in there.
+        switch request {
+        case .apply(var payload):
             payload.line = usualLine()
             request = .apply(payload)
+        case .refresh(var payload):
+            payload.line = usualLine()
+            request = .refresh(payload)
+        case .status, .log, .measure, .forget: break
         }
-        guard let data = try? Wire.pack(request) else { return nil }
+        guard let data = try? Wire.pack(request) else {
+            report("A question to the VPN part could not be packed", isError: true)
+            return nil
+        }
+        let seconds = Self.patience(request)
         // The own line first: iOS's way depends on the signature.
         var why = "no line"
         if let line = usualLine() {
-            switch await DirectLine.ask(data, line) {
+            switch await DirectLine.ask(data, line, seconds: seconds) {
             case .answered(let data): return read(data, "directly")
             case .silent:
-                report("The VPN part took a question and didn't answer in 4 seconds", isError: true)
+                report("The VPN part took a question and didn't answer in \(seconds) seconds", isError: true)
                 return nil
             case .nobody(let reason): why = reason
             }
         }
         // While it starts or ends, only the own line can work.
         if state != .on {
-            if state == .starting { report("The VPN part doesn't listen yet: \(why)") }
+            if state == .starting {
+                // Normal in the first moment.
+                let since = unheard ?? .now
+                unheard = since
+                if since.duration(to: .now) > .seconds(3) { report("The VPN part doesn't listen yet: \(why)", isError: true) }
+            }
             return nil
         }
         guard let session = manager?.connection as? NETunnelProviderSession else { return nil }
@@ -217,7 +273,7 @@ final class RealTunnel: Tunnel {
                 once.resume(.refused(Self.about(error)))
             }
             Task {
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(seconds))
                 once.resume(.silent)
             }
         }
@@ -226,7 +282,7 @@ final class RealTunnel: Tunnel {
         case .answered(let data?): return read(data, "through iOS")
         case .answered(nil): report("No answer. Directly: \(why). iOS: an empty answer", isError: true)
         case .refused(let reason): report("No answer. Directly: \(why). iOS: \(reason)", isError: true)
-        case .silent: report("No answer. Directly: \(why). iOS: nothing in 4 seconds", isError: true)
+        case .silent: report("No answer. Directly: \(why). iOS: nothing in \(seconds) seconds", isError: true)
         }
         return nil
     }
@@ -234,6 +290,7 @@ final class RealTunnel: Tunnel {
     private func read(_ data: Data, _ way: String) -> Answer? {
         do {
             let answer = try Wire.unpack(Answer.self, from: data)
+            unheard = nil
             report("The VPN part answers \(way)")
             return answer
         } catch {
@@ -242,7 +299,18 @@ final class RealTunnel: Tunnel {
         }
     }
 
+    /// Seconds. A change is answered when it is done: iOS can take 5 seconds for new routes, and
+    /// `refresh` measures first.
+    private static func patience(_ request: Request) -> Int {
+        switch request {
+        case .status, .log, .measure, .forget: 4
+        case .apply, .refresh: 15
+        }
+    }
+
     private var lastReport = ""
+    /// Since when the VPN part starts without listening.
+    private var unheard: ContinuousClock.Instant?
 
     /// Only when it changed: the question is asked every second.
     private func report(_ text: String, isError: Bool = false) {
@@ -266,7 +334,13 @@ final class RealTunnel: Tunnel {
     }
 
     func remove() async throws {
+        if manager == nil { manager = Self.best(of: try await NETunnelProviderManager.loadAllFromPreferences()) }
         guard let manager else { return }
+        if state == .starting || state == .stopping {
+            // Halfway it can neither be asked nor started to delete its copy.
+            await stop()
+            for _ in 0..<100 where state != .off { try await Task.sleep(for: .milliseconds(50)) }
+        }
         if state == .on {
             guard await send(.forget) == .done else { throw Trouble.other(t("trouble.forget")) }
             await stop()
@@ -282,6 +356,8 @@ final class RealTunnel: Tunnel {
         }
         try await manager.removeFromPreferences()
         self.manager = nil
+        // Also what was left behind. iOS only shows us our own.
+        for other in try await NETunnelProviderManager.loadAllFromPreferences() { try await other.removeFromPreferences() }
         DirectLine.forget()
         line = nil
         changed()

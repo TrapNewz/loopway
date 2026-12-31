@@ -108,6 +108,9 @@ struct ServersScreen: View {
         ForEach(choices.indexed, id: \.element) { place, choice in
             ChoiceRow(choice: choice, place: place, count: choices.count, shared: shared).enters(place)
         }
+        if model.settings.mode.hasVPN {
+            PlaceLine().frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8).padding(.top, 8)
+        }
         if !favourites.isEmpty {
             Heading(words: t("servers.favourites"))
             ForEach(favourites.indexed, id: \.element) { place, choice in
