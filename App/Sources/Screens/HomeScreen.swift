@@ -118,7 +118,8 @@ struct ConnectButton: View {
     var body: some View {
         Button { model.toggle() } label: { Color.clear }
             .buttonStyle(Shape(phase: model.phase, since: model.status?.since))
-            .disabled(!model.canConnect)
+            // iOS may have started it without the app. Turning it off always works.
+            .disabled(!model.canConnect && model.phase == .off)
             .sensoryFeedback(trigger: model.phase) { _, new in
                 switch new {
                 case .connected: .success

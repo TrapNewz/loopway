@@ -105,8 +105,9 @@
 "import.unusable.text" = "Ask your VPN provider for a WireGuard file.";
 "import.file" = "This file can’t be used";
 "import.file.text" = "%1$@: %2$@. Download it once more from your VPN provider.";
+"import.file.other" = "%1$@: %2$@. Ask your VPN provider for a plain WireGuard file.";
 
-"problem.notText" = "not a text file";
+"problem.notText" = "unreadable";
 "problem.noKey" = "no private key";
 "problem.badKey" = "damaged key";
 "problem.noAddress" = "no address for this iPhone";

@@ -234,7 +234,8 @@ struct ServersScreen: View {
         }
         // Whoever finds the city finds its servers in there.
         let inside = Set(found.map(\.id))
-        let others = words.count < 2 ? [] : model.cities.filter { !inside.contains($0.id) } + model.unplaced
+        // One letter would find nearly all of them. A flag or a Chinese sign is one that says a lot.
+        let others = words.utf8.count < 2 ? [] : model.cities.filter { !inside.contains($0.id) } + model.unplaced
         let findsAll = fits(t("servers.unplaced"))
         let servers = others.flatMap(\.servers).filter { server in
             fits(server.id) || fits(server.name ?? "") || findsAll && server.country == Server.unknownPlace

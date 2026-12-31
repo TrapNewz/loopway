@@ -76,7 +76,9 @@ struct Report {
                 fill(left, [])
                 text = [text, t("import.unusable.text")].compactMap(\.self).joined(separator: " ")
             case .unreadable(let name, let problem):
-                self.init(.bad, title: t("import.file"), text: t("import.file.text", name, Self.words(problem)))
+                // The same file once more only helps if something is wrong with this one.
+                let isOther = problem == .severalServers || problem == .special
+                self.init(.bad, title: t("import.file"), text: t(isOther ? "import.file.other" : "import.file.text", name, Self.words(problem)))
             }
         }
     }

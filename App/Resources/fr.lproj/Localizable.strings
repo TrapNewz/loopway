@@ -71,7 +71,7 @@
 "area.all" = "Tous les pays";
 "city.choose" = "Utiliser cette ville";
 "city.these" = "Utiliser ces serveurs";
-"city.chosen" = "Utilisée";
+"city.chosen" = "Choix actuel";
 "server.speed" = "%d Gbit/s";
 "server.online" = "En ligne";
 "server.offline" = "Hors ligne à la dernière vérification";
@@ -102,8 +102,9 @@
 "import.unusable.text" = "Demandez un fichier WireGuard à votre fournisseur VPN.";
 "import.file" = "Ce fichier est inutilisable";
 "import.file.text" = "%1$@ : %2$@. Téléchargez-le à nouveau chez votre fournisseur VPN.";
+"import.file.other" = "%1$@ : %2$@. Demandez un fichier WireGuard ordinaire à votre fournisseur VPN.";
 
-"problem.notText" = "pas un fichier texte";
+"problem.notText" = "illisible";
 "problem.noKey" = "pas de clé privée";
 "problem.badKey" = "clé endommagée";
 "problem.noAddress" = "pas d’adresse pour cet iPhone";
@@ -332,7 +333,7 @@
 
 "files.none" = "Rien d’importé";
 "files.here" = "Sur cet iPhone";
-"files.earlier" = "Import précédent";
+"files.earlier" = "Importation précédente";
 "files.all" = "Afficher les %d fichiers";
 "files.add" = "Ajouter un fichier";
 "files.key" = "Ces fichiers contiennent des clés privées. Loopway les garde uniquement dans le trousseau de cet iPhone. Supprimez ensuite le fichier téléchargé, et ne l’envoyez jamais à personne.";
@@ -340,7 +341,7 @@
 "files.remove.sure" = "Retirer %@ ?";
 "files.remove.text" = "Ses serveurs partent avec lui.";
 "files.remove.used" = "Vous êtes connecté par un de ses serveurs. Loopway continue avec un autre.";
-"files.remove.last" = "Il ne restera aucun serveur. Le VPN s’arrête, et Loopway reprend du début.";
+"files.remove.last" = "Il ne restera aucun serveur. Le VPN s’arrête, et Loopway recommence du début.";
 "files.remove.loopback" = "Il ne restera aucun serveur. Le loopback n’en a pas besoin.";
 "files.remove.yes" = "Retirer";
 "files.delete" = "Tout supprimer";

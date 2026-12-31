@@ -51,6 +51,9 @@ struct WelcomeScreen: View {
                 withAnimation(Motion.slow) { model.hasStarted = true }
             }
         }
+        // A file shared from another app comes while this is open. What came of it is said below it.
+        .onChange(of: model.told) { isShowingHow = false }
+        .onChange(of: model.trouble) { isShowingHow = false }
         .sheet(isPresented: $isShowingHow) {
             Themed(look: model.look) {
                 ScrollView {
