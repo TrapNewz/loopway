@@ -77,12 +77,18 @@ const replacePeers = "replace_peers=true\n"
 
 // set takes another server, or another address of the same one.
 //
+// The old server goes first, before the key changes. Servers can have keys of their own, and the
+// old one would be called with the new key in between. wireguard-go could also wait for itself
+// forever: a changing key waits for a server's handshake, and an answer to that for the key.
+//
 // A server that still has something for us calls every 5 seconds, for up to two minutes. So a
 // new server gets a new port, and nobody listens where the old one calls. The port has to come
 // after the old server is gone and before the new one exists: then nothing is sending while the
 // sockets change, which is the one thing that could make wireguard-go wait for itself.
 func (t tunnel) set(settings string) error {
-	settings = strings.Replace(settings, replacePeers, replacePeers+"listen_port=0\n", 1)
+	if strings.Contains(settings, replacePeers) {
+		settings = replacePeers + "listen_port=0\n" + strings.Replace(settings, replacePeers, "", 1)
+	}
 	t.changing.Lock()
 	defer t.changing.Unlock()
 	return t.wireguard.IpcSet(settings)
