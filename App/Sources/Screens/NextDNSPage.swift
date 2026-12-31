@@ -104,6 +104,9 @@ private struct Account: View {
 /// Whether this iPhone's lookups arrive at NextDNS.
 private struct UsageCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scene
+    /// Not only covered for a moment, like by the Control Center.
+    @State private var wasAway = false
 
     /// Asked again when one of these changes.
     private struct Moment: Hashable {
@@ -119,8 +122,15 @@ private struct UsageCard: View {
         }
         .animation(Motion.color, value: account.usage)
         .task(id: Moment(phase: model.phase, isUsed: model.usesNextDNS, profile: account.profile)) {
-            guard model.phase == .connected || model.phase == .off else { return }
-            await account.checkUsage()
+            await check()
+        }
+        // Meanwhile another app may answer lookups, and the numbers are from before.
+        .onChange(of: scene) { _, new in
+            if new == .background { wasAway = true }
+            guard new == .active, wasAway else { return }
+            wasAway = false
+            Task { await account.refresh() }
+            Task { await check() }
         }
         if canUse, let resolver = account.resolver {
             Button(t("nextdns.use")) { model.chooseDNS(.nextDNS(resolver)) }
@@ -129,6 +139,11 @@ private struct UsageCard: View {
                 .padding(.top, 9)
                 .transition(.opacity)
         }
+    }
+
+    private func check() async {
+        guard model.phase == .connected || model.phase == .off else { return }
+        await model.nextDNS.checkUsage()
     }
 
     private var canUse: Bool { model.settings.mode.hasVPN && !model.usesNextDNS }
@@ -212,10 +227,7 @@ private struct RangeChips: View {
         }
         .padding(.bottom, 6)
         // Whoever opens the page wants today's numbers, but not at every look.
-        .task {
-            let age = model.nextDNS.loadedAt.map { Date.now.timeIntervalSince($0) } ?? .infinity
-            if age > 60 { await model.nextDNS.load() }
-        }
+        .task { await model.nextDNS.refresh() }
     }
 }
 

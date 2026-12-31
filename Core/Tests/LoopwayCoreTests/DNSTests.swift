@@ -21,6 +21,8 @@ import Testing
         #expect(TypedDNS.read("9.9.9.9") == TypedDNS(kind: .plain, addresses: ["9.9.9.9"]))
         #expect(TypedDNS.read(" 1.1.1.1, 2606:4700:4700::1111\n") == TypedDNS(kind: .plain, addresses: ["1.1.1.1", "2606:4700:4700::1111"]))
         #expect(TypedDNS.read("1.1.1.1 1.1.1.1")?.addresses == ["1.1.1.1"])
+        // Copied from a website, with a space that doesn't break lines.
+        #expect(TypedDNS.read("9.9.9.9\u{a0}")?.addresses == ["9.9.9.9"])
         #expect(TypedDNS.read("1.1.1.1 1.1.1.2 1.1.1.3 1.1.1.4")?.addresses.count == 4)
     }
 

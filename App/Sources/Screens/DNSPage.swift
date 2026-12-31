@@ -69,7 +69,10 @@ private struct DNSState: View {
         }
         .animation(Motion.spatial, value: model.dns.state)
         .task(id: Moment(phase: model.phase, dns: model.settings.dns)) {
-            if model.phase == .connected, model.dns.state == .unknown { await model.dns.check() }
+            // After a change the server from before still answers for a moment, and would count as
+            // the new one. The model looks by itself then, so this is only for when nobody did.
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled, model.phase == .connected, model.dns.state == .unknown { await model.dns.check() }
         }
     }
 
@@ -115,7 +118,8 @@ struct DNSProblem: View {
         .onAppear { AccessibilityNotification.Announcement(t("dns.fails", name)).post() }
     }
 
-    private var canGoBack: Bool { model.settings.dns.isOverriding }
+    /// With the override on but nothing chosen, it is the VPN's own already.
+    private var canGoBack: Bool { model.settings.dns.isOverriding && model.settings.dns.chosen != nil }
     private var name: String { canGoBack ? Sentences.dns(model) : t("dns.vpn.inside") }
 }
 
@@ -342,7 +346,7 @@ private struct NextDNSProfile: View {
     private var profiles: some View {
         Flow {
             ForEach(model.nextDNS.profiles) { profile in
-                Chip(words: profile.name ?? profile.id, isOn: used == profile.id) { use(profile.id) }
+                Chip(words: profile.name ?? profile.id, isOn: used?.lowercased() == profile.id.lowercased()) { use(profile.id) }
             }
         }
     }

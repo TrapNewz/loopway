@@ -329,7 +329,11 @@ extension NextDNS.Dashboard {
         let days = range == .day ? 1 : range == .week ? 7 : 30
         let begin = now.addingTimeInterval(Double(-days) * 86_400)
         // Counted in days of the calendar: one has 23 or 25 hours when the clocks change.
-        let start = { (place: Int) in calendar.date(byAdding: range == .day ? .hour : .day, value: place, to: first.start) }
+        // And in a few places a day begins at one, because midnight is left out.
+        let start = { (place: Int) -> Date? in
+            guard range != .day else { return calendar.date(byAdding: .hour, value: place, to: first.start) }
+            return calendar.date(byAdding: .day, value: place, to: first.start).map(calendar.startOfDay)
+        }
         var places = 0...0
         while places.count <= 60, let one = start(places.lowerBound), one > begin { places = places.lowerBound - 1...places.upperBound }
         while places.count <= 60, let one = start(places.upperBound + 1), one <= max(now, last.start) { places = places.lowerBound...places.upperBound + 1 }

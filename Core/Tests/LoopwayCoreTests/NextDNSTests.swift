@@ -172,6 +172,9 @@ import Testing
         #expect(week.count == 8 && week.map(\.total).filter { $0 > 0 } == [38, 38] && week[4].total == 38 && week[7].total == 38)
         #expect(week[7].start.timeIntervalSince(week[6].start) == 23 * 3600)
         #expect(try bars(.month, ["2026-12-31T00:00:00.000Z"], now: "2026-12-31T15:20:00Z").count == 31)
+        // In Havana the 8th of March begins at one: the clocks go from midnight to one.
+        let havana = try bars(.week, ["2026-03-08T05:00:00.000Z", "2026-03-10T04:00:00.000Z"], now: "2026-03-10T15:00:00Z", zone: "America/Havana")
+        #expect(havana.count == 8 && havana[5].total == 38 && havana[6].total == 0 && havana[7].total == 38)
         // Hours begin at half past in some places.
         #expect(try bars(.day, ["2026-12-31T09:30:00.000Z"], now: "2026-12-31T15:20:00Z", zone: "Asia/Kolkata").count == 25)
     }

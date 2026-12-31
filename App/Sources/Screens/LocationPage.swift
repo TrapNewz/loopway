@@ -19,7 +19,7 @@ struct PlaceLine: View {
                 pill(t("place.denied"), "arrow.up.right", id: "place.settings") { openURL.settings() }
             case .off:
                 line
-            case .searching, .near, .failed:
+            case .searching, .near, .found, .failed:
                 line
                 PlaceRefresh(paper: paper)
             }

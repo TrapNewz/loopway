@@ -38,7 +38,7 @@ final class DNSWatch {
         guard asked == mine else { return }
         state = Task.isCancelled ? .unknown : found
         #if !targetEnvironment(simulator)
-            if state == .fails || state == .unclear { again = Task { await keepLooking(mine) } }
+            if state != .unknown { again = Task { await keepLooking(mine) } }
         #endif
     }
 
@@ -72,15 +72,25 @@ final class DNSWatch {
         return .fails
     }
 
-    /// A warning must not outlive its reason. Nothing else would look again before the connection
-    /// or the DNS changes.
+    /// A warning must not outlive its reason, and neither may "works": a server at home is gone
+    /// after the front door, and the VPN stays connected. Nothing else would look again before the
+    /// connection or the DNS changes. While the app is away this rests, and goes on at once when it
+    /// is back.
     private func keepLooking(_ mine: Int) async {
-        while asked == mine {
-            try? await Task.sleep(for: .seconds(10))
+        while true {
+            let worked = if case .works = state { true } else { false }
+            try? await Task.sleep(for: .seconds(worked ? 60 : 10))
             guard asked == mine, !Task.isCancelled else { return }
-            guard let time = await Self.find(Self.everyone[0]) else { continue }
-            if asked == mine { state = .works(milliseconds: time) }
-            return
+            let time = await Self.find(Self.everyone[0])
+            guard asked == mine, !Task.isCancelled else { return }
+            if let time {
+                if !worked { state = .works(milliseconds: time) }
+            } else if worked {
+                // One lookup can get lost. This asks more than once before it says so.
+                let found = await look()
+                guard asked == mine, !Task.isCancelled else { return }
+                if case .works = found {} else { state = found }
+            }
         }
     }
 
