@@ -287,7 +287,8 @@ public struct SwitchRule: Sendable, Equatable {
         return abs(now.timeIntervalSince(failure.last)) >= pause
     }
 
-    private func isEarly(at now: Date) -> Bool {
+    /// Whether the user connected or chose just now, and nothing has switched since.
+    public func isEarly(at now: Date) -> Bool {
         guard let began else { return false }
         return now >= began && now.timeIntervalSince(began) < Self.early
     }

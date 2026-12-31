@@ -384,9 +384,9 @@ actor Engine {
         guard mine == attempt else { return }
         // The wait for iOS doesn't count against the server.
         health = HealthRule(at: .now)
-        // What the app measured, or what was measured a while ago, is checked soon. Then a bad
-        // choice doesn't last.
-        let isFresh = lastMeasured.map { abs($0.timeIntervalSinceNow) < 60 } ?? false
+        // What the app measured, or what was measured a while ago, is checked soon. So is the only
+        // look at the start, which can be an odd one. Then a bad choice doesn't last.
+        let isFresh = !switching.isEarly(at: .now) && lastMeasured.map { abs($0.timeIntervalSinceNow) < 60 } ?? false
         nap?.cancel()
         nextMeasurement = .now + (isFresh && latencies[first.server.city] != nil ? 600 : 4)
     }
@@ -399,12 +399,14 @@ actor Engine {
         if let address, done?.server == old.server, HostNames.isName(old.server.host) { silent[old.server.host] = address }
         since = nil
         let mine = attempt
+        var isFresh = false
         do {
             // Another server of the same city is tried first. After that it is the city's fault, or
             // nothing gets through at all right now. Then another city would be no better, and the
             // phone would be stuck with a slower one when the network is back.
             if queue.first?.server.city != old.server.city {
                 let before = latencies
+                var isNew = false
                 if !before.isEmpty, repeats < Self.mostRepeats {
                     await measure()
                     guard mine == attempt, !isStopped, let payload else { return }
@@ -415,16 +417,19 @@ actor Engine {
                         let trusted = before.filter { switching.trusts($0.key, at: .now) }
                         return try await take(selection.queue(for: payload.choice, latencies: trusted, seed: payload.seed))
                     }
+                    isNew = true
                 }
                 // It may still answer pings. Going back at once would only end here again.
                 switching.failed(old.server.city, isSilent: latencies[old.server.city] == nil, at: .now)
                 latencies[old.server.city] = nil
+                // Those that are left were put in order when this city was chosen, maybe hours ago.
+                if isNew, let fresh = freshQueue() { (queue, isFresh) = (fresh, true) }
             } else {
                 switching.switched(at: .now)
             }
             if !queue.isEmpty {
                 let next = queue.map { Selection.Candidate(server: $0.server, reason: .instead(of: old.server.id)) }
-                try await take(next, isRest: true)
+                try await take(next, isRest: !isFresh)
             } else {
                 // Everyone was tried. Look at the world again, and don't hurry.
                 phase = .choosing
@@ -438,6 +443,18 @@ actor Engine {
         } catch is CancellationError {} catch {
             log.add("Could not change the server: \(error)", isError: true)
         }
+    }
+
+    /// The cities by the numbers of now. Nothing if none is left that answers and may connect: then
+    /// the rest of the old order has its turn.
+    private func freshQueue() -> [Selection.Candidate]? {
+        guard let payload else { return nil }
+        switch payload.choice {
+        case .city, .server: return nil
+        case .smart, .country: break
+        }
+        let trusted = comparable.filter { switching.trusts($0.key, at: .now) }
+        return trusted.isEmpty ? nil : selection.queue(for: payload.choice, latencies: trusted, seed: payload.seed)
     }
 
     // MARK: Watching
