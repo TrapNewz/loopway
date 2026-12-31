@@ -142,16 +142,24 @@ final class AppModel {
             wasWanted = false
             if let problem = await tunnel.lastProblem() { trouble = .notStarted(problem) }
         }
+        // Always, not only while someone looks: when it went wrong, the VPN part is gone and
+        // can't be asked anymore. Every start of it counts from one again.
+        if state != .on {
+            lastLine = 0
+        } else if answer != nil, case .log(let lines) = await tunnel.send(.log(after: lastLine)), let last = lines.last {
+            lastLine = last.id
+            tunnelLog = Array((tunnelLog + lines).suffix(600))
+        }
         if atLog {
-            if case .log(let lines) = await tunnel.send(.log(after: tunnelLog.last?.id ?? 0)) { tunnelLog = Array((tunnelLog + lines).suffix(400)) }
-            // Both sides in one, by time. The app's numbers are negative, so that none meet.
-            let own = tunnel.log.after(0).map { LogLine(id: -$0.id, date: $0.date, text: $0.text, isError: $0.isError) }
-            let all = (own + tunnelLog).sorted { $0.date < $1.date }
+            // Both sides in one, by time, with numbers of their own.
+            let all = (tunnel.log.after(0) + tunnelLog).sorted { $0.date < $1.date }.enumerated()
+                .map { LogLine(id: $0, date: $1.date, text: $1.text, isError: $1.isError) }
             if all != log { log = all }
         }
     }
 
     private var tunnelLog: [LogLine] = []
+    private var lastLine = 0
 
     /// Milliseconds, if the app reached itself through the loopback.
     private var loopback: Int?
@@ -170,7 +178,6 @@ final class AppModel {
     }
 
     func followLog() async {
-        tunnelLog = []
         while !Task.isCancelled {
             await look(atLog: true)
             try? await Task.sleep(for: .seconds(1))
@@ -390,6 +397,7 @@ final class AppModel {
         }
         withAnimation(Motion.slow) {
             (imported, facts, factsDate, cities, latencies, log) = (nil, [:], nil, [], [:], [])
+            tunnelLog = []
             (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
             (measured, hasStarted) = (.distantPast, false)
         }
