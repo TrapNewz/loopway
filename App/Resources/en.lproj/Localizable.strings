@@ -171,8 +171,8 @@
 "files.delete.sure" = "Delete everything? You need your Mullvad file again afterwards.";
 "files.delete.yes" = "Yes, delete everything";
 
-"log.text" = "What the tunnel does right now";
-"log.note" = "Newest on top. Keys, account numbers and your address in the tunnel are left out. The log is gone when Loopway turns off.";
+"log.text" = "What Loopway does right now";
+"log.note" = "Newest on top. Keys, account numbers and your address in the tunnel are left out. The first lines say how Loopway was signed.";
 "log.empty" = "Nothing yet. Connect to see something.";
 "log.share" = "Share the log";
 
@@ -194,5 +194,9 @@
 "trouble.denied.text" = "Try again and tap Allow. If your iPhone didn’t ask, the certificate may lack “Network Extensions”.";
 "trouble.keychain.title" = "Your key couldn’t be saved";
 "trouble.keychain.text" = "iOS didn’t let Loopway use the Keychain, so nothing was saved. Sign Loopway again. Some signing tools leave this permission out.";
+"trouble.start.title" = "The VPN didn’t start";
+"trouble.start.text" = "iOS stopped the VPN part of Loopway. Most often the signature is the reason: the profile has to fit the VPN part too, not only the app. Settings, Live log shows what was found.";
+"trouble.silent.title" = "The VPN doesn’t answer";
+"trouble.silent.text" = "It is on, but Loopway hears nothing from it. Turn it off and on again. If that doesn’t help, share the live log from Settings.";
 "trouble.other.title" = "That didn’t work";
 "trouble.other.text" = "Try it once more. If it happens again, the live log in Settings can help.";

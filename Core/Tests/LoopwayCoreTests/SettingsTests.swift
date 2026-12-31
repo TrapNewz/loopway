@@ -158,4 +158,15 @@ import Testing
         #expect(Signature.vpn(profile: nil) == .unknown && Signature.vpn(profile: Data("junk".utf8)) == .unknown)
         #expect(Signature.vpn(profile: Data("</plist><?xml".utf8)) == .unknown)
     }
+
+    @Test func profilesForBundleIDs() {
+        let only = profile("")
+        #expect(Signature.covers("com.example", profile: only) == true)
+        #expect(Signature.covers("com.example.tunnel", profile: only) == false)
+        let wild = Data(String(decoding: only, as: UTF8.self).replacingOccurrences(of: "TEAM.com.example", with: "TEAM.com.example.*").utf8)
+        #expect(Signature.covers("com.example.tunnel", profile: wild) == true && Signature.covers("com.other", profile: wild) == false)
+        let all = Data(String(decoding: only, as: UTF8.self).replacingOccurrences(of: "TEAM.com.example", with: "TEAM.*").utf8)
+        #expect(Signature.covers("com.other.tunnel", profile: all) == true)
+        #expect(Signature.covers("com.example", profile: nil) == nil)
+    }
 }

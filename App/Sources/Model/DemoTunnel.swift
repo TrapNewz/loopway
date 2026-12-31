@@ -14,7 +14,7 @@
         private var payload: Payload?
         private var status: Status?
         private var work: Task<Void, Never>?
-        private var log = LogBook()
+        private(set) var log = LogBook()
 
         func load() async {}
 
@@ -97,7 +97,7 @@
             guard state == .on else { return nil }
             switch request {
             case .status: return status.map(Answer.status)
-            case .log(let after): return .log(log.after(after))
+            case .log: return .log([])
             case .apply(let new):
                 let old = payload
                 payload = new

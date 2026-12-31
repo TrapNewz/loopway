@@ -22,6 +22,7 @@ struct WelcomeScreen: View {
                     Spacer(minLength: 28)
                     VStack(spacing: 14) {
                         Text(t("welcome.\(name).title")).font(.headline1).accessibilityAddTraits(.isHeader)
+                            .accessibilityLabel("\(t("welcome.step", step.rawValue + 1)). \(t("welcome.\(name).title"))")
                         Text(t("welcome.\(name).text")).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(4)
                     }
                     .multilineTextAlignment(.center)
@@ -116,8 +117,8 @@ struct WelcomeScreen: View {
             }
         }
         .frame(minHeight: 44)
-        .accessibilityElement()
-        .accessibilityLabel(t("welcome.step", step.rawValue + 1))
+        // The title says it.
+        .accessibilityHidden(true)
     }
 }
 
@@ -137,11 +138,43 @@ struct ImportButton: View {
         } label: { Label(words, systemImage: "folder.fill") }
             .buttonStyle(MaterialButton(isWide: true))
             .accessibilityIdentifier("import")
-            .fileImporter(isPresented: $isPicking, allowedContentTypes: [.zip, UTType(filenameExtension: "conf") ?? .data, .plainText], allowsMultipleSelection: true) { result in
-                // Closing the picker is no mistake, so nothing is said then.
-                guard case .success(let urls) = result, !urls.isEmpty else { return }
-                Task { await model.add(urls) }
+            .fullScreenCover(isPresented: $isPicking) {
+                FilePicker { urls in
+                    isPicking = false
+                    // Closing the picker is no mistake, so nothing is said then.
+                    if !urls.isEmpty { Task { await model.add(urls) } }
+                }
+                .ignoresSafeArea()
             }
+    }
+}
+
+/// Apple's picker, asked for a copy. SwiftUI's `fileImporter` opens the file where it lies, and
+/// apps that were signed again often have no right to that: the picker closes and nothing comes.
+/// The copy lies in the app's own folder and is deleted once it was read.
+private struct FilePicker: UIViewControllerRepresentable {
+    var done: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        // Everything can be tapped: iOS doesn't know `.conf` on every phone and would grey it
+        // out. The app says itself when a file is the wrong one.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let done: ([URL]) -> Void
+
+        init(done: @escaping ([URL]) -> Void) { self.done = done }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(urls) }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done([]) }
     }
 }
 

@@ -47,7 +47,7 @@ for start, names, end in [
     ("tab.", "home servers settings", ""), ("area.", "smart ca us all", ""), ("settings.", "mode blocking auto protection look files log about", ""),
     ("mode.", "vpnAndLoopback vpnOnly loopbackOnly", ""), ("mode.", "vpnAndLoopback vpnOnly loopbackOnly", ".text"), ("color.", "lagoon sky fern iris rose ember honey mocha", ""),
     ("look.", "system light dark", ""), ("language.", "system en fr", ""), ("welcome.", "bring allow connect", ".title"), ("welcome.", "bring allow connect", ".text"),
-    ("trouble.", "entitlement extension denied keychain other", ".title"), ("trouble.", "entitlement extension denied keychain other", ".text"), ("how.", "1 2 3 4", ""),
+    ("trouble.", "entitlement extension denied keychain start silent other", ".title"), ("trouble.", "entitlement extension denied keychain start silent other", ".text"), ("how.", "1 2 3 4", ""),
 ]:
     problems += [f"missing: {start}{name}{end}" for name in names.split() if start + name + end not in english]
 print("\n".join(problems) or f"{len(english)} texts, all in both languages")

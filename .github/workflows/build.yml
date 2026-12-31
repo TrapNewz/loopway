@@ -88,6 +88,12 @@ jobs:
       - name: Build wireguard-go with the loopback
         run: ./Tunnel/build.sh
 
+      - name: The loopback on a real interface
+        run: |
+          (cd Tunnel && go test -c -o ../build/loopback.test ./loopback)
+          sudo build/loopback.test -test.run TestRealInterface -test.v | tee build/loopback.log
+          grep -q -- '--- PASS: TestRealInterface' build/loopback.log
+
       - name: Make the project
         run: |
           brew install xcodegen

@@ -93,7 +93,10 @@ final class AppModel {
         Task { await look(atLog: false) }
     }
 
-    private var wasStarting = false
+    /// From the tap on connect until the tap on disconnect.
+    private var wasWanted = false
+    private var isLooking = false
+    private var silentSince: Date?
     /// While the app starts or removes the VPN, iOS may still say "off" or report an end that
     /// was wanted.
     private var isBusy = false
@@ -101,9 +104,15 @@ final class AppModel {
     /// Asks the tunnel how it is. iOS only knows whether the extension runs, which is not the
     /// same as being connected.
     private func look(atLog: Bool) async {
-        let state = tunnel.state
+        // One at a time: an old answer must not overwrite a newer one.
+        guard !isLooking else { return }
+        isLooking = true
+        defer { isLooking = false }
         var answer: Status?
-        if state == .on || state == .starting, case .status(let status) = await tunnel.send(.status) { answer = status }
+        if tunnel.state == .on, case .status(let status) = await tunnel.send(.status) { answer = status }
+        // Asked again, because it may have ended while the question was on its way.
+        let state = tunnel.state
+        if state != .on { answer = nil }
         let new: Phase
         switch state {
         case .off, .stopping: new = isBusy && phase == .connecting ? .connecting : .off
@@ -119,18 +128,30 @@ final class AppModel {
         if new != phase || answer != status {
             withAnimation(new == phase ? Motion.spatial : Motion.slow) { (phase, status) = (new, answer) }
         }
-        // It wanted to start and didn't.
-        if state == .starting || state == .on { wasStarting = state == .starting } else if wasStarting, state == .off {
-            wasStarting = false
-            if !isBusy, let problem = await tunnel.lastProblem() { trouble = .other(problem) }
+        // It runs, but says nothing. Turning forever would only hide that.
+        if state == .on, answer == nil { silentSince = silentSince ?? .now } else { silentSince = nil }
+        if let since = silentSince, Date.now.timeIntervalSince(since) > 15, trouble == nil {
+            silentSince = nil
+            trouble = .silent
         }
-        if atLog, case .log(let lines) = await tunnel.send(.log(after: log.last?.id ?? 0)), !lines.isEmpty {
-            log = Array((log + lines).suffix(400))
+        // It was wanted, and ended by itself.
+        if state == .off, wasWanted, !isBusy {
+            wasWanted = false
+            if let problem = await tunnel.lastProblem() { trouble = .notStarted(problem) }
+        }
+        if atLog {
+            if case .log(let lines) = await tunnel.send(.log(after: tunnelLog.last?.id ?? 0)) { tunnelLog = Array((tunnelLog + lines).suffix(400)) }
+            // Both sides in one, by time. The app's numbers are negative, so that none meet.
+            let own = tunnel.log.after(0).map { LogLine(id: -$0.id, date: $0.date, text: $0.text, isError: $0.isError) }
+            let all = (own + tunnelLog).sorted { $0.date < $1.date }
+            if all != log { log = all }
         }
     }
 
+    private var tunnelLog: [LogLine] = []
+
     func followLog() async {
-        log = []
+        tunnelLog = []
         while !Task.isCancelled {
             await look(atLog: true)
             try? await Task.sleep(for: .seconds(1))
@@ -150,15 +171,21 @@ final class AppModel {
     }
 
     func toggle() {
-        Task { if phase == .off { await connect() } else { await tunnel.stop() } }
+        Task {
+            if phase == .off { return await connect() }
+            wasWanted = false
+            await tunnel.stop()
+        }
     }
 
     func connect() async {
         guard canConnect else { return }
         isBusy = true
         defer { isBusy = false }
+        wasWanted = true
         withAnimation(Motion.slow) { phase = .connecting }
         do { try await tunnel.start(payload, auto) } catch {
+            wasWanted = false
             withAnimation(Motion.slow) { phase = .off }
             trouble = error as? Trouble ?? .other(error.localizedDescription)
         }
@@ -192,6 +219,7 @@ final class AppModel {
         guard phase != .off else { return saveVPN() }
         guard canConnect else { return await tunnel.stop() }
         isBusy = true
+        wasWanted = false
         withAnimation(Motion.slow) { phase = .connecting }
         await tunnel.stop()
         for _ in 0..<60 where tunnel.state != .off { try? await Task.sleep(for: .milliseconds(50)) }
@@ -249,7 +277,8 @@ final class AppModel {
                     let data = try? Data(contentsOf: url)
                 else { return nil }
                 files.append((url.lastPathComponent, data))
-                // The share sheet leaves a copy with us. It holds the key, so it goes at once.
+                // The picker and the share sheet leave a copy with us. It holds the key, so it
+                // goes at once. Files that lie elsewhere are never touched.
                 if url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/") { try? FileManager.default.removeItem(at: url) }
             }
             do throws(Import.Problem) { return .success(try Import.read(files)) } catch { return .failure(error) }
@@ -329,6 +358,7 @@ final class AppModel {
     }
 
     func deleteAll() async {
+        wasWanted = false
         isBusy = true
         defer { isBusy = false }
         do {

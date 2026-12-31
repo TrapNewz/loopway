@@ -22,7 +22,7 @@ struct TroubleScreen: View {
                     }
                     .multilineTextAlignment(.center)
                     .padding(.top, 32)
-                    if case .other(let words) = trouble, !words.isEmpty {
+                    if let words, !words.isEmpty {
                         Text(words).font(.label1).frame(maxWidth: .infinity, alignment: .leading).padding(18).card().padding(.top, 20).textSelection(.enabled)
                     }
                     Spacer(minLength: 32)
@@ -38,8 +38,18 @@ struct TroubleScreen: View {
         .sensoryFeedback(.error, trigger: trouble, condition: { _, _ in true })
     }
 
+    /// What iOS said, word for word.
+    private var words: String? {
+        switch trouble {
+        case .other(let words), .notStarted(let words): words
+        default: nil
+        }
+    }
+
     private var name: String {
         switch trouble {
+        case .notStarted: "start"
+        case .silent: "silent"
         case .noEntitlement: "entitlement"
         case .noExtension: "extension"
         case .notAllowed: "denied"
@@ -50,6 +60,8 @@ struct TroubleScreen: View {
 
     private var icon: String {
         switch trouble {
+        case .notStarted: "bolt.slash.fill"
+        case .silent: "ellipsis"
         case .noEntitlement: "signature"
         case .noExtension: "puzzlepiece.extension.fill"
         case .notAllowed: "hand.raised.fill"

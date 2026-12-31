@@ -10,6 +10,10 @@ enum Trouble: Error, Equatable {
     /// "Don't Allow" was tapped.
     case notAllowed
     case noKeychain
+    /// iOS didn't start the VPN part, or it ended at once.
+    case notStarted(String)
+    /// The VPN part runs but doesn't answer.
+    case silent
     case other(String)
 }
 
@@ -21,6 +25,8 @@ protocol Tunnel: AnyObject {
     var state: TunnelState { get }
     /// True once iOS has asked and the answer was yes.
     var isInstalled: Bool { get }
+    /// What happened on the app's side, for the live log.
+    var log: LogBook { get }
     /// Called after every change of the state.
     var changed: () -> Void { get set }
 

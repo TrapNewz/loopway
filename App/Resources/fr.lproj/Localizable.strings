@@ -166,8 +166,8 @@
 "files.delete.sure" = "Tout supprimer ? Il vous faudra à nouveau votre fichier Mullvad.";
 "files.delete.yes" = "Oui, tout supprimer";
 
-"log.text" = "Ce que fait le tunnel en ce moment";
-"log.note" = "Le plus récent en haut. Les clés, les numéros de compte et votre adresse dans le tunnel sont masqués. Le journal disparaît quand Loopway s’arrête.";
+"log.text" = "Ce que fait Loopway en ce moment";
+"log.note" = "Le plus récent en haut. Les clés, les numéros de compte et votre adresse dans le tunnel sont masqués. Les premières lignes disent comment Loopway a été signé.";
 "log.empty" = "Rien pour l’instant. Connectez-vous pour voir quelque chose.";
 "log.share" = "Partager le journal";
 
@@ -188,5 +188,9 @@
 "trouble.denied.text" = "Réessayez et touchez Autoriser. Si l’iPhone n’a rien demandé, le certificat n’a peut-être pas « Network Extensions ».";
 "trouble.keychain.title" = "Impossible d’enregistrer votre clé";
 "trouble.keychain.text" = "iOS n’a pas laissé Loopway utiliser le trousseau, donc rien n’a été enregistré. Signez Loopway à nouveau. Certains outils de signature oublient cette autorisation.";
+"trouble.start.title" = "Le VPN n’a pas démarré";
+"trouble.start.text" = "iOS a arrêté la partie VPN de Loopway. Le plus souvent, c’est la signature : le profil doit convenir aussi à la partie VPN, pas seulement à l’app. Réglages, Journal en direct montre ce qui a été trouvé.";
+"trouble.silent.title" = "Le VPN ne répond pas";
+"trouble.silent.text" = "Il est actif, mais Loopway n’en reçoit rien. Arrêtez-le et relancez-le. Si cela n’aide pas, partagez le journal en direct depuis les réglages.";
 "trouble.other.title" = "Ça n’a pas marché";
 "trouble.other.text" = "Réessayez une fois. Si cela se reproduit, le journal en direct dans les réglages peut aider.";

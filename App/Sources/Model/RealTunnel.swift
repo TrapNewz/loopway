@@ -7,11 +7,42 @@ import NetworkExtension
 final class RealTunnel: Tunnel {
     private var manager: NETunnelProviderManager?
     private var watching: Task<Void, Never>?
+    private(set) var log = LogBook()
+    private var lastState = TunnelState.off
     var changed: () -> Void = {}
 
     init() {
         watching = Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) { self?.changed() }
+            for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) { self?.note() }
+        }
+        log.add(Self.signature)
+    }
+
+    private func note() {
+        if state != lastState { log.add("iOS says: \(state)") }
+        lastState = state
+        changed()
+    }
+
+    /// What this copy was signed with. Without names or numbers of the team, so that it can be
+    /// shared.
+    private static var signature: String {
+        let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) }
+        var parts = ["App \(Bundle.main.bundleIdentifier ?? "?"): Network Extensions \(Signature.vpn(profile: profile))"]
+        if let part = extensionPart(), let id = part.bundleIdentifier {
+            let own = try? Data(contentsOf: part.bundleURL.appending(path: "embedded.mobileprovision"))
+            let covers = Signature.covers(id, profile: own ?? profile).map { $0 ? "yes" : "NO" } ?? "unknown"
+            parts.append("VPN part \(id): Network Extensions \(Signature.vpn(profile: own)), own profile \(own == nil ? "no" : "yes"), profile fits its ID: \(covers)")
+        } else { parts.append("The VPN part is missing") }
+        return parts.joined(separator: ". ")
+    }
+
+    private static func extensionPart() -> Bundle? {
+        let folder = Bundle.main.builtInPlugInsURL
+        let parts = folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
+        return parts.lazy.filter { $0.pathExtension == "appex" }.compactMap(Bundle.init(url:)).first {
+            let about = $0.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
+            return about?["NSExtensionPointIdentifier"] as? String == "com.apple.networkextension.packet-tunnel"
         }
     }
 
@@ -28,18 +59,10 @@ final class RealTunnel: Tunnel {
 
     /// Signing tools like Feather change the bundle IDs, so the extension is asked for its own.
     private static func extensionID() throws -> String {
-        let folder = Bundle.main.builtInPlugInsURL
-        let parts = folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
-        for part in parts where part.pathExtension == "appex" {
-            guard let bundle = Bundle(url: part), let id = bundle.bundleIdentifier,
-                let about = bundle.object(forInfoDictionaryKey: "NSExtension") as? [String: Any],
-                about["NSExtensionPointIdentifier"] as? String == "com.apple.networkextension.packet-tunnel"
-            else { continue }
-            let profile = try? Data(contentsOf: part.appending(path: "embedded.mobileprovision"))
-            if Signature.vpn(profile: profile) == .missing { throw Trouble.noEntitlement }
-            return id
-        }
-        throw Trouble.noExtension
+        guard let part = extensionPart(), let id = part.bundleIdentifier else { throw Trouble.noExtension }
+        let profile = try? Data(contentsOf: part.bundleURL.appending(path: "embedded.mobileprovision"))
+        if Signature.vpn(profile: profile) == .missing { throw Trouble.noEntitlement }
+        return id
     }
 
     private static func checkSignature() throws {
@@ -73,7 +96,10 @@ final class RealTunnel: Tunnel {
             try await manager.saveToPreferences()
             // Without this the first start fails: iOS changes what it saved.
             try await manager.loadFromPreferences()
-        } catch { throw Self.trouble(error) }
+        } catch {
+            log.add("iOS didn't save the VPN: \(Self.about(error))", isError: true)
+            throw Self.trouble(error)
+        }
         self.manager = manager
         changed()
     }
@@ -95,6 +121,12 @@ final class RealTunnel: Tunnel {
         return result
     }
 
+    /// With domain and number, for the log.
+    private static func about(_ error: any Error) -> String {
+        let error = error as NSError
+        return "\(error.localizedDescription) (\(error.domain) \(error.code))"
+    }
+
     private static func trouble(_ error: any Error) -> Trouble {
         if let trouble = error as? Trouble { return trouble }
         let error = error as NSError
@@ -108,12 +140,17 @@ final class RealTunnel: Tunnel {
         try await install(payload.settings, auto)
         guard let manager, let session = manager.connection as? NETunnelProviderSession else { throw Trouble.noExtension }
         do {
-            try session.startVPNTunnel(options: [Payload.optionKey: Wire.pack(payload) as NSData])
+            let data = try Wire.pack(payload)
+            log.add("Starting, \(payload.settings.mode.rawValue), \(payload.servers.count) servers, \(data.count) bytes")
+            try session.startVPNTunnel(options: [Payload.optionKey: data as NSData])
             if auto.isOn, !manager.isOnDemandEnabled {
                 manager.isOnDemandEnabled = true
                 try await manager.saveToPreferences()
             }
-        } catch { throw Self.trouble(error) }
+        } catch {
+            log.add("iOS didn't start the VPN: \(Self.about(error))", isError: true)
+            throw Self.trouble(error)
+        }
     }
 
     func stop() async {
@@ -133,9 +170,10 @@ final class RealTunnel: Tunnel {
         let answer: Data? = await withCheckedContinuation { done in
             // iOS drops the answer when the extension ends meanwhile. Nobody may wait forever.
             let once = Once(done)
-            do { try session.sendProviderMessage(data) { once.resume($0) } } catch { once.resume(nil) }
+            // `@Sendable`: iOS may answer on any thread.
+            do { try session.sendProviderMessage(data) { @Sendable in once.resume($0) } } catch { once.resume(nil) }
             Task {
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: .seconds(4))
                 once.resume(nil)
             }
         }
@@ -147,7 +185,10 @@ final class RealTunnel: Tunnel {
         do {
             try await connection.fetchLastDisconnectError()
             return nil
-        } catch { return error.localizedDescription }
+        } catch {
+            log.add("The VPN part ended: \(Self.about(error))", isError: true)
+            return Self.about(error)
+        }
     }
 
     func remove() async throws {
