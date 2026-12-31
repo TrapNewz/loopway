@@ -341,6 +341,16 @@ public struct HealthRule: Sendable, Equatable {
     /// Since when real data has been without an answer.
     private var asked: Date?
     private var lastCheck: Date?
+    /// The last handshake, and how many in a row came early with nothing else after the one before.
+    private var shaken: Int64 = 0
+    private var early = 0
+    /// What an answer to a handshake counts, and a handshake that the server began.
+    private static let handshakeSizes: Set<Int64> = [92, 148]
+    /// Without a need for it, WireGuard makes new keys after 120 seconds. Sooner only if data had no
+    /// answer for 15 seconds.
+    private static let earliestKeys: Int64 = 100
+    /// So many of those mean that handshakes get through and data doesn't.
+    private static let mostEarly = 2
     /// A longer time without a check means that the phone was asleep.
     static let longestPause: TimeInterval = 20
 
@@ -351,12 +361,12 @@ public struct HealthRule: Sendable, Equatable {
         defer { lastCheck = now }
         if let lastCheck, abs(now.timeIntervalSince(lastCheck)) > Self.longestPause {
             // Nothing was sent or heard meanwhile, and the keys got old. That's no one's fault.
-            since = now
+            (since, early) = (now, 0)
             (asked, self.received, sentBefore) = (nil, received, sent)
         }
         guard isOnline else {
             // Without a network nobody can answer. Start counting when it is back.
-            since = now
+            (since, early) = (now, 0)
             (asked, self.received, sentBefore) = (nil, received, sent)
             return hasAnswered ? .healthy : .waiting
         }
@@ -367,10 +377,14 @@ public struct HealthRule: Sendable, Equatable {
         }
         // Less than before: the backend was started again and counts from zero.
         if received != self.received || sent < sentBefore {
+            let isOnlyHandshake = handshake > shaken && shaken > 0 && Self.handshakeSizes.contains(received - self.received)
+            early = isOnlyHandshake && handshake - shaken < Self.earliestKeys ? early + 1 : 0
             (asked, self.received, sentBefore) = (nil, received, sent)
         } else if sent - sentBefore > Self.realData, asked == nil {
             asked = now
         }
+        shaken = max(shaken, handshake)
+        if early >= Self.mostEarly { return .dead }
         if let asked, now.timeIntervalSince(asked) >= Self.silence { return .dead }
         // After being offline, the time counts from when the network came back.
         let renewed = max(since, Date(timeIntervalSince1970: TimeInterval(handshake)))

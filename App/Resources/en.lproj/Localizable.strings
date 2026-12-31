@@ -282,9 +282,9 @@
 "nextdns.chart" = "Queries over time";
 "nextdns.chart.most" = "Most in one hour: %@. Tap a bar for its numbers.";
 "nextdns.chart.most.daily" = "Most in one day: %@. Tap a bar for its numbers.";
-"nextdns.chart.slot" = "%1$@: %2$@ queries, %3$@ blocked";
+"nextdns.chart.slot" = "%1$@. Queries: %2$@. Blocked: %3$@";
 "nextdns.chart.summary" = "Most at %@";
-"nextdns.empty" = "No queries in this time";
+"nextdns.empty" = "Nothing recorded in this time";
 "nextdns.top.blocked" = "Blocked most often";
 "nextdns.top" = "Asked for most often";
 "nextdns.reasons" = "Lists that blocked";

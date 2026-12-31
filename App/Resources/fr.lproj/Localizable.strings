@@ -276,9 +276,9 @@
 "nextdns.chart" = "Requêtes au fil du temps";
 "nextdns.chart.most" = "Au plus %@ en une heure. Touchez une barre pour ses chiffres.";
 "nextdns.chart.most.daily" = "Au plus %@ en un jour. Touchez une barre pour ses chiffres.";
-"nextdns.chart.slot" = "%1$@ : %2$@ requêtes, %3$@ bloquées";
+"nextdns.chart.slot" = "%1$@. Requêtes : %2$@. Bloquées : %3$@";
 "nextdns.chart.summary" = "Le plus : %@";
-"nextdns.empty" = "Aucune requête sur cette période";
+"nextdns.empty" = "Rien d’enregistré sur cette période";
 "nextdns.top.blocked" = "Domaines les plus bloqués";
 "nextdns.top" = "Domaines les plus demandés";
 "nextdns.reasons" = "Listes qui ont bloqué";

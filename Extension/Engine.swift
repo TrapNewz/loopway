@@ -384,8 +384,9 @@ actor Engine {
         if let address, done?.server == old.server, Names.isName(old.server.host) { silent[old.server.host] = address }
         latencies[old.server.city] = nil
         since = nil
-        // Its city may still answer pings. Going back at once would only end here again.
-        switching.switched(at: .now)
+        // Its city may still answer pings. Going back at once would only end here again. Another
+        // server of the same city is tried first, and then the city didn't fail yet.
+        if queue.first?.server.city == old.server.city { switching.switched(at: .now) } else { switching.failed(old.server.city, at: .now) }
         let mine = attempt
         do {
             if !queue.isEmpty {
@@ -514,7 +515,9 @@ actor Engine {
         log.add("\(Places.name(city)) is clearly quicker now")
         switching.switched(at: .now)
         do {
-            try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
+            // Cities that answer pings but didn't connect come last.
+            let trusted = latencies.filter { switching.trusts($0.key, at: .now) }
+            try await take(selection.queue(for: payload.choice, latencies: trusted, seed: payload.seed))
         } catch is CancellationError {} catch { log.add("Could not change the city: \(error)", isError: true) }
     }
 

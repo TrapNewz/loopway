@@ -611,6 +611,7 @@ final class AppModel {
         case .denied: new = .denied
         // An old answer doesn't hide that the last look found nothing.
         case .allowed where hasFailedPlace: new = .failed
+        case .allowed where known == nil && seeking != nil: new = .searching
         case .allowed, .unasked: new = known ?? .unasked
         }
         if new != whereabouts { withAnimation(Motion.color) { whereabouts = new } }

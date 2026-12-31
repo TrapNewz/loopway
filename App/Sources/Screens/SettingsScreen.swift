@@ -101,7 +101,9 @@ private struct SettingsHeader: View {
         let choice = model.settings.dns
         guard model.settings.mode.hasVPN else { return t("dns.loopback") }
         guard !choice.isOverriding else { return Sentences.dns(model) }
-        let on = [(choice.ads, "ads"), (choice.trackers, "trackers"), (choice.malware, "malware")].filter(\.0).map { t("blocking.\($0.1)") }
+        // A file of a provider without filters leaves the choice alone, but it does nothing there.
+        let hasFilters = model.imported?.identities.contains(where: \.hasFilters) ?? true
+        let on = !hasFilters ? [] : [(choice.ads, "ads"), (choice.trackers, "trackers"), (choice.malware, "malware")].filter(\.0).map { t("blocking.\($0.1)") }
         return on.isEmpty ? Sentences.dns(model) : on.formatted(.list(type: .and).locale(Words.locale))
     }
 }

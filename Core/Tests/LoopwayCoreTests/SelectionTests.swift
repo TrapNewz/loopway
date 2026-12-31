@@ -384,6 +384,24 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         #expect(rule.check(received: 5000, sent: 8000, handshake: shake(1), isOnline: true, at: at(27)) == .dead)
     }
 
+    /// Some networks let handshakes through and nothing else. WireGuard shakes hands again every 16
+    /// seconds then, and each answer looks like life. The numbers are from a real run.
+    @Test func handshakesAloneAreNoConnection() {
+        func dies(_ extra: Int64) -> Int? {
+            var rule = HealthRule(at: start)
+            for second in 1...120 {
+                let shakes = Int64((second - 1) / 16)
+                let received = 92 + shakes * (92 + extra)
+                let verdict = rule.check(received: received, sent: 148 + Int64(second) * 64, handshake: shake(1 + shakes * 16), isOnline: true, at: at(Double(second)))
+                if verdict == .dead { return second }
+            }
+            return nil
+        }
+        #expect(dies(0) == 33)
+        // One small packet each time is an answer.
+        #expect(dies(32) == nil)
+    }
+
     @Test func anAnswerStartsOver() {
         var rule = HealthRule(at: start)
         _ = rule.check(received: 5000, sent: 5000, handshake: shake(1), isOnline: true, at: at(1))
