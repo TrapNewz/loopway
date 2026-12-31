@@ -11,7 +11,7 @@
       "bundleIdentifier": "com.trapnewz.loopway",
       "developerName": "TrapNewz",
       "subtitle": "VPN and sideloading loopback in one",
-      "localizedDescription": "A VPN that finds the quickest server by itself, with the WireGuard files of your own provider, and the loopback that sideloading tools need, in one connection. Free and open source, no ads, no tracking. The certificate needs Network Extensions. Not made by or connected to any VPN provider.",
+      "localizedDescription": "A VPN that finds the quickest server near you by itself, with the WireGuard files of your own provider, the DNS you choose, and the loopback that sideloading tools need, in one connection. Your location is optional and stays on the iPhone. Free and open source, no ads, no tracking. The certificate needs Network Extensions. Not made by or connected to any VPN provider.",
       "iconURL": "https://raw.githubusercontent.com/TrapNewz/Loopway/main/App/Assets.xcassets/AppIcon.appiconset/light.png",
       "tintColor": "#1B6871",
       "category": "utilities",
@@ -21,6 +21,15 @@
         "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/city-dark.png"
       ],
       "versions": [
+        {
+          "version": "0.2.0",
+          "buildVersion": "5",
+          "date": "2026-12-31T20:58:57Z",
+          "localizedDescription": "Confirmed on a real iPhone: the VPN connects. New in this version, tested automatically but not yet on an iPhone:\n\n- Smart now looks for servers near your real location, if you allow it. The round arrow checks again. Your location stays on your iPhone.\n- DNS: keep your VPN's, or override it with NextDNS, Cloudflare, Quad9, AdGuard, Google or your own, encrypted.\n- NextDNS dashboard with your own API key: queries, what was blocked, top domains, devices.\n- Fixed: changing DNS no longer restarts the connection, a slower city could win at the start, the old server kept calling after a change, and more.\n\nYour settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.",
+          "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.2.0/Loopway.ipa",
+          "size": 3531485,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.0",
           "buildVersion": "4",
@@ -35,13 +44,15 @@
         "entitlements": [
           "com.apple.developer.networking.networkextension"
         ],
-        "privacy": {}
+        "privacy": {
+          "NSLocationWhenInUseUsageDescription": "Loopway looks for the VPN servers nearest to you. Your location stays on this iPhone."
+        }
       },
-      "version": "0.1.0",
-      "versionDate": "2026-12-31T12:13:40Z",
-      "versionDescription": "Your own WireGuard VPN and the sideloading loopback in one iPhone app. The loopback works on a real iPhone. The VPN is tested on a Mac but not yet confirmed on an iPhone. Needs iOS 26 and a certificate with Network Extensions.",
-      "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.1.0/Loopway.ipa",
-      "size": 2948231
+      "version": "0.2.0",
+      "versionDate": "2026-12-31T20:58:57Z",
+      "versionDescription": "Confirmed on a real iPhone: the VPN connects. New in this version, tested automatically but not yet on an iPhone:\n\n- Smart now looks for servers near your real location, if you allow it. The round arrow checks again. Your location stays on your iPhone.\n- DNS: keep your VPN's, or override it with NextDNS, Cloudflare, Quad9, AdGuard, Google or your own, encrypted.\n- NextDNS dashboard with your own API key: queries, what was blocked, top domains, devices.\n- Fixed: changing DNS no longer restarts the connection, a slower city could win at the start, the old server kept calling after a change, and more.\n\nYour settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.",
+      "downloadURL": "https://github.com/TrapNewz/Loopway/releases/download/v0.2.0/Loopway.ipa",
+      "size": 3531485
     }
   ],
   "news": []
