@@ -8,7 +8,7 @@ public struct Import: Equatable, Sendable {
         case notAZip, damaged, locked, tooLarge
         /// Known, but it needs another kind of VPN than the one in here.
         case notYet(Kind)
-        /// A Clash file without one server that Loopway can use.
+        /// Servers or files were found, but none that Loopway can use. All of them are told.
         case nothingUsable([Left])
         case unreadable(String, ConfReader.Problem)
     }
@@ -82,10 +82,17 @@ public struct Import: Equatable, Sendable {
         var taken = Set(servers.map(\.id))
         var numbers: [String: Int] = [:]
         var new = self
-        for (place, server) in servers.enumerated() where server.place != nil {
+        // One that got a number the last time keeps it, or it would be there twice.
+        let known = Dictionary(old.servers.map { (old.whole($0), $0.id) }) { first, _ in first }
+        for (place, server) in servers.enumerated() where server.place != nil || server.name != nil {
             let isFree = { (id: String) -> Bool in
                 guard let other = theirs[id] else { return true }
                 return other.isSame(as: server) || old.identity(of: other)?.key == identity(of: server)?.key
+            }
+            if let id = known[whole(server)], id.hasPrefix("\(server.id)-"), !taken.contains(id) {
+                taken.insert(id)
+                new.servers[place].id = id
+                continue
             }
             if isFree(server.id) { continue }
             var id = server.id
@@ -99,14 +106,24 @@ public struct Import: Equatable, Sendable {
         return new
     }
 
+    /// All that makes a server what it is, without its ID and its file.
+    private func whole(_ server: Server) -> [String?] {
+        let identity = identity(of: server)
+        return [server.name, server.publicKey, server.host, String(server.port), identity?.key.base64] + (identity?.addresses ?? [])
+    }
+
     private func joined(to old: Import) -> Import {
         let mine = Dictionary(servers.map { ($0.id, $0) }) { $1 }
-        var renewed: Set<Int> = []
+        // By key and not by identity: the same phone may share another second secret with each server.
+        var renewed: Set<SecretKey> = []
         for server in old.servers {
-            guard let new = mine[server.id], identity(of: new)?.key != old.identity(of: server)?.key else { continue }
-            renewed.insert(server.identity ?? 0)
+            // One that is only called the same says nothing about the key of the others.
+            guard let new = mine[server.id], new.publicKey == server.publicKey || new.host == server.host,
+                let key = old.identity(of: server)?.key, identity(of: new)?.key != key
+            else { continue }
+            renewed.insert(key)
         }
-        let kept = old.servers.filter { mine[$0.id] == nil && !renewed.contains($0.identity ?? 0) }
+        let kept = old.servers.filter { server in mine[server.id] == nil && old.identity(of: server).map { !renewed.contains($0.key) } == true }
         return Self.packed(kept.map { ($0, old.identity(of: $0)) } + servers.map { ($0, identity(of: $0)) }, left: left) ?? self
     }
 
@@ -116,7 +133,7 @@ public struct Import: Equatable, Sendable {
     }
 
     /// Only the identities that are used, each once.
-    private static func packed(_ all: [(Server, Identity?)], left: [Left]) -> Import? {
+    fileprivate static func packed(_ all: [(Server, Identity?)], left: [Left]) -> Import? {
         var places: [Identity: Int] = [:]
         var identities: [Identity] = []
         var servers: [Server] = []
@@ -149,6 +166,13 @@ private struct Basket {
     private var left: [Import.Left] = []
     /// The number to try next for a name that several servers have.
     private var numbers: [String: Int] = [:]
+    /// Every server under the name it came with, to know one that comes again.
+    private var seen: Set<Twin> = []
+    private struct Twin: Hashable {
+        var id, publicKey, host: String
+        var port: UInt16
+        var identity: Int
+    }
     /// The first zip or profile that couldn't be read at all.
     private var problem: Import.Problem?
     private var kinds: Set<Import.Kind> = []
@@ -158,20 +182,32 @@ private struct Basket {
     /// A zip is read by names first: what else is in there is mostly text for people.
     mutating func unpack(_ file: (name: String, data: Data)) {
         let isNamed = { (name: String, ends: [String]) in ends.contains { name.lowercased().hasSuffix($0) } }
-        // The limits for WireGuard files are small. A profile may be larger, but not without end.
+        // The usual limits are small. A profile may be larger, whatever it is called, but not without end.
         var limits = ZipReader.Limits()
         (limits.file, limits.total) = (ClashReader.mostBytes, 4 * ClashReader.mostBytes)
         do {
-            var entries = try ZipReader.read(file.data) { isNamed($0, [".conf"]) }
-            entries += try ZipReader.read(file.data, limits: limits) { isNamed($0, [".yaml", ".yml", ".ovpn"]) }
-            for entry in entries { add(entry.name, entry.data, from: file.name) }
-            guard entries.isEmpty else { return }
-            // Maybe their names were changed on the way.
-            let others = (try? ZipReader.read(file.data, limits: limits) { !$0.contains(".") || isNamed($0, [".txt", ".json"]) }) ?? []
-            for entry in others {
-                guard let text = FileKind.text(of: entry.data), FileKind.of(text) != .unknown else { continue }
-                add(entry.name, entry.data, from: file.name)
+            var zips: [String] = []
+            let entries = try ZipReader.read(file.data, limits: limits) { name in
+                if isNamed(name, [".zip"]) { zips.append(name) }
+                return isNamed(name, [".conf", ".yaml", ".yml", ".ovpn"])
             }
+            for entry in entries { add(entry.name, entry.data, from: file.name, in: entry.folder) }
+            // The names of others may have been changed on the way.
+            var others: [ZipReader.Entry] = []
+            do { others = try ZipReader.read(file.data, limits: limits) { !$0.contains(".") || isNamed($0, [".txt", ".json"]) } } catch {
+                // Then nobody could look whether there is something.
+                if entries.isEmpty { throw error }
+            }
+            for entry in others {
+                guard let text = FileKind.text(of: entry.data) else { continue }
+                switch FileKind.of(text) {
+                case .unknown: continue
+                // A text for people begins with the address of a website.
+                case .links(let links) where !entries.isEmpty && Set(links.keys).isSubset(of: ["http", "https"]): continue
+                default: add(entry.name, entry.data, from: file.name, in: entry.folder)
+                }
+            }
+            for name in zips { leave(name, .notText) }
         } catch {
             let why: Import.Problem = switch error as? ZipReader.Problem {
             case .notAZip: .notAZip
@@ -183,7 +219,7 @@ private struct Basket {
         }
     }
 
-    mutating func add(_ name: String, _ data: Data, from file: String) {
+    mutating func add(_ name: String, _ data: Data, from file: String, in folder: String = "") {
         guard data.count <= ClashReader.mostBytes else { return skip(name, .tooLarge) }
         guard let text = FileKind.text(of: data) else {
             return name.lowercased().hasSuffix(".zip") ? skip(name, .notAZip) : leave(name, .notText)
@@ -208,7 +244,7 @@ private struct Basket {
         case .unknown where [".yaml", ".yml"].contains { name.lowercased().hasSuffix($0) }: leave(name, .notText)
         case .wireGuard, .unknown:
             do {
-                let found = try ConfReader.read(name: name, data: Data(text.utf8))
+                let found = try ConfReader.read(name: folder.isEmpty ? name : "\(folder)/\(name)", data: Data(text.utf8))
                 take(found.server, found.identity, from: file)
                 useful.insert(.wireGuard)
             } catch { leave(name, error as? ConfReader.Problem ?? .notText) }
@@ -217,18 +253,25 @@ private struct Basket {
 
     private mutating func take(_ server: Server, _ identity: Identity, from file: String) {
         var server = server
+        let place = places[identity] ?? identities.count
         // The same names come back in every file of a provider, and the newest counts. Names that
         // people made up can stand for several servers.
-        if let old = servers[server.id], server.place != nil || server.name != nil {
+        if server.place != nil || server.name != nil {
             // Twice the very same one.
-            if old.isSame(as: server), old.port == server.port, identities[old.identity ?? 0] == identity { return }
+            guard seen.insert(Twin(id: server.id, publicKey: server.publicKey, host: server.host, port: server.port, identity: place)).inserted else { return }
             let id = server.id
-            repeat {
+            while servers[server.id] != nil {
                 numbers[id, default: 1] += 1
                 server.id = "\(id)-\(numbers[id] ?? 0)"
-            } while servers[server.id] != nil
+            }
+        } else if var other = servers[server.id], other.name != nil {
+            // `ca-mtr-wg-301 slow` came first and is another one. The number is for that.
+            repeat {
+                numbers[server.id, default: 1] += 1
+                other.id = "\(server.id)-\(numbers[server.id] ?? 0)"
+            } while servers[other.id] != nil
+            servers[other.id] = other
         }
-        let place = places[identity] ?? identities.count
         if place == identities.count {
             identities.append(identity)
             places[identity] = place
@@ -251,13 +294,17 @@ private struct Basket {
     }
 
     func result() throws(Import.Problem) -> Import {
-        guard identities.isEmpty else {
-            return Import(identities: identities, servers: servers.values.sorted { $0.id < $1.id }, left: left, kind: useful.count == 1 ? useful.first : nil)
+        // Without the keys of servers that a newer file replaced.
+        let all = servers.values.sorted { $0.id < $1.id }.map { ($0, $0.identity.map { identities[$0] }) }
+        if var found = Import.packed(all, left: left) {
+            found.kind = useful.count == 1 ? useful.first : nil
+            return found
         }
         if kinds == [.openVPN], left.count == 1 { throw .notYet(.openVPN) }
         // Something was read, and what is in it is known.
         if !kinds.isEmpty { throw .nothingUsable(left) }
         if let problem { throw problem }
+        if left.count > 1 { throw .nothingUsable(left) }
         if case .file(let why) = left.first?.kind { throw .unreadable(left[0].name ?? "", why) }
         throw .nothingFound
     }

@@ -148,7 +148,12 @@ public struct Selection: Sendable {
             let rest = measured.dropFirst().flatMap { city in
                 servers(in: city, seed: seed).prefix(2).map { Candidate(server: $0, reason: .instead(of: first[0].server.id)) }
             }
-            return first + rest
+            // Some never answer a ping and work all the same. When all others were tried, they are
+            // what is left. One of each, or it would take too long to come back to the first.
+            let silent = cities.filter { latencies[$0] == nil }.compactMap { city in
+                servers(in: city, seed: seed).first.map { Candidate(server: $0, reason: .instead(of: first[0].server.id)) }
+            }
+            return first + rest + silent
         }
     }
 

@@ -38,7 +38,7 @@ public enum ConfReader {
         identity.mtu = file["interface", "mtu"].first.flatMap { Int($0) }.flatMap { (576...1500).contains($0) ? $0 : nil }
         identity.allowed = try networks(file["peer", "allowedips"])
 
-        if let id = serverName(in: name), Places.country(String(id.prefix(2))) != nil {
+        if let id = serverName(in: name.split(separator: "/").last.map(String.init) ?? ""), Places.country(String(id.prefix(2))) != nil {
             return Result(identity: identity, server: Server(id: id, publicKey: normal, host: host, port: port))
         }
         let (title, names) = names(of: name, file, host)
@@ -178,6 +178,8 @@ public enum ConfReader {
             default: true
             }
         }
+        // Someone may have kept an old key in a remark.
+        guard !SecretKey.mayBe(in: text) else { return "" }
         let text = String(String.UnicodeScalarView(scalars)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return String(text.prefix(60)).trimmingCharacters(in: .whitespaces)
     }

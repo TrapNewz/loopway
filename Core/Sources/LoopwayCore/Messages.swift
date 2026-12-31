@@ -51,7 +51,11 @@ public struct Payload: Hashable, Codable, Sendable {
         case .smart: isWanted = servers.contains { takesInternet($0) == true }
         case .country(let country): isWanted = servers.contains { $0.country == country && takesInternet($0) == true }
         case .city(let city): isWanted = servers.contains { $0.city == city && takesInternet($0) == true }
-        case .server(let id): isWanted = servers.first { $0.id == id }.flatMap(takesInternet) ?? true
+        case .server(let id):
+            let chosen = servers.first { $0.id == id }
+            isWanted = chosen.flatMap(takesInternet) ?? true
+            // The office is no replacement for home either, also if both are in the same city.
+            if let chosen, !isWanted { return servers.filter { ($0.identity ?? 0) == (chosen.identity ?? 0) } }
         }
         return servers.filter { takesInternet($0) == isWanted }
     }

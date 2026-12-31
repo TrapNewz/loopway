@@ -29,6 +29,19 @@ public struct SecretKey: Hashable, Sendable, Codable, CustomStringConvertible, C
         try container.encode(base64)
     }
 
+    /// Whether a piece of a text is as long as a key and has only its letters. Such a text is never shown.
+    static func mayBe(in text: String) -> Bool {
+        var length = 0
+        for byte in text.utf8 {
+            switch byte {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, UInt8(ascii: "+"), UInt8(ascii: "/"): length += 1
+            default: length = 0
+            }
+            if length >= 42 { return true }
+        }
+        return false
+    }
+
     public var description: String { "hidden" }
     public var debugDescription: String { "hidden" }
     public var customMirror: Mirror { Mirror(self, children: []) }

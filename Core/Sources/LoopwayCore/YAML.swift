@@ -196,7 +196,16 @@ private struct YAMLReader {
         var name = first
         while true {
             let value = try value(own, isKey: true, depth + 1)
-            if name == "<<" { merges.append(value) } else { all[name] = value }
+            if name == "<<" {
+                merges.append(value)
+            } else if case .list(let more) = value, case .list(var before)? = all[name] {
+                // Twice the same key isn't allowed. But two profiles in one file are two lists, and
+                // the first one shouldn't disappear without a word.
+                copied += before.count + more.count
+                guard copied <= Self.mostCopied else { throw Broken() }
+                before += more
+                all[name] = .list(before)
+            } else { all[name] = value }
             guard next(), column >= own else { break }
             guard column == own, let another = try key() else { throw Broken() }
             name = another

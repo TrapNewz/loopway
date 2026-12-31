@@ -17,6 +17,8 @@ public struct ZipReader {
         /// Only the last part of the path.
         public var name: String
         public var data: Data
+        /// The rest of the path. It may say where a server is, like `Canada/1.conf`.
+        public var folder = ""
     }
 
     /// The files whose name `isWanted`. One damaged file ends it: half an import would look
@@ -45,7 +47,7 @@ public struct ZipReader {
             let start = number32(bytes, place + 42)
             let nameEnd = place + 46 + nameLength
             guard nameEnd + more <= end else { throw Problem.damaged }
-            let path = String(decoding: bytes[place + 46..<nameEnd], as: UTF8.self)
+            let path = text(bytes[place + 46..<nameEnd])
             place = nameEnd + more
 
             let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
@@ -71,10 +73,20 @@ public struct ZipReader {
             guard data.count == size, crc32(data) == UInt32(check) else { throw Problem.damaged }
             total += data.count
             guard total <= limits.total else { throw Problem.tooLarge }
-            entries.append(Entry(name: name, data: Data(data)))
+            entries.append(Entry(name: name, data: Data(data), folder: parts.dropLast().joined(separator: "/")))
         }
         return entries
     }
+
+    /// Names are UTF-8 today. Windows still writes `Montréal` as DOS did, with one byte for each letter.
+    private static func text(_ name: ArraySlice<UInt8>) -> String {
+        String(bytes: name, encoding: .utf8) ?? String(name.map { $0 < 128 ? Character(Unicode.Scalar($0)) : dosLetters[Int($0) - 128] })
+    }
+
+    /// The upper half of code page 850. Of 437, the American one, it has all letters of Western Europe at the same places.
+    private static let dosLetters = Array(
+        "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐"
+            + "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u{AD}±‗¾¶§÷¸°¨·¹³²■\u{A0}")
 
     public static func looksLikeZip(_ data: Data) -> Bool { data.starts(with: [0x50, 0x4B]) }
 
