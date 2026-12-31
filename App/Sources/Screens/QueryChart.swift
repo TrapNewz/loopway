@@ -23,7 +23,7 @@ struct ChartCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityHidden(true)
             // The same height with and without bars.
-            QueryBars(slots: slots, chosen: $chosen)
+            QueryBars(slots: slots, chosen: picked, choose: { chosen = $0 })
                 .frame(height: 150)
                 .overlay { if isLoaded, slots.isEmpty { empty } }
                 .accessibilityElement()
@@ -41,20 +41,26 @@ struct ChartCard: View {
 
     private var slots: [NextDNS.Slot] { dashboard.total > 0 ? dashboard.slots : [] }
 
+    /// With new numbers the tapped bar may be gone. Then none is.
+    private var picked: Date? { slots.contains { $0.start == chosen } ? chosen : nil }
+
+    /// Without bars. If there were queries, only the bars couldn't be loaded.
+    private var nothing: String { dashboard.total > 0 ? t("nextdns.notLoaded") : t("nextdns.empty") }
+
     private var empty: some View {
-        Text(t("nextdns.empty")).foregroundStyle(palette[.onSurfaceVariant]).multilineTextAlignment(.center)
+        Text(nothing).foregroundStyle(palette[.onSurfaceVariant]).multilineTextAlignment(.center)
     }
 
     /// The numbers of the tapped bar, or how high the highest one is.
     private var caption: String {
-        if let slot = slots.first(where: { $0.start == chosen }) { return QueryWords(dashboard: dashboard).text(slot) }
+        if let slot = slots.first(where: { $0.start == picked }) { return QueryWords(dashboard: dashboard).text(slot) }
         guard let most = slots.map(\.total).max() else { return t("nextdns.chart") }
-        return t("nextdns.chart.most", most.formatted(.number.locale(Words.locale)))
+        return t(dashboard.range == .day ? "nextdns.chart.most" : "nextdns.chart.most.daily", most.formatted(.number.locale(Words.locale)))
     }
 
     private var summary: String {
         guard isLoaded else { return t("nextdns.notLoaded") }
-        guard let most = slots.max(by: { $0.total < $1.total }) else { return t("nextdns.empty") }
+        guard let most = slots.max(by: { $0.total < $1.total }) else { return nothing }
         return t("nextdns.chart.summary", QueryWords(dashboard: dashboard).text(most))
     }
 
@@ -62,7 +68,8 @@ struct ChartCard: View {
         HStack {
             Text(label(slots.first))
             Spacer(minLength: 8)
-            Text(label(slots.last))
+            // One bar has one time, and needs it only once.
+            if slots.count != 1 { Text(label(slots.last)) }
         }
         .font(.small)
         .foregroundStyle(palette[.onSurfaceVariant])
@@ -92,7 +99,8 @@ struct ChartCard: View {
 
 private struct QueryBars: View {
     var slots: [NextDNS.Slot]
-    @Binding var chosen: Date?
+    var chosen: Date?
+    var choose: (Date?) -> Void
 
     var body: some View {
         let most = Double(max(1, slots.map(\.total).max() ?? 1))
@@ -108,17 +116,17 @@ private struct QueryBars: View {
             .frame(width: area.size.width, height: area.size.height, alignment: .bottom)
             .contentShape(Rectangle())
             // One bar is too narrow for a finger, so the nearest one counts.
-            .onTapGesture { point in choose(at: point.x / max(1, area.size.width)) }
+            .onTapGesture { point in tap(at: point.x / max(1, area.size.width)) }
         }
         .animation(Motion.spatial, value: slots)
         .sensoryFeedback(.selection, trigger: chosen)
     }
 
-    private func choose(at part: Double) {
+    private func tap(at part: Double) {
         guard !slots.isEmpty else { return }
         let place = min(slots.count - 1, max(0, Int(part * Double(slots.count))))
         let start = slots[place].start
-        withAnimation(Motion.color) { chosen = chosen == start ? nil : start }
+        withAnimation(Motion.color) { choose(chosen == start ? nil : start) }
     }
 
     private struct Bar: View {
@@ -183,14 +191,12 @@ private struct QueryWords: AXChartDescriptorRepresentable {
 
     func time(_ date: Date) -> String {
         let style = Date.FormatStyle.dateTime.locale(Words.locale)
-        let day = dashboard.range == .month ? style.month(.abbreviated).day() : style.weekday(.abbreviated)
-        return date.formatted(isDaily ? day : day.hour())
-    }
-
-    /// One bar for each day, so there is no hour to name.
-    private var isDaily: Bool {
-        let slots = dashboard.slots
-        // A day has 23 hours when the clocks change.
-        return slots.count > 1 && slots[1].start.timeIntervalSince(slots[0].start) > 22 * 3600
+        // A week begins and ends with the same weekday, so the number of the day has to be there.
+        let day = switch dashboard.range {
+        case .day: style.weekday(.abbreviated).hour()
+        case .week: style.weekday(.abbreviated).day()
+        case .month: style.month(.abbreviated).day()
+        }
+        return date.formatted(day)
     }
 }

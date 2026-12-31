@@ -112,7 +112,7 @@ enum ClashReader {
         var addresses: [String] = []
         for text in [get(proxy, "ip"), get(proxy, "ipv6")].compactMap({ $0?.text }) {
             for part in text.split(separator: ",").prefix(8) {
-                guard let range = IPRange(part.trimmingCharacters(in: .whitespaces)) else { throw .broken(.badAddress) }
+                guard let range = IPRange(part.trimmingCharacters(in: .whitespaces)), TypedDNS.isUsable(range.address) else { throw .broken(.badAddress) }
                 addresses.append("\(range.address)/\(range.length)")
             }
         }
@@ -182,10 +182,11 @@ enum ClashReader {
         return all.contains("0.0.0.0/0") || all.isSuperset(of: ["0.0.0.0/1", "128.0.0.0/1"])
     }
 
-    /// An address, or a name that can be looked up.
+    /// An address, or a name that can be looked up. Some lists hold a line like "ends in May" as a
+    /// server at `0.0.0.0`.
     private static func host(_ text: String) -> String? {
         let text = text.trimmingCharacters(in: ["[", "]", " "])
-        if let range = IPRange(text) { return text.contains("/") ? nil : range.address }
+        if let range = IPRange(text) { return TypedDNS.isUsable(text) ? range.address : nil }
         return TypedDNS.name(text)
     }
 

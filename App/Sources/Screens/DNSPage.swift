@@ -77,6 +77,8 @@ private struct DNSState: View {
         return switch model.dns.state {
         case .works(let milliseconds): t("dns.works", milliseconds)
         case .unknown, .checking, .fails: t("dns.checking")
+        // Not knowing isn't a no, and it isn't "wait a moment" either.
+        case .unclear: t("nextdns.usage.unclear")
         }
     }
 }
@@ -396,15 +398,22 @@ private struct OwnDNS: View {
 
     private func save() {
         guard !isLooking, !typed.isEmpty else { return }
+        let (asked, before) = (typed, model.settings.dns)
         isLooking = true
         Task {
             defer { isLooking = false }
             do throws(TypedServer.Problem) {
-                let server = try await TypedServer.read(typed)
+                let server = try await TypedServer.read(asked)
+                // It can take seconds. Whoever picked or typed another one meanwhile must not get
+                // this one after all.
+                guard typed == asked, model.settings.dns == before else { return }
                 model.chooseDNS(.typed(server))
                 typed = Sentences.text(server)
                 done()
-            } catch { withAnimation(Motion.fast) { problem = error } }
+            } catch {
+                guard typed == asked else { return }
+                withAnimation(Motion.fast) { problem = error }
+            }
         }
     }
 }

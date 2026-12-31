@@ -10,9 +10,10 @@ enum FileKind: Equatable {
     case unknown
 
     /// The text of a file without the marks some programs put in front, or nothing if it isn't text.
+    /// One strange letter in a remark is no reason to refuse it. Pictures and the like have zeros.
     static func text(of data: Data) -> String? {
         let isWide = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-        guard var text = String(data: data, encoding: isWide ? .utf16 : .utf8), !text.utf8.contains(0) else { return nil }
+        guard var text = isWide ? String(data: data, encoding: .utf16) : String(decoding: data, as: UTF8.self), !text.utf8.contains(0) else { return nil }
         if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
         return text
     }

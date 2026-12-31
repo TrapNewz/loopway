@@ -227,7 +227,7 @@ import Testing
     @Test(arguments: [
         ("private-key", "", ConfReader.Problem.noKey), ("private-key", "abc", .badKey), ("ip", "", .noAddress), ("ip", "10.99.1.256", .badAddress), ("server", "", .noServer),
         ("public-key", "", .noServer), ("public-key", "abc", .badServer), ("port", "", .badServer), ("port", "70000", .badServer), ("port", "0", .badServer), ("server", "a b", .badServer),
-        ("server", "192.0.2.1/24", .badServer), ("server", "localhost", .badServer), ("pre-shared-key", "abc", .badKey), ("allowed-ips", "[x]", .badAddress),
+        ("server", "192.0.2.1/24", .badServer), ("server", "localhost", .badServer), ("server", "0.0.0.0", .badServer), ("server", "127.0.0.1", .badServer), ("ip", "0.0.0.0", .badAddress), ("pre-shared-key", "abc", .badKey), ("allowed-ips", "[x]", .badAddress),
     ])
     func oneThatIsIncomplete(_ key: String, _ value: String, _ problem: ConfReader.Problem) throws {
         #expect(try one([key: value]) == nil && lastLeft == [.init(.file(problem), name: "Home")])
@@ -302,6 +302,8 @@ import Testing
         // Saved by Windows as UTF-16.
         let wide = Data([0xFF, 0xFE]) + Self.profile.data(using: .utf16LittleEndian)!
         #expect(try Import.read([("clash.yaml", wide)]).servers.count == 2)
+        // A remark in the way old programs write accents.
+        #expect(try Import.read([("ca-mtr-wg-301.conf", Data([0x23, 0x4D, 0xE9, 0x0A]) + Data(Made.conf().utf8))]).servers.count == 1)
     }
 
     @Test func insideAZip() throws {
