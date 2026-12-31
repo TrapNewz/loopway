@@ -48,6 +48,10 @@ actor Engine {
     private var tries = 0
     /// Counts up with every change of the settings.
     private var wave = 0
+    /// When a change that went wrong is tried again.
+    private var nextTry = Date.distantPast
+    /// Counts up with every change of the network.
+    private var networks = 0
     private var isStopped = false
 
     /// What the adapter runs, or should run. Not the settings themselves: another DNS picked
@@ -58,12 +62,26 @@ actor Engine {
         var identity: Identity?
         var server: Server?
         var tries: Int
+        /// For a server whose file only has a name. It may be somewhere else in another network.
+        var network: Int
     }
 
+    /// Nothing while it changes, and after that went wrong.
     private var done: Wish?
     private var change: Task<Void, any Error>?
     /// True once the adapter was started.
     private var isRunning = false
+
+    /// What the names of servers stood for when they were last looked up. If the DNS of a new
+    /// network doesn't answer, the old address is better than none.
+    private var addresses: [String: String] = [:]
+    /// The address of a name where nobody answered. A name can have several.
+    private var silent: [String: String] = [:]
+    /// Where WireGuard looks for the server now.
+    private var address: String?
+    /// Nobody knows where the server is, so nobody can answer.
+    private var isLost = false
+    private var finding: Task<Names.Answer, Never>?
 
     init(backend: Backend, log: Log) {
         self.backend = backend
@@ -94,10 +112,11 @@ actor Engine {
         (watch, paths, current, since) = (nil, nil, nil, nil)
         // Whoever still waits for a measurement must not start it again.
         attempt += 1
+        finding?.cancel()
         // And a start that is on its way must not come after the end.
         if let change { _ = await change.result }
         await backend.stop()
-        (isRunning, done) = (false, nil)
+        (isRunning, done, address, isLost) = (false, nil, nil, false)
     }
 
     /// New settings or another choice while the VPN runs.
@@ -231,7 +250,7 @@ actor Engine {
             let identity = $0.identity(for: server)
             return Wish(
                 plan: NetworkPlan(settings: $0.settings, identity: identity), hasLoopback: $0.settings.mode.hasLoopback,
-                identity: identity, server: server, tries: tries)
+                identity: identity, server: server, tries: tries, network: server.map { Names.isName($0.host) } == true ? networks : 0)
         }
     }
 
@@ -254,20 +273,64 @@ actor Engine {
 
     private func bring() async throws {
         defer { change = nil }
-        guard let payload, let wish, !isStopped else { throw CancellationError() }
+        guard let wish, !isStopped else { throw CancellationError() }
+        var new = wish.server?.host
+        if let server = wish.server, Names.isName(server.host) {
+            // Before anything changes: at the start the tunnel isn't there yet, and later the
+            // server before it still works.
+            new = await find(server)
+            guard !isStopped else { throw CancellationError() }
+            // That took a while. If something else is wanted now, `settle` comes again.
+            guard wish == self.wish else { return }
+            // Another network, but the same address: the adapter has done its part already.
+            if var before = done, new == address {
+                before.network = wish.network
+                if before == wish {
+                    done = wish
+                    return
+                }
+            }
+        }
+        guard let payload else { throw CancellationError() }
         // What runs is unknown until it is done.
         done = nil
         if isRunning {
-            try await backend.update(payload, server: wish.server)
+            try await backend.update(payload, server: wish.server, address: new)
         } else {
-            try await backend.start(payload, server: wish.server)
+            try await backend.start(payload, server: wish.server, address: new)
             isRunning = true
         }
-        done = wish
+        (done, address, isLost) = (wish, new, wish.server != nil && new == nil)
+    }
+
+    /// Where the server is, or nothing if nobody knows.
+    private func find(_ server: Server) async -> String? {
+        let known = addresses[server.host]
+        // The question comes again with the network.
+        guard isOnline else { return known }
+        let way = interface
+        let mine = Task { [bad = silent[server.host]] in
+            var way = way
+            if way == nil { way = await Probe.wayOut() }
+            return await Names.address(of: server.host, over: way, without: bad)
+        }
+        finding = mine
+        let answer = await mine.value
+        guard !mine.isCancelled else { return known }
+        finding = nil
+        switch answer {
+        case .address(let new):
+            addresses[server.host] = new
+            return new
+        case .none, .silence:
+            let why = answer == .none ? "there is no address for its name" : "no DNS server of this network answered"
+            log.add("\(server.id) wasn't found: \(why)\(known == nil ? "" : ". Trying the address from before")", isError: true)
+            return known
+        }
     }
 
     private var selection: Selection {
-        Selection(servers: payload?.servers ?? [], facts: payload?.facts ?? [:], position: payload?.position)
+        Selection(servers: payload?.usable ?? [], facts: payload?.facts ?? [:], position: payload?.position)
     }
 
     private func take(_ candidates: [Selection.Candidate]) async throws {
@@ -279,7 +342,18 @@ actor Engine {
         current = first
         (phase, since) = (.connecting, nil)
         (traffic, isBusy) = (nil, false)
+        // Also if the change below goes wrong: the old one says nothing about this server.
+        health = HealthRule(at: .now)
+        // A name that is being looked up for somebody else would only hold this up.
+        finding?.cancel()
         log.add(selection.note(for: first))
+        if let identity = payload?.identity(for: first.server), payload?.settings.mode.hasVPN == true {
+            if !identity.takesInternet {
+                log.add("Its file names some networks. Everything else goes around the VPN")
+            } else if identity.dns.isEmpty, !identity.hasFilters, payload?.settings.dns.isOverriding != true {
+                log.add("Its file names no DNS server, so Quad9 answers")
+            }
+        }
         try await settle()
         guard mine == attempt else { return }
         // The wait for iOS doesn't count against the server.
@@ -294,7 +368,9 @@ actor Engine {
     private func moveOn() async {
         guard let old = current else { return }
         unanswered += 1
-        log.add("\(old.server.id) doesn't answer", isError: true)
+        if !isLost { log.add("\(old.server.id) doesn't answer", isError: true) }
+        // An address that was looked up may be the wrong one of several, or an old one.
+        if let address, done?.server == old.server, Names.isName(old.server.host) { silent[old.server.host] = address }
         latencies[old.server.city] = nil
         since = nil
         // Its city may still answer pings. Going back at once would only end here again.
@@ -349,6 +425,7 @@ actor Engine {
         #endif
         // What WireGuard says now is still about the server before.
         guard change == nil else { return .seconds(1) }
+        guard !isRunning || done != nil else { return await bringAgain() }
         let before = tries
         let answer = await backend.statistics()
         guard change == nil, tries == before else { return .seconds(1) }
@@ -373,6 +450,10 @@ actor Engine {
         traffic = (now, bytes)
 
         guard phase != .choosing else { return .seconds(1) }
+        if isLost {
+            if isOnline { await moveOn() }
+            return .seconds(1)
+        }
         switch health.check(
             received: statistics.received, sent: statistics.sent, handshake: statistics.handshake, isOnline: isOnline, at: now)
         {
@@ -382,12 +463,30 @@ actor Engine {
                 phase = .connected
                 since = now
                 unanswered = 0
+                silent[current.server.host] = nil
                 log.add("Connected to \(current.server.id)")
             }
         case .dead: await moveOn()
         }
         if phase == .connected, isOnline, now >= nextMeasurement, measuring == nil { await compare() }
         return .seconds(phase == .connected ? max(1, min(5, nextMeasurement.timeIntervalSinceNow)) : 1)
+    }
+
+    /// iOS or WireGuard didn't take the last change. Until they do, all numbers are about the
+    /// server before, and would say that this one is connected.
+    private func bringAgain() async -> Duration {
+        guard Date.now >= nextTry else { return .seconds(1) }
+        nextTry = .now + 10
+        do {
+            try await settle()
+            health = HealthRule(at: .now)
+            // The loopback alone has no server to wait for.
+            if payload?.settings.mode.hasVPN == false { (phase, since) = (.connected, .now) }
+            log.add("The change worked now")
+        } catch is CancellationError {} catch is Backend.Problem { await moveOn() } catch {
+            log.add("The change still doesn't work: \(error)", isError: true)
+        }
+        return .seconds(1)
     }
 
     /// Measures again, and changes the city if that is clearly worth it.
@@ -479,7 +578,13 @@ actor Engine {
         if !network.isEmpty {
             log.add("The network changed")
             isOutdated = true
-            if isOnline { nextMeasurement = .now + 5 }
+            if isOnline {
+                nextMeasurement = .now + 5
+                // A name may stand for something else here, and an address made up by the network
+                // before works nowhere else.
+                networks += 1
+                if isRunning, let wish, wish != done { Task { try? await settle() } }
+            }
         }
         network = new
     }

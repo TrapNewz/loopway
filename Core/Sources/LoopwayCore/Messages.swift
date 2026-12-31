@@ -56,11 +56,13 @@ public struct Payload: Hashable, Codable, Sendable {
         return servers.filter { takesInternet($0) == isWanted }
     }
 
+    /// Whether what was chosen is a way into the internet, and not only into some networks.
+    public var takesInternet: Bool { usable.first.flatMap(identity(for:))?.takesInternet != false }
+
     /// Whether iOS should let nothing out around the VPN. Not if the server is only a way into
-    /// some networks: everything else would be cut off, also with the VPN on.
-    public var cutsOff: Bool {
-        settings.mode.hasVPN && settings.blocksWithoutVPN && usable.first.flatMap(identity(for:))?.takesInternet != false
-    }
+    /// some networks: everything else would be cut off, also with the VPN on. iOS only looks at
+    /// this when it starts the VPN, so whoever changes it has to start again.
+    public var cutsOff: Bool { settings.mode.hasVPN && settings.blocksWithoutVPN && takesInternet }
 
     /// Names of the start options.
     public static let optionKey = "loopway"

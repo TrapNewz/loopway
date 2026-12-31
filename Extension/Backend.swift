@@ -7,7 +7,11 @@ import WireGuardKit
 /// WireGuardKit with async functions, and our plan turned into what iOS wants.
 /// The adapter does everything on a queue of its own, so it can be used from anywhere.
 final class Backend: @unchecked Sendable {
-    enum Problem: Error { case badConfiguration }
+    enum Problem: Error, CustomStringConvertible {
+        case badConfiguration
+
+        var description: String { "no server in the files fits what was chosen, or something in its file can't be used" }
+    }
 
     private let adapter: WireGuardAdapter
 
@@ -19,13 +23,15 @@ final class Backend: @unchecked Sendable {
         }
     }
 
-    func start(_ payload: Payload, server: Server?) async throws {
-        let setup = try Self.setup(payload, server)
+    /// `address` is where the server is. Its file may only have a name, and that was looked up
+    /// before. Without any the tunnel is there, and what wants out waits.
+    func start(_ payload: Payload, server: Server?, address: String?) async throws {
+        let setup = try Self.setup(payload, server, address)
         try await run { [adapter] in adapter.start(setup, completionHandler: $0) }
     }
 
-    func update(_ payload: Payload, server: Server?) async throws {
-        let setup = try Self.setup(payload, server)
+    func update(_ payload: Payload, server: Server?, address: String?) async throws {
+        let setup = try Self.setup(payload, server, address)
         try await run { [adapter] in adapter.update(setup, completionHandler: $0) }
     }
 
@@ -43,7 +49,7 @@ final class Backend: @unchecked Sendable {
         }
     }
 
-    private static func setup(_ payload: Payload, _ server: Server?) throws -> TunnelSetup {
+    private static func setup(_ payload: Payload, _ server: Server?, _ address: String?) throws -> TunnelSetup {
         let identity = payload.identity(for: server)
         let plan = NetworkPlan(settings: payload.settings, identity: identity)
         var configuration: TunnelConfiguration?
@@ -53,8 +59,8 @@ final class Backend: @unchecked Sendable {
             else { throw Problem.badConfiguration }
             var peer = PeerConfiguration(publicKey: publicKey)
             peer.preSharedKey = identity.presharedKey.flatMap { PreSharedKey(base64Key: $0.base64) }
-            peer.endpoint = Endpoint(host: NWEndpoint.Host(server.host), port: port)
-            peer.allowedIPs = ["0.0.0.0/0", "::/0"].compactMap(IPAddressRange.init(from:))
+            peer.endpoint = address.map { Endpoint(host: NWEndpoint.Host($0), port: port) }
+            peer.allowedIPs = plan.carried.compactMap { IPAddressRange(from: "\($0.address)/\($0.length)") }
             // Keeps the way back open in routers, so that notifications arrive.
             peer.persistentKeepAlive = 25
             configuration = TunnelConfiguration(name: nil, interface: InterfaceConfiguration(privateKey: key), peers: [peer])
@@ -69,10 +75,12 @@ final class Backend: @unchecked Sendable {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         settings.mtu = NSNumber(value: plan.mtu)
         let four = plan.addresses.filter { !$0.isIPv6 }
-        let ipv4 = NEIPv4Settings(addresses: four.map(\.address), subnetMasks: four.map(\.mask))
-        ipv4.includedRoutes = routes4(plan.included)
-        ipv4.excludedRoutes = routes4(plan.excluded)
-        settings.ipv4Settings = ipv4
+        if !four.isEmpty {
+            let ipv4 = NEIPv4Settings(addresses: four.map(\.address), subnetMasks: four.map(\.mask))
+            ipv4.includedRoutes = routes4(plan.included)
+            ipv4.excludedRoutes = routes4(plan.excluded)
+            settings.ipv4Settings = ipv4
+        }
         let six = plan.addresses.filter(\.isIPv6)
         if !six.isEmpty {
             // iOS ignores anything smaller than /120, WireGuard's own app does the same.
