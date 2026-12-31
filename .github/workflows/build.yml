@@ -189,10 +189,10 @@ jobs:
 
   # For trying a build before it is published. Only people who can write to this repository see
   # it. Pull requests from others can't get here, so their code never meets this permission.
-  handout:
-    name: Test files
-    needs: [app, pictures, taps]
-    if: ${{ !cancelled() && needs.app.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+  test-ipa:
+    name: IPA to try
+    needs: app
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -206,12 +206,33 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: Loopway.ipa
           path: files
-          skip-decompress: false
+          skip-decompress: true
+      - run: ./tools/handout.sh "$(find files -name Loopway.ipa -type f | head -1)"
+
+  test-pictures:
+    name: Pictures to look at
+    needs: [pictures, taps]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pictures-*
+          path: files
       - run: |
-          find files -type f | head -100
-          tar -czf pictures.tar.gz -C files $(cd files && ls -d pictures-*)
-          ./tools/handout.sh "$(find files -name Loopway.ipa -type f | head -1)" pictures.tar.gz
+          tar -czf pictures.tar.gz -C files .
+          ./tools/handout.sh pictures.tar.gz
 
   # Not needed for a release: Mullvad's servers aren't ours to call with every build.
   probe:

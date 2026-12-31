@@ -159,8 +159,9 @@ final class LoopwayUITests: XCTestCase {
         guard let element = issue.element, element.exists else { return false }
         let screen = app.windows.firstMatch.frame
         // The bar at the bottom stops growing and shows itself large under a finger, as
-        // Apple's does. What scrolls behind it is measured half covered.
-        if element.frame.maxY > screen.maxY - 150, issue.auditType == .dynamicType || issue.auditType == .contrast { return true }
+        // Apple's does. What lies behind it, or slides there when the text grows, is measured
+        // half covered. tools/pictures.sh has pictures with very large text.
+        if element.frame.maxY > screen.maxY - 190, issue.auditType == .dynamicType || issue.auditType == .contrast { return true }
         switch issue.auditType {
         case .textClipped:
             // One short word with room on all sides. The f of this font leans out of its box.
