@@ -109,11 +109,14 @@ final class AppModel {
         isLooking = true
         defer { isLooking = false }
         var answer: Status?
-        if tunnel.state == .on, case .status(let status) = await tunnel.send(.status) { answer = status }
+        if tunnel.state == .on || tunnel.state == .starting, case .status(let status) = await tunnel.send(.status) { answer = status }
         // Asked again, because it may have ended while the question was on its way.
         let state = tunnel.state
-        if state != .on { answer = nil }
-        if state == .on, answer == nil { await tryLoopback() } else if state != .on { (loopback, hasTried) = (nil, false) }
+        if state != .on, state != .starting { answer = nil }
+        if state == .on, answer == nil {
+            await tryLoopback()
+            await tryVPN()
+        } else { (loopback, hasTried, vpn, vpnTried) = (nil, false, nil, .distantPast) }
         let new: Phase
         switch state {
         case .off, .stopping: new = isBusy && phase == .connecting ? .connecting : .off
@@ -124,6 +127,8 @@ final class AppModel {
             case .offline: new = .waiting
             // Without an answer the loopback alone can still be judged: it was just tried.
             case nil where !settings.mode.hasVPN && loopback != nil: new = .connected
+            // And so can the VPN.
+            case nil where settings.mode.hasVPN && vpn != nil: new = .connected
             default: new = .connecting
             }
         }
@@ -137,6 +142,12 @@ final class AppModel {
             silentSince = nil
             trouble = .silent
         }
+        // Going from server to server forever would hide that something is wrong with all.
+        let unanswered = answer?.unanswered ?? 0
+        if unanswered < 3 { hasToldNobody = false } else if !hasToldNobody, trouble == nil, wasWanted {
+            hasToldNobody = true
+            trouble = .nobody
+        }
         // It was wanted, and ended by itself.
         if state == .off, wasWanted, !isBusy {
             wasWanted = false
@@ -144,9 +155,10 @@ final class AppModel {
         }
         // Always, not only while someone looks: when it went wrong, the VPN part is gone and
         // can't be asked anymore. Every start of it counts from one again.
-        if state != .on {
+        // Asked even if there was no word about the state: that is when the log is needed most.
+        if state != .on, state != .starting {
             lastLine = 0
-        } else if answer != nil, case .log(let lines) = await tunnel.send(.log(after: lastLine)), let last = lines.last {
+        } else if case .log(let lines) = await tunnel.send(.log(after: lastLine)), let last = lines.last {
             lastLine = last.id
             tunnelLog = Array((tunnelLog + lines).suffix(600))
         }
@@ -175,6 +187,21 @@ final class AppModel {
             tunnel.note("Tried the loopback myself: it works, \(milliseconds) ms", isError: false)
         case .failed(let why): tunnel.note("Tried the loopback myself: \(why)", isError: true)
         }
+    }
+
+    private var hasToldNobody = false
+    private var vpn: Int?
+    private var vpnTried = Date.distantPast
+
+    /// Again and again while the VPN part says nothing: it may connect later, or stop.
+    private func tryVPN() async {
+        guard settings.mode.hasVPN, Date.now.timeIntervalSince(vpnTried) > (vpn == nil ? 3 : 15) else { return }
+        let old = vpn
+        vpn = await VPNCheck.run(settings, imported?.identity)
+        if vpnTried == .distantPast || (old == nil) != (vpn == nil) {
+            tunnel.note(vpn.map { "Tried the VPN myself: it works, \($0) ms" } ?? "Tried the VPN myself: no answer from inside it", isError: vpn == nil)
+        }
+        vpnTried = .now
     }
 
     func followLog() async {

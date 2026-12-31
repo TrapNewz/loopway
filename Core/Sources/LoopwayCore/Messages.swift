@@ -12,19 +12,38 @@ public struct Payload: Hashable, Codable, Sendable {
     public var latencies: [String: Double]
     /// Spreads people over servers that are equally good.
     public var seed: UInt64
+    /// Where the extension listens for the app. Without it only iOS's own way is left.
+    public var line: Line?
 
     public init(
         identity: Identity?, servers: [Server], facts: [String: ServerFacts] = [:], settings: TunnelSettings,
-        choice: Choice, latencies: [String: Double] = [:], seed: UInt64 = 0
+        choice: Choice, latencies: [String: Double] = [:], seed: UInt64 = 0, line: Line? = nil
     ) {
         (self.identity, self.servers, self.facts, self.settings) = (identity, servers, facts, settings)
-        (self.choice, self.latencies, self.seed) = (choice, latencies, seed)
+        (self.choice, self.latencies, self.seed, self.line) = (choice, latencies, seed, line)
     }
 
     /// Names of the start options.
     public static let optionKey = "loopway"
     /// Starts the extension only to let it delete its copy.
     public static let forgetKey = "loopway-forget"
+}
+
+/// A way from the app to the extension that doesn't depend on how both were signed: a port on
+/// 127.0.0.1, which never leaves the phone, and a secret that only the two of them know.
+public struct Line: Hashable, Codable, Sendable {
+    /// If the first one is taken, the next ones are tried.
+    public static let tries: UInt16 = 5
+
+    public var port: UInt16
+    public var secret: SecretKey
+
+    public init?(port: UInt16, secret: Data) {
+        guard port > 1024, port <= UInt16.max - Self.tries, let secret = SecretKey(base64: secret.base64EncodedString()) else { return nil }
+        (self.port, self.secret) = (port, secret)
+    }
+
+    public var ports: [UInt16] { (0..<Self.tries).map { port + $0 } }
 }
 
 /// From the app to the running tunnel.
@@ -51,13 +70,16 @@ public struct Status: Codable, Sendable, Equatable {
     public var latencies: [String: Double]
     /// Packets the loopback turned around.
     public var turned: Int64
+    /// How many servers in a row gave no answer.
+    public var unanswered: Int
 
     public init(
         phase: Phase, mode: Mode, server: String? = nil, reason: Reason? = nil, latency: Double? = nil,
-        since: Date? = nil, latencies: [String: Double] = [:], turned: Int64 = 0
+        since: Date? = nil, latencies: [String: Double] = [:], turned: Int64 = 0, unanswered: Int = 0
     ) {
         (self.phase, self.mode, self.server, self.reason) = (phase, mode, server, reason)
         (self.latency, self.since, self.latencies, self.turned) = (latency, since, latencies, turned)
+        self.unanswered = unanswered
     }
 }
 

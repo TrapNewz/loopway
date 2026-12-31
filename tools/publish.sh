@@ -26,7 +26,7 @@ sys.exit(about["CFBundleShortVersionString"] != version or about["LoopwaySource"
 CHECK
 
 sum=$(sha256sum files/Loopway.ipa | cut -d' ' -f1)
-printf '%s\n\nTo install it, see the [README](https://github.com/%s#install). Not made by or connected to Mullvad.\n\nSHA-256 of `Loopway.ipa`: `%s`\n' "$news" "$GH_REPO" "$sum" > files/notes.md
+printf '%s\n\nTo install it, see the [README](https://github.com/%s#install). Not made by or connected to any VPN provider.\n\nSHA-256 of `Loopway.ipa`: `%s`\n' "$news" "$GH_REPO" "$sum" > files/notes.md
 gh release create "v$version" files/Loopway.ipa --target "$GITHUB_SHA" --title "Loopway $version" --notes-file files/notes.md
 
 # Last, so that nobody is told about a version that can't be loaded yet. main may have moved.

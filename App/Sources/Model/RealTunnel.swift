@@ -148,6 +148,8 @@ final class RealTunnel: Tunnel {
         try await install(payload.settings, auto)
         guard let manager, let session = manager.connection as? NETunnelProviderSession else { throw Trouble.noExtension }
         do {
+            var payload = payload
+            payload.line = usualLine()
             let data = try Wire.pack(payload)
             log.add("Starting, \(payload.settings.mode.rawValue), \(payload.servers.count) servers, \(data.count) bytes")
             try session.startVPNTunnel(options: [Payload.optionKey: data as NSData])
@@ -171,10 +173,35 @@ final class RealTunnel: Tunnel {
         manager.connection.stopVPNTunnel()
     }
 
+    /// Kept here, so that nobody has to look into the Keychain every second.
+    private var line: Line?
+
+    private func usualLine() -> Line? {
+        if line == nil { line = DirectLine.load() }
+        return line
+    }
+
     func send(_ request: Request) async -> Answer? {
-        guard state == .on || state == .starting, let session = manager?.connection as? NETunnelProviderSession,
-            let data = try? Wire.pack(request)
-        else { return nil }
+        guard state == .on || state == .starting else { return nil }
+        var request = request
+        if case .apply(var payload) = request {
+            payload.line = usualLine()
+            request = .apply(payload)
+        }
+        guard let data = try? Wire.pack(request) else { return nil }
+        // The own line first: iOS's way depends on the signature.
+        var why = "no line"
+        if let line = usualLine() {
+            switch await DirectLine.ask(data, line) {
+            case .answered(let data): return read(data, "directly")
+            case .silent:
+                report("The VPN part took a question and didn't answer in 4 seconds", isError: true)
+                return nil
+            case .nobody(let reason): why = reason
+            }
+        }
+        // While it starts, it may not listen yet.
+        guard state == .on, let session = manager?.connection as? NETunnelProviderSession else { return nil }
         let reply: Reply = await withCheckedContinuation { done in
             // iOS drops the answer when the extension ends meanwhile. Nobody may wait forever.
             let once = Once(done)
@@ -189,17 +216,23 @@ final class RealTunnel: Tunnel {
         }
         // Why there is no answer is the only thing that helps to find out more.
         switch reply {
-        case .answered(let data?):
-            do {
-                let answer = try Wire.unpack(Answer.self, from: data)
-                report("The VPN part answers")
-                return answer
-            } catch { report("The VPN part answered \(data.count) bytes that can't be read: \(Self.about(error))", isError: true) }
-        case .answered(nil): report("The VPN part answered with nothing", isError: true)
-        case .refused(let why): report("iOS didn't pass on a question: \(why)", isError: true)
-        case .silent: report("The VPN part didn't answer in 4 seconds", isError: true)
+        case .answered(let data?): return read(data, "through iOS")
+        case .answered(nil): report("No answer. Directly: \(why). iOS: an empty answer", isError: true)
+        case .refused(let reason): report("No answer. Directly: \(why). iOS: \(reason)", isError: true)
+        case .silent: report("No answer. Directly: \(why). iOS: nothing in 4 seconds", isError: true)
         }
         return nil
+    }
+
+    private func read(_ data: Data, _ way: String) -> Answer? {
+        do {
+            let answer = try Wire.unpack(Answer.self, from: data)
+            report("The VPN part answers \(way)")
+            return answer
+        } catch {
+            report("The VPN part answered \(way) with \(data.count) bytes that can't be read: \(Self.about(error))", isError: true)
+            return nil
+        }
     }
 
     private var lastReport = ""
@@ -239,6 +272,8 @@ final class RealTunnel: Tunnel {
             for _ in 0..<40 where state == .off { try await Task.sleep(for: .milliseconds(50)) }
             for _ in 0..<100 where state != .off { try await Task.sleep(for: .milliseconds(50)) }
         }
+        DirectLine.forget()
+        line = nil
         try await manager.removeFromPreferences()
         self.manager = nil
         changed()

@@ -464,7 +464,7 @@ private struct AboutPage: View {
         }
         .padding(20)
         .card()
-        Note(t("about.mullvad"))
+        Note(t("about.provider"))
         ForEach([("about.source", "https://github.com/TrapNewz/Loopway"), ("about.privacy", "https://github.com/TrapNewz/Loopway/blob/main/PRIVACY.md"), ("about.licences", "https://github.com/TrapNewz/Loopway/blob/main/LICENSES.md")].indexed, id: \.offset) { place, item in
             Link(destination: URL(string: item.1)!) {
                 HStack {

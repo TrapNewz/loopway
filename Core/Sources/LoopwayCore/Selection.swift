@@ -179,8 +179,9 @@ public struct SwitchRule: Sendable, Equatable {
 /// seconds. But they answer real data within 10 seconds, and WireGuard renews its keys every
 /// two minutes. So what counts is data without an answer, or keys that got too old.
 public struct HealthRule: Sendable, Equatable {
-    /// How long a new server gets for its first handshake.
-    public static let patience: TimeInterval = 8
+    /// How long a new server gets for its first handshake. WireGuard asks again after about 5
+    /// seconds, and a change of the network can swallow one answer, so this gives it three tries.
+    public static let patience: TimeInterval = 12
     /// How long real data may stay without an answer. WireGuard asks for a new handshake
     /// after 15 seconds, so this gives it two tries.
     public static let silence: TimeInterval = 25

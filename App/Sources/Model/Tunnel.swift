@@ -14,6 +14,8 @@ enum Trouble: Error, Equatable {
     case notStarted(String)
     /// The VPN part runs but doesn't answer.
     case silent
+    /// The VPN part works, but server after server gives no answer.
+    case nobody
     case other(String)
 }
 

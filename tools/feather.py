@@ -38,11 +38,11 @@ app = {
     "name": "Loopway",
     "bundleIdentifier": "com.trapnewz.loopway",
     "developerName": "TrapNewz",
-    "subtitle": "Mullvad VPN and sideloading loopback in one",
+    "subtitle": "VPN and sideloading loopback in one",
     "localizedDescription": (
-        "A VPN for your own Mullvad subscription that finds the quickest server by itself, and the loopback that BariStore and SideStore "
-        "need, in one connection. Free and open source, no ads, no tracking. The certificate needs Network Extensions. "
-        "Not made by or connected to Mullvad."
+        "A VPN that finds the quickest server by itself, with the WireGuard files of your own provider, and the loopback that sideloading "
+        "tools need, in one connection. Free and open source, no ads, no tracking. The certificate needs Network Extensions. "
+        "Not made by or connected to any VPN provider."
     ),
     "iconURL": ICON,
     "tintColor": "#1B6871",

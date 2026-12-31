@@ -65,6 +65,9 @@ type tunnel struct {
 	wireguard *device.Device
 	loop      *loopback.Device
 	pump      *loopback.Pump
+	// Held while WireGuard gets a new configuration or new sockets. Both at the same time
+	// can wait for each other forever inside wireguard-go.
+	changing *sync.Mutex
 }
 
 var (
@@ -138,7 +141,7 @@ func wgTurnOn(settings *C.char, tunFd, loopbackOn int32) int32 {
 		return -1
 	}
 	logger.Verbosef("Device started")
-	return keep(tunnel{wireguard: dev, loop: loop})
+	return keep(tunnel{wireguard: dev, loop: loop, changing: new(sync.Mutex)})
 }
 
 // wgLoopbackOn runs the loopback without any VPN.
@@ -183,7 +186,10 @@ func wgSetConfig(handle int32, settings *C.char) int64 {
 	if !ok || t.wireguard == nil {
 		return 0
 	}
-	if err := t.wireguard.IpcSet(C.GoString(settings)); err != nil {
+	t.changing.Lock()
+	err := t.wireguard.IpcSet(C.GoString(settings))
+	t.changing.Unlock()
+	if err != nil {
 		logger.Errorf("Unable to set IPC settings: %v", err)
 		if ipcErr, ok := err.(*device.IPCError); ok {
 			return ipcErr.ErrorCode()
@@ -234,9 +240,13 @@ func wgBumpSockets(handle int32) {
 	}
 	go func() {
 		for i := range 10 {
+			t.changing.Lock()
 			err := t.wireguard.BindUpdate()
 			if err == nil {
 				t.wireguard.SendKeepalivesToPeersWithCurrentKeypair()
+			}
+			t.changing.Unlock()
+			if err == nil {
 				return
 			}
 			logger.Errorf("Unable to update bind, try %d: %v", i+1, err)

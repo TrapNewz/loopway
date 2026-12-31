@@ -178,7 +178,7 @@ private struct FilePicker: UIViewControllerRepresentable {
     }
 }
 
-/// How to get the zip from Mullvad.
+/// How to get the zip from a VPN provider.
 struct HowTo: View {
     @Environment(\.palette) private var palette
 
@@ -200,11 +200,6 @@ struct HowTo: View {
                 .padding(18)
                 .card(number - 1, of: 4)
             }
-            Link(destination: URL(string: "https://mullvad.net/\(Words.code)/account/wireguard-config")!) {
-                Label(t("how.open"), systemImage: "arrow.up.right")
-            }
-            .buttonStyle(MaterialButton(kind: .tonal, isWide: true))
-            .padding(.top, 12)
             Text(t("how.note")).font(.label1).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(3).padding(8).padding(.top, 4)
         }
     }

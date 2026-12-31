@@ -16,6 +16,8 @@ actor Engine {
     private var since: Date?
     private var latencies: [String: Double] = [:]
     private var turned: Int64 = 0
+    /// Servers in a row that gave no answer.
+    private var unanswered = 0
 
     private var health = HealthRule(at: .now)
     private var switching = SwitchRule()
@@ -79,12 +81,13 @@ actor Engine {
 
     func measureNow() { nextMeasurement = .now }
 
-    func status() async -> Status {
-        turned = await backend.statistics()?.turnedAround ?? turned
-        return Status(
+    /// Answers from what is known. It never waits for WireGuard: if that hangs, the app has to
+    /// hear about it.
+    func status() -> Status {
+        Status(
             phase: isOnline || payload?.settings.mode.hasVPN != true ? phase : .offline,
             mode: payload?.settings.mode ?? .vpnAndLoopback, server: current?.server.id, reason: current?.reason,
-            latency: current.flatMap { latencies[$0.server.city] }, since: since, latencies: latencies, turned: turned)
+            latency: current.flatMap { latencies[$0.server.city] }, since: since, latencies: latencies, turned: turned, unanswered: unanswered)
     }
 
     // MARK: Connecting
@@ -142,6 +145,7 @@ actor Engine {
 
     private func moveOn() async {
         guard let payload, let old = current else { return }
+        unanswered += 1
         log.add("\(old.server.id) doesn't answer", isError: true)
         latencies[old.server.city] = nil
         since = nil
@@ -183,8 +187,11 @@ actor Engine {
         #if DEBUG
             if tick % 12 == 0 { log.add(String(format: "Memory: %.1f MB", Memory.used)) }
         #endif
-        guard payload?.settings.mode.hasVPN == true, let current else { return .seconds(5) }
+        let before = current
         guard let statistics = await backend.statistics() else { return .seconds(2) }
+        turned = statistics.turnedAround
+        if tick == 5 { log.add(String(format: "Memory: %.1f MB", Memory.used)) }
+        guard payload?.settings.mode.hasVPN == true, let current, current == before else { return .seconds(2) }
         let now = Date.now
         let bytes = statistics.received + statistics.sent
         if let traffic, bytes >= traffic.bytes, now > traffic.date {
@@ -202,6 +209,7 @@ actor Engine {
             if phase != .connected, isOnline, statistics.handshake > 0 {
                 phase = .connected
                 since = now
+                unanswered = 0
                 log.add("Connected to \(current.server.id)")
             }
         case .dead: await moveOn()

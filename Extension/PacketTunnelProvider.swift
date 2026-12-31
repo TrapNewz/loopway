@@ -6,6 +6,13 @@ import NetworkExtension
 final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private let log = Log()
     private lazy var engine = Engine(backend: Backend(provider: self, log: log), log: log)
+    private lazy var desk = Desk(log: log) { [weak self] in await self?.answer($0) }
+
+    override init() {
+        super.init()
+        // Made here, or two threads could each make their own.
+        _ = (engine, desk)
+    }
 
     enum Problem: LocalizedError {
         case nothingStored, forgotten
@@ -21,7 +28,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping @Sendable ((any Error)?) -> Void) {
         let data = options?[Payload.optionKey] as? Data
         let isGoodbye = options?[Payload.forgetKey] != nil
-        Task { [engine, log] in
+        Task { [engine, desk, log] in
             do {
                 if isGoodbye {
                     try Stored.box.delete()
@@ -40,6 +47,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                     payload = try Wire.unpack(Payload.self, from: stored)
                     log.add("Started by iOS")
                 }
+                // First, so that the app can follow the start as well.
+                if let line = payload.line { desk.open(line) }
                 try await engine.start(payload)
                 completionHandler(nil)
             } catch {
@@ -50,37 +59,45 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void) {
-        Task { [engine, log] in
+        Task { [engine, desk, log] in
             log.add("Stopped, reason \(reason.rawValue)")
             await engine.stop()
+            desk.close()
             completionHandler()
         }
     }
 
+    /// The way iOS offers. It hands the app an empty answer, without asking here, when the
+    /// signature doesn't fit both parts. That's why there is `Desk` as well.
     override func handleAppMessage(_ data: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil) {
-        Task { [engine, log] in
-            let answer: Answer
-            do {
-                switch try Wire.unpack(Request.self, from: data) {
-                case .status: answer = .status(await engine.status())
-                case .log(let after): answer = .log(log.after(after))
-                case .measure:
-                    await engine.measureNow()
-                    answer = .done
-                case .apply(let payload):
-                    try? Stored.box.save(Wire.pack(payload))
-                    try await engine.apply(payload)
-                    answer = .done
-                case .forget:
-                    try Stored.box.delete()
-                    log.clear()
-                    answer = .done
-                }
-            } catch {
-                log.add("A request from the app failed: \(error.localizedDescription)", isError: true)
-                answer = .failed
+        Task { completionHandler?(await answer(data)) }
+    }
+
+    private func answer(_ data: Data) async -> Data? {
+        let answer: Answer
+        do {
+            switch try Wire.unpack(Request.self, from: data) {
+            case .status: answer = .status(await engine.status())
+            case .log(let after): answer = .log(log.after(after))
+            case .measure:
+                await engine.measureNow()
+                answer = .done
+            case .apply(let payload):
+                try? Stored.box.save(Wire.pack(payload))
+                try await engine.apply(payload)
+                answer = .done
+            case .forget:
+                try Stored.box.delete()
+                log.clear()
+                answer = .done
             }
-            completionHandler?(try? Wire.pack(answer))
+        } catch {
+            log.add("A request from the app failed: \(error.localizedDescription)", isError: true)
+            answer = .failed
+        }
+        do { return try Wire.pack(answer) } catch {
+            log.add("An answer could not be packed: \(error)", isError: true)
+            return nil
         }
     }
 }

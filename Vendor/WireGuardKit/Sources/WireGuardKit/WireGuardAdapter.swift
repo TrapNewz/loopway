@@ -266,7 +266,8 @@ public class WireGuardAdapter {
                     let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
                     self.logEndpointResolutionResults(resolutionResults)
                     wgSetLoopback(handle, setup.isLoopbackOn ? 1 : 0)
-                    wgSetConfig(handle, wgConfig)
+                    let result = wgSetConfig(handle, wgConfig)
+                    if result != 0 { throw WireGuardAdapterError.startWireGuardBackend(Int32(truncatingIfNeeded: result)) }
                     wgDisableSomeRoamingForBrokenMobileSemantics(handle)
                     self.state = .started(handle, settingsGenerator)
 

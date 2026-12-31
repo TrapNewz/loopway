@@ -50,6 +50,7 @@ struct TroubleScreen: View {
         switch trouble {
         case .notStarted: "start"
         case .silent: "silent"
+        case .nobody: "nobody"
         case .noEntitlement: "entitlement"
         case .noExtension: "extension"
         case .notAllowed: "denied"
@@ -62,6 +63,7 @@ struct TroubleScreen: View {
         switch trouble {
         case .notStarted: "bolt.slash.fill"
         case .silent: "ellipsis"
+        case .nobody: "server.rack"
         case .noEntitlement: "signature"
         case .noExtension: "puzzlepiece.extension.fill"
         case .notAllowed: "hand.raised.fill"
