@@ -293,6 +293,7 @@ actor Engine {
         }
         guard let payload else { throw CancellationError() }
         // What runs is unknown until it is done.
+        let isAgain = done == nil
         done = nil
         if isRunning {
             try await backend.update(payload, server: wish.server, address: new)
@@ -301,6 +302,10 @@ actor Engine {
             isRunning = true
         }
         (done, address, isLost) = (wish, new, wish.server != nil && new == nil)
+        // Whoever chose it may have given up when it went wrong the first time. The time a server
+        // gets counts from now, and the loopback alone has none to wait for.
+        if isAgain { health = HealthRule(at: .now) }
+        if wish.server == nil, phase != .connected { (phase, since) = (.connected, .now) }
     }
 
     /// Where the server is, or nothing if nobody knows.
@@ -479,9 +484,6 @@ actor Engine {
         nextTry = .now + 10
         do {
             try await settle()
-            health = HealthRule(at: .now)
-            // The loopback alone has no server to wait for.
-            if payload?.settings.mode.hasVPN == false { (phase, since) = (.connected, .now) }
             log.add("The change worked now")
         } catch is CancellationError {} catch is Backend.Problem { await moveOn() } catch {
             log.add("The change still doesn't work: \(error)", isError: true)
