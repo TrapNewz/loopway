@@ -13,7 +13,7 @@ Free and open source. No ads, no tracking, no server of its own. You bring your 
 > Loopway isn't made by or connected to any VPN provider.
 
 > [!WARNING]
-> **0.1.0 is a test version, and not published yet:** the source below is still empty. Its parts are tested automatically, and the loopback works on a real iPhone. Whether the VPN does too still has to be confirmed. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
+> **0.1.0 is a test version.** Its parts are tested automatically, and the loopback works on a real iPhone. Whether the VPN does too still has to be confirmed. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
 
 | Connected | Servers | A city | Settings |
 |---|---|---|---|
