@@ -343,8 +343,9 @@ final class RealTunnel: Tunnel {
     }
 
     func remove() async throws {
-        if manager == nil { manager = Self.best(of: try await NETunnelProviderManager.loadAllFromPreferences()) }
-        guard let manager else { return }
+        // It may have been changed or deleted in Settings meanwhile.
+        let found = try await newest()
+        manager = found.protocolConfiguration == nil ? nil : found
         if state == .starting || state == .stopping {
             // Halfway it can neither be asked nor started to delete its copy.
             await stop()
@@ -353,18 +354,19 @@ final class RealTunnel: Tunnel {
         if state == .on {
             guard await send(.forget) == .done else { throw Trouble.other(t("trouble.forget")) }
             await stop()
-        } else if let session = manager.connection as? NETunnelProviderSession {
+        } else if let manager, let session = manager.connection as? NETunnelProviderSession {
             // Only the extension can reach its own Keychain, so it is started just for that,
-            // and ends by itself.
+            // and ends by itself. iOS starts nothing while another VPN is the chosen one.
             manager.isOnDemandEnabled = false
+            manager.isEnabled = true
             try await manager.saveToPreferences()
             try await manager.loadFromPreferences()
             try session.startVPNTunnel(options: [Payload.forgetKey: NSNumber(value: true)])
             for _ in 0..<40 where state == .off { try await Task.sleep(for: .milliseconds(50)) }
             for _ in 0..<100 where state != .off { try await Task.sleep(for: .milliseconds(50)) }
         }
-        try await manager.removeFromPreferences()
-        self.manager = nil
+        if let manager { try await manager.removeFromPreferences() }
+        manager = nil
         // Also what was left behind. iOS only shows us our own.
         for other in try await NETunnelProviderManager.loadAllFromPreferences() { try await other.removeFromPreferences() }
         DirectLine.forget()
