@@ -42,4 +42,4 @@ What was open, what was chosen, and why.
 | Haptics, motion | One set of springs in `Motion` | Same feeling everywhere. With Reduce Motion things fade. |
 | Demo tunnel | Only in simulator builds | The real app can never pretend to be connected. |
 | Contributions | GPL-3.0, plus permission for the owner to use other terms | Keeps the App Store possible. |
-| Releases | One per version, `feather.json` keeps all of them | Feather can offer older ones too. |
+| Releases | One per version, `feather.json` keeps all of them. The Publish workflow changes both in one run, takes the release back if the list can't be changed, and then loads both to compare version, build, size, link and file | Feather can offer older ones too. The owner's wish: the source is updated whenever a version comes out. |
