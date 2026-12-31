@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: "**Never attach your Mullvad files, keys, account number, certificates or profiles.**"
+      value: "**Never attach your VPN files, keys, account number, certificates or profiles.**"
   - type: textarea
     id: what
     attributes:

@@ -37,7 +37,7 @@ You need an iPhone with iOS 26 or newer, and a certificate that allows **Network
 
 You can also download `Loopway.ipa` from [Releases](https://github.com/TrapNewz/Loopway/releases) and open it in your signing app.
 
-**It doesn't connect?** Open *Settings › Live log* and look at the first lines. They say whether the app and its VPN part were signed with Network Extensions. Below that, the log shows which servers were tried and whether they answered. If none does, check that your subscription is still running and that the device of your file still exists. You can share this log in an issue: keys are left out.
+**It doesn't connect?** Open *Settings › Live log* and look at the first lines. They say whether the app and its VPN part were signed with Network Extensions. Below that, the log shows which servers were tried and whether they answered. If none does, check that your subscription is still running and that the device of your file still exists. Please [report it](https://github.com/TrapNewz/Loopway/issues/new/choose) with this log. Keys are left out of it, but never add your VPN file.
 
 **"This signature can't do VPN"** means that the certificate or its profile lacks Network Extensions. In Feather, tap your certificate and look for `com.apple.developer.networking.networkextension` in its entitlements.
 
@@ -67,8 +67,6 @@ Turn **Loopback** on in Loopway, connect, and use the tool as usual. Turn other 
 - **What does it send?** See [PRIVACY.md](PRIVACY.md). Short: your traffic to your VPN server, and one request for a public list of servers.
 
 ## Build it yourself
-
-Until the first version is published, the code is in [pull request 1](https://github.com/TrapNewz/Loopway/pull/1).
 
 You need Xcode 27, the Go version in `Tunnel/go.mod` and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
