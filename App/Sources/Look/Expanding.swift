@@ -16,8 +16,17 @@ final class Stage {
 
     func show(_ id: String) {
         if let frame = frames[id] { start = frame }
-        open = id
         isClosing = false
+        // Still on its way back: turn around from where it is.
+        if open == id { return grow() }
+        // A page has to be on the screen as the card before it can grow. Told to grow while it
+        // is being made, it has nothing to grow from: the card is gone, nothing moves, and then
+        // the page is suddenly there. So `ExpandedPage` calls `grow` once it is there.
+        (open, progress) = (id, 0)
+    }
+
+    fileprivate func grow() {
+        guard !isClosing, progress < 1 else { return }
         withAnimation(Motion.slow) { progress = 1 }
     }
 
@@ -82,7 +91,7 @@ struct ExpandedPage<Header: View, Content: View>: View {
 
     var body: some View {
         GeometryReader { area in
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
                     header.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
                     Button { stage.close() } label: {
@@ -112,13 +121,19 @@ struct ExpandedPage<Header: View, Content: View>: View {
                         .padding(.bottom, insets.bottom + 24)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                // As wide as in the end from the start. Breaking all lines anew in every
+                // picture would make the movement stutter.
+                .frame(width: area.size.width)
                 .opacity(stage.progress)
             }
             .modifier(
                 Growing(
                     progress: stage.progress, start: stage.start, full: area.size, paper: palette[tone], page: palette[.surface]))
         }
-        .onAppear { isFocused = true }
+        .onAppear {
+            stage.grow()
+            isFocused = true
+        }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { stage.close() }
     }
@@ -142,7 +157,7 @@ private struct Growing: ViewModifier, Animatable {
         let part = Motion.isReduced ? 1 : progress
         let mix = { (a: Double, b: Double) in a + (b - a) * part }
         content
-            .frame(width: max(1, mix(start.width, full.width)), height: max(1, mix(start.height, full.height)), alignment: .top)
+            .frame(width: max(1, mix(start.width, full.width)), height: max(1, mix(start.height, full.height)), alignment: .topLeading)
             .background {
                 page
                 paper.opacity(max(0, 1 - part))

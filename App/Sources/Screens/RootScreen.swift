@@ -39,7 +39,8 @@ struct RootScreen: View {
                         .accessibilityHidden(stage.open != nil)
                         .offset(y: stage.progress > 0 && !Motion.isReduced ? stage.progress * 160 : 0)
                         .opacity(stage.open != nil && Motion.isReduced ? 0 : 1)
-                    if let open = stage.open { page(open).zIndex(2) }
+                    // A new page for every card, so that each one starts as its card.
+                    if let open = stage.open { page(open).id(open).transition(.identity).zIndex(2) }
                 } else {
                     WelcomeScreen().transition(.opacity)
                 }

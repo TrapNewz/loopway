@@ -103,6 +103,32 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertTrue(button("justLoopback").waitForExistence(timeout: 10))
     }
 
+    /// For the film of tools/film.sh: opens and closes pages with pauses in between.
+    func testFilm() {
+        launch("-state", "connected", "-tab", "settings", "-mode", "light")
+        XCTAssertTrue(button("settings.mode").waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        for page in ["mode", "look", "protection"] {
+            button("settings.\(page)").tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            button("close").tap()
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        tap("tab.servers")
+        Thread.sleep(forTimeInterval: 1)
+        tap("city:ca-mtr")
+        Thread.sleep(forTimeInterval: 1.5)
+        tap("close")
+        Thread.sleep(forTimeInterval: 1)
+        tap("tab.home")
+        Thread.sleep(forTimeInterval: 1)
+        tap("connect")
+        Thread.sleep(forTimeInterval: 1.5)
+        tap("connect")
+        waitFor(headline: "Connected")
+        Thread.sleep(forTimeInterval: 1)
+    }
+
     /// Apple's own check for names, contrast, sizes and cut off text.
     func testAccessibility() throws {
         continueAfterFailure = true

@@ -174,12 +174,18 @@ jobs:
           name: taps
           path: build/taps.xcresult
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-film
+          path: build/film
+          if-no-files-found: ignore
 
   # For trying a build before it is published. Only people who can write to this repository see
   # it. Pull requests from others can't get here, so their code never meets this permission.
   handout:
     name: Test files
-    needs: [app, pictures]
+    needs: [app, pictures, taps]
     if: ${{ !cancelled() && needs.app.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
