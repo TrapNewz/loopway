@@ -66,8 +66,10 @@ import Testing
     @Test func whatWentWrong() {
         let cases: [(String, Int, NextDNS.Problem)] = [
             (#"{"errors":[{"code":"authRequired"}]}"#, 403, .wrongKey), (#"{"errors":[{"code":"authRequired"}]}"#, 200, .wrongKey),
-            ("", 401, .wrongKey), ("<html>", 403, .wrongKey), (#"{"errors":[{"code":"insufficientRole"}]}"#, 403, .noProfile),
-            (#"{"errors":[{"code":"notFound"}]}"#, 404, .noProfile), ("", 404, .noProfile), ("", 429, .tooMany),
+            (#"{"errors":[{}]}"#, 401, .wrongKey), (#"{"errors":[{"code":"insufficientRole"}]}"#, 403, .noProfile),
+            (#"{"errors":[{"code":"notFound"}]}"#, 404, .noProfile), (#"{"errors":[{"detail":"x"}]}"#, 404, .noProfile), ("", 429, .tooMany),
+            // Someone on the way answered, and not NextDNS. That says nothing about the key.
+            ("<html>", 403, .other("403")), ("", 401, .other("401")), ("<html>", 404, .other("404")), ("", 407, .other("407")),
             (#"{"errors":[{"code":"rateLimit"}]}"#, 200, .tooMany), (#"{"errors":[{"code":"timeout"}]}"#, 504, .other("timeout")),
             ("", 502, .other("502")), ("", 302, .other("302")), ("<html>", 200, .other("answer")), ("{}", 200, .other("answer")), ("[]", 200, .other("answer")),
             // Even an error could repeat the key.
@@ -101,8 +103,9 @@ import Testing
         let (made, isNew, problem) = NextDNS.Dashboard.made(from: full, range: .day, old: nil)
         let board = try #require(made)
         #expect(isNew && problem == nil && board.range == .day && board.total == 100 && board.blocked == 20 && board.blockedPart == 0.2 && board.encrypted == 0.75)
-        #expect(board.slots.map(\.total) == [58, 42] && board.slots.map(\.blocked) == [8, 12])
-        #expect(board.slots.first?.start == Date(timeIntervalSince1970: 1_798_621_200) && board.slots.last?.start.timeIntervalSince(board.slots[0].start) == 3600)
+        let slots = board.slots.filter { $0.total > 0 }
+        #expect(slots.map(\.total) == [58, 42] && slots.map(\.blocked) == [8, 12])
+        #expect(slots.first?.start == Date(timeIntervalSince1970: 1_798_621_200) && slots.last?.start.timeIntervalSince(slots[0].start) == 3600)
         #expect(board.topDomains.map(\.name) == ["example.com", "example.org"] && board.topBlocked == [.init(id: "ads.example.com", name: "ads.example.com", queries: 7)])
         #expect(board.reasons.map(\.name) == ["A list", "denylist"])
         #expect(board.devices.map(\.id) == ["8TD1G", NextDNS.unidentified, "X1"] && board.devices.map(\.name) == ["iPhone", "?", "Some phone"])
@@ -141,6 +144,46 @@ import Testing
         #expect(NextDNS.Dashboard.made(from: parts, range: .day, old: nil).problem == .wrongKey)
     }
 
+    /// When the numbers came, the key and the profile are right, whatever one of the parts says.
+    @Test func numbersProveTheKey() {
+        var parts = full
+        parts[.reasons] = answer(#"{"errors":[{"code":"insufficientRole"}]}"#, 403)
+        #expect(NextDNS.Dashboard.made(from: parts, range: .day, old: nil).problem == .other("insufficientRole"))
+        parts[.reasons] = answer(#"{"errors":[{"code":"authRequired"}]}"#, 403)
+        #expect(NextDNS.Dashboard.made(from: parts, range: .day, old: nil).problem == .other("authRequired"))
+    }
+
+    // MARK: The bars
+
+    private func bars(_ range: NextDNS.Range, _ times: [String], now: String, zone: String = "GMT") throws -> [NextDNS.Slot] {
+        let json = #"{"data":[{"status":"default","queries":[\#(times.map { _ in "38" }.joined(separator: ","))]}],"meta":{"series":{"times":[\#(times.map { "\"\($0)\"" }.joined(separator: ","))]}}}"#
+        let made = NextDNS.Dashboard.made(from: [.slots: answer(json)], range: range, old: nil, now: try Date(now, strategy: .iso8601), zone: TimeZone(identifier: zone)!)
+        return try #require(made.board).slots
+    }
+
+    /// One hour with queries is one bar in a day, and not a bar as wide as the day.
+    @Test func quietTimesHavePlacesToo() throws {
+        let day = try bars(.day, ["2026-12-31T09:00:00.000Z"], now: "2026-12-31T15:20:00Z")
+        #expect(day.count == 25 && day.map(\.total).filter { $0 > 0 } == [38] && day[18].total == 38)
+        let ends = try [Date("2026-12-30T15:00:00Z", strategy: .iso8601), Date("2026-12-31T15:00:00Z", strategy: .iso8601)]
+        #expect([day.first?.start, day.last?.start] == ends)
+        // Midnight is where the phone is, and a day in March has 23 hours.
+        let week = try bars(.week, ["2027-03-12T05:00:00.000Z", "2027-03-15T04:00:00.000Z"], now: "2027-03-15T15:00:00Z", zone: "America/Toronto")
+        #expect(week.count == 8 && week.map(\.total).filter { $0 > 0 } == [38, 38] && week[4].total == 38 && week[7].total == 38)
+        #expect(week[7].start.timeIntervalSince(week[6].start) == 23 * 3600)
+        #expect(try bars(.month, ["2026-12-31T00:00:00.000Z"], now: "2026-12-31T15:20:00Z").count == 31)
+        // Hours begin at half past in some places.
+        #expect(try bars(.day, ["2026-12-31T09:30:00.000Z"], now: "2026-12-31T15:20:00Z", zone: "Asia/Kolkata").count == 25)
+    }
+
+    @Test func barsThatDontFitStayAsTheyAre() throws {
+        let odd = ["2026-12-31T09:00:00.000Z", "2026-12-31T09:20:00.000Z"]
+        #expect(try bars(.day, odd, now: "2026-12-31T15:20:00Z").count == 2)
+        #expect(try bars(.day, [], now: "2026-12-31T15:20:00Z").isEmpty)
+        // A clock that is wrong by years must not make a bar for each hour since then.
+        #expect(try bars(.day, ["2020-01-01T09:00:00.000Z"], now: "2026-12-31T15:20:00Z").count <= 60)
+    }
+
     @Test func strangeNumbers() {
         let parts: [NextDNS.Part: Result<NextDNS.Answer, NextDNS.Problem>] = [
             .status: answer(#"{"data":[{"status":"default","queries":9223372036854775807},{"status":"blocked","queries":9223372036854775807},{"status":"x","queries":-5},{"queries":2},{"status":"y","queries":1e300},{"status":"z","queries":"7"}]}"#),
@@ -150,7 +193,8 @@ import Testing
         ]
         let (board, _, _) = NextDNS.Dashboard.made(from: parts, range: .day, old: nil)
         #expect(board.map { $0.total > 0 && $0.blocked > 0 && $0.total >= $0.blocked } == true)
-        #expect(board?.slots.map(\.total) == [3, 3] && board?.slots.map(\.blocked) == [0, 2], "sorted, and nothing without a time")
+        let slots = board?.slots.filter { $0.total > 0 } ?? []
+        #expect(slots.map(\.total) == [3, 3] && slots.map(\.blocked) == [0, 2], "sorted, and nothing without a time")
         #expect(board?.devices.count == 1, "the same ID twice would confuse the list")
         #expect(board?.encrypted == nil)
     }
@@ -176,6 +220,8 @@ import Testing
         #expect(use(ok, "abc123", []) == .active(way: "DOH"))
         #expect(use(#"{"status":"ok","protocol":"UDP"}"#, "abc123", [home]) == .otherProfile, "no profile at all")
         #expect(use(#"{"status":"ok","profile":"abc123"}"#, "abc123", [home]) == .active(way: ""))
+        // Typed with a capital letter, as some keyboards begin.
+        #expect(use(ok, "Abc123", [home]) == .active(way: "DOH") && use(ok.replacing("fp0123456789abcdef", with: "abc123"), "ABC123", []) == .active(way: "DOH"))
         #expect(use(#"{"status":"unconfigured","resolver":"192.0.2.1"}"#, "abc123", [home]) == .inactive)
     }
 

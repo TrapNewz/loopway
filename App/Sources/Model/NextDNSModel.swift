@@ -37,6 +37,8 @@ final class NextDNSModel {
     @ObservationIgnored private var checks = 0
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var lastLoad = Date.distantPast
+    /// When the connection or its DNS changed.
+    @ObservationIgnored private var changed: ContinuousClock.Instant?
 
     init() {
         profile = shelf.load("nextdns.profile", String?.none)
@@ -110,6 +112,9 @@ final class NextDNSModel {
         keep(new)
         // Numbers of another profile would be wrong here, also for a moment.
         withAnimation(Motion.spatial) { (dashboard, loadedAt, problem) = (nil, nil, nil) }
+        // What was found out is about the old one.
+        checks += 1
+        usage = .unknown
         Task { await load() }
     }
 
@@ -153,7 +158,8 @@ final class NextDNSModel {
     }
 
     private func fetch(_ key: NextDNS.Key, _ mine: Int) async {
-        if profiles.isEmpty {
+        // Also when the chosen one is gone: there may be a new one to choose.
+        if profiles.isEmpty || problem == .noProfile {
             let result = await Self.findProfiles(key)
             guard loads == mine else { return }
             switch result {
@@ -211,6 +217,12 @@ final class NextDNSModel {
         #if targetEnvironment(simulator)
             let found = isPosedUnclear ? NextDNS.Usage.unclear : used() == nil ? .inactive : .active(way: "DOH")
         #else
+            // After a change iOS keeps asking the old server for a moment. Its answer would be a
+            // wrong no.
+            if let changed {
+                try? await Task.sleep(until: changed + .seconds(2), clock: .continuous)
+                guard checks == mine else { return }
+            }
             // The answer names the profile in a way that only the list explains.
             if let key, profiles.isEmpty, case .success(let list) = await Self.findProfiles(key), self.key == key, profiles.isEmpty { profiles = list }
             var found = await askUsage()
@@ -228,7 +240,11 @@ final class NextDNSModel {
         private func askUsage() async -> NextDNS.Usage {
             switch await NextDNSClient.ask(NextDNS.testURL, key: nil) {
             case .success(let answer):
-                let found = answer.status == 200 ? NextDNS.usage(answer.data, profile: used() ?? profile, known: profiles) : .unclear
+                // The profile whose numbers are on the screen. A typed one may be of somebody else.
+                var found = answer.status == 200 ? NextDNS.usage(answer.data, profile: profile ?? used(), known: profiles) : .unclear
+                if case .active = found, let used = used(), let profile, used.lowercased() != profile.lowercased(),
+                    profiles.first(where: { $0.id == profile })?.fingerprint == nil
+                { found = .otherProfile }
                 if found == .unclear {
                     let kind = answer.data.first == UInt8(ascii: "<") ? "a web page" : "\(answer.data.count) bytes"
                     note("NextDNS doesn't say if this iPhone uses it: HTTP \(answer.status), \(kind)")
@@ -244,6 +260,7 @@ final class NextDNSModel {
     /// The usage is only true for the connection it was asked in.
     func connectionChanged() {
         checks += 1
+        changed = .now
         usage = .unknown
     }
 

@@ -79,7 +79,8 @@ private struct Account: View {
     var body: some View {
         let account = model.nextDNS
         UsageCard()
-        if account.profiles.count > 1 { ProfileChips() }
+        // Also a single one, if the chosen one is gone. There would be no way out otherwise.
+        if account.profiles.count > 1 || (account.problem == .noProfile && !account.profiles.isEmpty) { ProfileChips() }
         RangeChips()
         if let problem = account.problem { FieldProblem(words(for: problem)) }
         Numbers(dashboard: account.dashboard ?? NextDNS.Dashboard(range: account.range), isLoaded: account.dashboard != nil)
@@ -108,6 +109,7 @@ private struct UsageCard: View {
     private struct Moment: Hashable {
         var phase: AppModel.Phase
         var isUsed: Bool
+        var profile: String?
     }
 
     var body: some View {
@@ -116,7 +118,7 @@ private struct UsageCard: View {
             RefreshButton(words: t("nextdns.usage.check"), isTurning: account.usage == .checking) { await account.checkUsage() }
         }
         .animation(Motion.color, value: account.usage)
-        .task(id: Moment(phase: model.phase, isUsed: model.usesNextDNS)) {
+        .task(id: Moment(phase: model.phase, isUsed: model.usesNextDNS, profile: account.profile)) {
             guard model.phase == .connected || model.phase == .off else { return }
             await account.checkUsage()
         }

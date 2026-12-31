@@ -11,6 +11,8 @@ final class DNSWatch {
         case works(milliseconds: Int)
         /// Connected, but no name is found. The user has to hear that, and gets a way back.
         case fails
+        /// No name was found, but it isn't known whose fault that is.
+        case unclear
     }
 
     private(set) var state = State.unknown
@@ -20,10 +22,13 @@ final class DNSWatch {
     /// Counts up, so that an old answer never overwrites a newer one.
     @ObservationIgnored private var asked = 0
 
+    @ObservationIgnored private var again: Task<Void, Never>?
+
     /// Looks up a name nobody can have remembered. Only useful while connected.
     func check() async {
         asked += 1
         let mine = asked
+        again?.cancel()
         state = .checking
         #if targetEnvironment(simulator)
             let found = State.works(milliseconds: 18)
@@ -32,11 +37,15 @@ final class DNSWatch {
         #endif
         guard asked == mine else { return }
         state = Task.isCancelled ? .unknown : found
+        #if !targetEnvironment(simulator)
+            if state == .fails || state == .unclear { again = Task { await keepLooking(mine) } }
+        #endif
     }
 
     /// What was found is only true for the connection and the DNS it was found with.
     func reset() {
         asked += 1
+        again?.cancel()
         state = .unknown
     }
 
@@ -53,16 +62,34 @@ final class DNSWatch {
 
     private func look() async -> State {
         for place in Self.everyone {
-            let name = "hello-\(Int.random(in: 100_000...999_999)).\(place)"
-            let start = ContinuousClock.now
-            if await DNSLookup.addresses(of: name, within: 5) != nil {
-                return .works(milliseconds: max(1, Int((ContinuousClock.now - start) / .milliseconds(1))))
-            }
+            if let time = await Self.find(place) { return .works(milliseconds: time) }
             if Task.isCancelled { return .unknown }
         }
         // Without internet or a VPN connection it isn't the DNS that fails.
-        guard await Self.isOnline(), await tunnelWorks() else { return .unknown }
+        guard await Self.isOnline(), await tunnelWorks() else { return .unclear }
+        // The connection may have come back only now. Then the names were lost with it.
+        if let time = await Self.find(Self.everyone[0]) { return .works(milliseconds: time) }
         return .fails
+    }
+
+    /// A warning must not outlive its reason. Nothing else would look again before the connection
+    /// or the DNS changes.
+    private func keepLooking(_ mine: Int) async {
+        while asked == mine {
+            try? await Task.sleep(for: .seconds(10))
+            guard asked == mine, !Task.isCancelled else { return }
+            guard let time = await Self.find(Self.everyone[0]) else { continue }
+            if asked == mine { state = .works(milliseconds: time) }
+            return
+        }
+    }
+
+    /// How many milliseconds it took to find a name there, or nothing.
+    private static func find(_ place: String) async -> Int? {
+        let name = "hello-\(Int.random(in: 100_000...999_999)).\(place)"
+        let start = ContinuousClock.now
+        guard await DNSLookup.addresses(of: name, within: 5) != nil else { return nil }
+        return max(1, Int((ContinuousClock.now - start) / .milliseconds(1)))
     }
 
     private static func isOnline() async -> Bool {

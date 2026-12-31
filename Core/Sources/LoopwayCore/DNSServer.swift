@@ -155,7 +155,7 @@ extension TypedDNS {
     }
 
     /// A full name, like `dns.example`, in small letters.
-    private static func name(_ text: String) -> String? {
+    static func name(_ text: String) -> String? {
         let name = (text.hasSuffix(".") ? String(text.dropLast()) : text).lowercased()
         let labels = name.split(separator: ".", omittingEmptySubsequences: false)
         guard name.utf8.count <= 253, labels.count > 1, labels.last?.allSatisfy(\.isNumber) == false,
