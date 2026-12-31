@@ -112,10 +112,19 @@ public struct LogBook: Sendable {
     public mutating func add(_ text: String, isError: Bool = false, at date: Date = Date()) {
         lines.append(LogLine(id: next, date: date, text: Self.clean(text), isError: isError))
         next += 1
-        if lines.count > most { lines.removeFirst(lines.count - most) }
+        Self.shorten(&lines, to: most)
     }
 
-    public func after(_ id: Int) -> [LogLine] { lines.filter { $0.id > id } }
+    /// In front of what WireGuard says itself.
+    public static let wireGuard = "WireGuard: "
+
+    /// WireGuard talks a lot, so its oldest lines go first.
+    public static func shorten(_ lines: inout [LogLine], to most: Int) {
+        while lines.count > most { lines.remove(at: lines.firstIndex { $0.text.hasPrefix(wireGuard) && !$0.isError } ?? 0) }
+    }
+
+    /// Everything, if the number is from a log before this one.
+    public func after(_ id: Int) -> [LogLine] { id >= next ? lines : lines.filter { $0.id > id } }
 
     public mutating func clear() { lines = [] }
 

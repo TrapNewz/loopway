@@ -42,6 +42,17 @@ import Testing
         #expect(try JSONDecoder().decode(Payload.self, from: Data(text.utf8)).line == nil)
     }
 
+    @Test func whatMattersStaysInTheLog() {
+        var log = LogBook(most: 5)
+        log.add("Trying us-lax-wg-001")
+        for number in 1...10 { log.add(LogBook.wireGuard + "talk \(number)") }
+        log.add(LogBook.wireGuard + "broken", isError: true)
+        #expect(log.after(0).map(\.text) == ["Trying us-lax-wg-001", "WireGuard: talk 8", "WireGuard: talk 9", "WireGuard: talk 10", "WireGuard: broken"])
+        // The app may still count from a log that was longer than this new one.
+        #expect(log.after(350).count == 5)
+        #expect(log.after(12).isEmpty)
+    }
+
     @Test func routesOfTheVPN() {
         var settings = TunnelSettings()
         let plan = NetworkPlan(settings: settings, identity: identity)

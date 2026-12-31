@@ -21,6 +21,7 @@ final class Desk: @unchecked Sendable {
 
     func open(_ line: Line) {
         queue.async { [self] in
+            guard line != self.line else { return }
             self.line = line
             listen(line, place: 0)
         }

@@ -12,7 +12,11 @@ final class Backend: @unchecked Sendable {
     private let adapter: WireGuardAdapter
 
     init(provider: NEPacketTunnelProvider, log: Log) {
-        adapter = WireGuardAdapter(with: provider) { level, message in log.add(message, isError: level == .error) }
+        adapter = WireGuardAdapter(with: provider) { level, message in
+            // Its housekeeping would push everything that matters out of the log.
+            guard level == .error || !message.contains("Routine:") && !message.contains("UAPI:") else { return }
+            log.add(LogBook.wireGuard + message, isError: level == .error)
+        }
     }
 
     func start(_ payload: Payload, server: Server?) async throws {

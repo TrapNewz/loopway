@@ -48,12 +48,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                     log.add("Started by iOS")
                 }
                 // First, so that the app can follow the start as well.
-                if let line = payload.line { desk.open(line) }
+                if let line = payload.line { desk.open(line) } else { log.add("Started without a line to the app", isError: true) }
                 try await engine.start(payload)
                 completionHandler(nil)
             } catch {
-                log.add("Could not start: \(error.localizedDescription)", isError: true)
-                completionHandler(error)
+                // Our own errors only say something when they are written out.
+                let why = LogBook.clean((error as? Problem)?.errorDescription ?? "\(error)")
+                log.add("Could not start: \(why)", isError: true)
+                // The log ends with this process. The app asks for it every second.
+                if !isGoodbye { try? await Task.sleep(for: .seconds(3)) }
+                desk.close()
+                completionHandler(NSError(domain: "Loopway", code: 1, userInfo: [NSLocalizedDescriptionKey: why]))
             }
         }
     }
@@ -62,6 +67,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         Task { [engine, desk, log] in
             log.add("Stopped, reason \(reason.rawValue)")
             await engine.stop()
+            // Time for the app to read why.
+            if reason != .userInitiated { try? await Task.sleep(for: .seconds(2)) }
             desk.close()
             completionHandler()
         }
@@ -83,7 +90,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 await engine.measureNow()
                 answer = .done
             case .apply(let payload):
-                try? Stored.box.save(Wire.pack(payload))
+                do { try Stored.box.save(Wire.pack(payload)) } catch { log.add("Could not keep a copy in the Keychain (\(error))", isError: true) }
+                if let line = payload.line { desk.open(line) }
                 try await engine.apply(payload)
                 answer = .done
             case .forget:
@@ -92,7 +100,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 answer = .done
             }
         } catch {
-            log.add("A request from the app failed: \(error.localizedDescription)", isError: true)
+            log.add("A request from the app failed: \(error)", isError: true)
             answer = .failed
         }
         do { return try Wire.pack(answer) } catch {

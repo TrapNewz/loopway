@@ -18,6 +18,8 @@ actor Engine {
     private var turned: Int64 = 0
     /// Servers in a row that gave no answer.
     private var unanswered = 0
+    /// How often WireGuard had no numbers.
+    private var missing = 0
 
     private var health = HealthRule(at: .now)
     private var switching = SwitchRule()
@@ -67,6 +69,9 @@ actor Engine {
         guard let old = payload else { return }
         payload = new
         latencies.merge(new.latencies) { _, new in new }
+        // Still starting: the start takes the new wish along. Two at once would let iOS say
+        // "connected" with nothing behind it.
+        guard isRunning || watch != nil else { return }
         let isSameChoice = old.choice == new.choice && old.identity == new.identity && old.servers == new.servers
         if isSameChoice, old.settings.mode.hasVPN == new.settings.mode.hasVPN {
             // Only DNS, routes or the loopback: the server stays.
@@ -113,8 +118,9 @@ actor Engine {
         case .smart, .country:
             if !selection.cities(for: payload.choice).allSatisfy({ latencies[$0] != nil }) { await measure() }
         }
-        guard mine == attempt else { return }
-        try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
+        // The wish may have changed meanwhile.
+        guard mine == attempt, let now = self.payload else { return }
+        try await take(selection.queue(for: now.choice, latencies: latencies, seed: now.seed))
     }
 
     /// The first time this starts the adapter, afterwards it changes what runs.
@@ -164,7 +170,7 @@ actor Engine {
                 try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
             }
         } catch is CancellationError {} catch {
-            log.add("Could not change the server: \(error.localizedDescription)", isError: true)
+            log.add("Could not change the server: \(error)", isError: true)
         }
     }
 
@@ -188,7 +194,16 @@ actor Engine {
             if tick % 12 == 0 { log.add(String(format: "Memory: %.1f MB", Memory.used)) }
         #endif
         let before = current
-        guard let statistics = await backend.statistics() else { return .seconds(2) }
+        guard let statistics = await backend.statistics() else {
+            missing += 1
+            if isOnline, payload?.settings.mode.hasVPN == true, phase != .choosing, missing >= 6 {
+                missing = 0
+                log.add("WireGuard isn't running, starting it again", isError: true)
+                await moveOn()
+            }
+            return .seconds(2)
+        }
+        missing = 0
         turned = statistics.turnedAround
         if tick == 5 { log.add(String(format: "Memory: %.1f MB", Memory.used)) }
         guard payload?.settings.mode.hasVPN == true, let current, current == before else { return .seconds(2) }
@@ -233,7 +248,7 @@ actor Engine {
         switching.switched(at: .now)
         do {
             try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
-        } catch { log.add("Could not change the city: \(error.localizedDescription)", isError: true) }
+        } catch { log.add("Could not change the city: \(error)", isError: true) }
     }
 
     // MARK: Measuring

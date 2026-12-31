@@ -17,12 +17,18 @@ enum DirectLine {
     private static let box = KeychainBox(name: "line")
 
     /// Stays the same, so that the app also reaches a VPN that iOS started by itself.
-    static func load() -> Line? {
-        if let data = try? box.load(), let line = try? JSONDecoder().decode(Line.self, from: data) { return line }
+    static func load(_ problem: (String) -> Void) -> Line? {
+        do {
+            if let data = try box.load(), let line = try? JSONDecoder().decode(Line.self, from: data) { return line }
+        } catch {
+            // Not a new one: the VPN may be running with the old one.
+            problem("The Keychain didn't give the line to the VPN part: \(error)")
+            return nil
+        }
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         // Below the ports iOS gives out by itself.
         guard let line = Line(port: .random(in: 20_000...31_000), secret: secret) else { return nil }
-        if let data = try? JSONEncoder().encode(line) { try? box.save(data) }
+        do { try box.save(JSONEncoder().encode(line)) } catch { problem("The line to the VPN part couldn't be saved: \(error)") }
         return line
     }
 
@@ -30,14 +36,16 @@ enum DirectLine {
 
     static func ask(_ data: Data, _ line: Line) async -> Reply {
         guard let question = try? Sealed.question(data, line) else { return .nobody("the question could not be sealed") }
-        var why = "no answer"
+        var (reasons, isSilent) = ([String](), false)
         for port in line.ports {
             switch await ask(question, line, port) {
-            case .nobody(let reason): why = reason
-            case let reply: return reply
+            case .answered(let data): return .answered(data)
+            // It may be someone else's port.
+            case .silent: isSilent = true
+            case .nobody(let reason): if !reasons.contains(reason) { reasons.append(reason) }
             }
         }
-        return .nobody(why)
+        return isSilent ? .silent : .nobody(reasons.joined(separator: ", "))
     }
 
     private static func ask(_ question: Data, _ line: Line, _ port: UInt16) async -> Reply {

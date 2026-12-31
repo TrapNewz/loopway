@@ -266,8 +266,13 @@ public class WireGuardAdapter {
                     let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
                     self.logEndpointResolutionResults(resolutionResults)
                     wgSetLoopback(handle, setup.isLoopbackOn ? 1 : 0)
-                    let result = wgSetConfig(handle, wgConfig)
-                    if result != 0 { throw WireGuardAdapterError.startWireGuardBackend(Int32(truncatingIfNeeded: result)) }
+                    if wgSetConfig(handle, wgConfig) != 0 {
+                        // WireGuard has ended by itself. Only a new one helps.
+                        self.logHandler(.error, "WireGuard didn't take the new server, starting it again")
+                        self.turnOff()
+                        try self.turnOn(setup)
+                        break
+                    }
                     wgDisableSomeRoamingForBrokenMobileSemantics(handle)
                     self.state = .started(handle, settingsGenerator)
 
@@ -481,7 +486,7 @@ public class WireGuardAdapter {
                 try self.setNetworkSettings(setup.networkSettings)
                 try self.turnOn(setup)
             } catch {
-                self.logHandler(.error, "Failed to restart: \(error.localizedDescription)")
+                self.logHandler(.error, "Failed to restart: \(error)")
             }
 
         case .loopback, .stopped:
