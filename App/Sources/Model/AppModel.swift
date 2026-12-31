@@ -271,8 +271,8 @@ final class AppModel {
 
     /// The one that belongs to the server the VPN part named last.
     private var identityInUse: Identity? {
-        let server = status?.server.flatMap { server($0) }
-        return server.flatMap { imported?.identity(of: $0) } ?? imported?.identities.first
+        let named = status?.server.flatMap { server($0) }
+        return named.flatMap { imported?.identity(of: $0) } ?? imported?.identities.first
     }
 
     var canConnect: Bool { imported != nil || !settings.mode.hasVPN }
