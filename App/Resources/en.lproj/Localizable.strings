@@ -224,6 +224,7 @@
 "nextdns.top" = "Asked for most often";
 "nextdns.reasons" = "Lists that blocked";
 "nextdns.devices" = "Devices";
+"nextdns.devices.unnamed" = "Without a name";
 "nextdns.loaded" = "Loaded at %@";
 "nextdns.loading" = "Loading";
 "nextdns.notLoaded" = "No numbers yet";

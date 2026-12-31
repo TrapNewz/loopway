@@ -219,6 +219,7 @@
 "nextdns.top" = "Domaines les plus demandés";
 "nextdns.reasons" = "Listes qui ont bloqué";
 "nextdns.devices" = "Appareils";
+"nextdns.devices.unnamed" = "Sans nom";
 "nextdns.loaded" = "Chargé à %@";
 "nextdns.loading" = "Chargement";
 "nextdns.notLoaded" = "Pas encore de chiffres";

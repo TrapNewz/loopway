@@ -344,7 +344,7 @@ private struct Ranking: View {
         var body: some View {
             VStack(spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(verbatim: count.name)
+                    Text(verbatim: count.id == NextDNS.unidentified ? t("nextdns.devices.unnamed") : count.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)

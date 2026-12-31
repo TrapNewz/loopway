@@ -322,6 +322,7 @@ private struct NextDNSProfile: View {
         VStack(alignment: .leading, spacing: 10) {
             if model.nextDNS.profiles.isEmpty { field } else { profiles }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { typed = used ?? "" }
     }
 

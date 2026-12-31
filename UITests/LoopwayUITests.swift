@@ -35,8 +35,16 @@ final class LoopwayUITests: XCTestCase {
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let one = button(id)
         XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
-        for _ in 0..<5 where !one.isHittable { app.swipeUp(velocity: .slow) }
+        for _ in 0..<5 where !one.isHittable || isBehindTabs(one, id) { app.swipeUp(velocity: .slow) }
         one.tap()
+    }
+
+    /// The list runs on behind the bar at the bottom. XCTest calls a row there hittable, but the
+    /// tap goes to the bar.
+    private func isBehindTabs(_ one: XCUIElement, _ id: String) -> Bool {
+        let tab = button("tab.home")
+        guard !id.hasPrefix("tab."), tab.exists, tab.isHittable else { return false }
+        return one.frame.midY > tab.frame.minY - 10
     }
 
     func testFirstLaunch() {
@@ -235,6 +243,9 @@ final class LoopwayUITests: XCTestCase {
         // half covered. tools/pictures.sh has pictures with very large text.
         if element.frame.maxY > screen.maxY - 190, issue.auditType == .dynamicType || issue.auditType == .contrast { return true }
         switch issue.auditType {
+        case .contrast:
+            // A button that can't be used yet is pale on purpose. WCAG asks no contrast of those.
+            return !element.isEnabled
         case .textClipped:
             // One short word with room on all sides. The f of this font leans out of its box.
             return element.label == "Off"

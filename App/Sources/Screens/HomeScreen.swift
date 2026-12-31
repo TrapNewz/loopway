@@ -256,6 +256,9 @@ struct ConnectButton: View {
                 Text(words)
                     .font(.title1)
                     .monospacedDigit()
+                    // Never "1:12:…", not even while the button gets smaller.
+                    .lineLimit(1)
+                    .fixedSize()
                     .contentTransition(.numericText(value: Double(seconds)))
                     .animation(Motion.isReduced ? nil : Motion.spatial, value: seconds)
                     // There is only so much room in the button.
