@@ -41,6 +41,9 @@ if [ "$set" != more ]; then
   p home-connecting -state connecting
   p home-connected -state connected
   p home-loopback -state loopback
+  p home-ask -state off -place unasked
+  p home-denied -state off -place denied
+  p home-dns-fails -state connected -dns quad9 -dnsstate fails
   p servers -state connected -tab servers
   p servers-canada -state off -tab servers -area ca
   p servers-usa -state off -tab servers -area us
@@ -48,7 +51,13 @@ if [ "$set" != more ]; then
   p servers-search -state off -tab servers -search lond
   p city -state connected -tab servers -page city:us-lax
   p settings -state connected -tab settings
-  for page in mode blocking auto protection look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
+  for page in mode location auto protection dns nextdns look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
+  p settings-location-off -state off -tab settings -page location -place off
+  p settings-dns-on -state connected -tab settings -page dns -dns nextdns -nextdns key
+  p settings-dns-own -state connected -tab settings -page dns -dns cloudflare -open own -end YES
+  p settings-dns-fails -state connected -tab settings -page dns -dns quad9 -dnsstate fails
+  p settings-nextdns-numbers -state connected -tab settings -page nextdns -dns nextdns -nextdns key
+  p settings-nextdns-lists -state connected -tab settings -page nextdns -dns nextdns -nextdns key -end YES
   p trouble-entitlement -state noEntitlement
   p trouble-extension -state noExtension
 else
@@ -58,6 +67,8 @@ picture black 3 -language en -state off -black YES -tab settings
 xcrun simctl ui "$phone" content_size accessibility-large
 picture large-home 3 -language en -state connected
 picture large-servers 3 -language en -state connected -tab servers
+picture large-dns-fails 3 -language fr -state connected -dns quad9 -dnsstate fails
+picture large-nextdns 3 -language fr -state connected -tab settings -page nextdns -nextdns key
 picture large-welcome 3 -language fr -state welcome
 xcrun simctl ui "$phone" content_size large
 xcrun simctl ui "$phone" increase_contrast enabled

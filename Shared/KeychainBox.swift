@@ -4,7 +4,15 @@ import Security
 /// One value in the Keychain of whoever calls: the app and the extension each have their
 /// own. No access group is named, because signing with another certificate changes them.
 struct KeychainBox: Sendable {
-    struct Problem: Error { var status: OSStatus }
+    struct Problem: Error, CustomStringConvertible {
+        var status: OSStatus
+
+        var description: String {
+            // After a restart nothing in here can be read until the first unlock.
+            if status == errSecInteractionNotAllowed { return "the iPhone has to be unlocked once after it started (Keychain \(status))" }
+            return "Keychain \(status), \(SecCopyErrorMessageString(status, nil) as String? ?? "without a reason")"
+        }
+    }
 
     var name: String
 

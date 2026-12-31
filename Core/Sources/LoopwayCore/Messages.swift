@@ -14,13 +14,16 @@ public struct Payload: Hashable, Codable, Sendable {
     public var seed: UInt64
     /// Where the extension listens for the app. Without it only iOS's own way is left.
     public var line: Line?
+    /// Where the phone is, if the user allowed it. The extension can't ask iOS itself.
+    public var position: Position?
 
     public init(
         identity: Identity?, servers: [Server], facts: [String: ServerFacts] = [:], settings: TunnelSettings,
-        choice: Choice, latencies: [String: Double] = [:], seed: UInt64 = 0, line: Line? = nil
+        choice: Choice, latencies: [String: Double] = [:], seed: UInt64 = 0, line: Line? = nil,
+        position: Position? = nil
     ) {
         (self.identity, self.servers, self.facts, self.settings) = (identity, servers, facts, settings)
-        (self.choice, self.latencies, self.seed, self.line) = (choice, latencies, seed, line)
+        (self.choice, self.latencies, self.seed, self.line, self.position) = (choice, latencies, seed, line, position)
     }
 
     /// Names of the start options.
@@ -53,6 +56,8 @@ public enum Request: Codable, Sendable, Equatable {
     case log(after: Int)
     case apply(Payload)
     case measure
+    /// The same as `apply`, and then looks for the best server again from the new place.
+    case refresh(Payload)
     /// Deletes the tunnel's copy of everything.
     case forget
 }
@@ -107,10 +112,48 @@ public struct LogBook: Sendable {
     private var next = 1
     private let most: Int
 
+    private struct Repeated {
+        var count = 1
+        var first: Date
+        var last: Date
+        var isError: Bool
+    }
+
+    /// What WireGuard said a moment ago, and how often.
+    private var repeated: [String: Repeated] = [:]
+    /// Longer than the 5 seconds between two calls of a server that got no answer.
+    private static let pause: TimeInterval = 12
+    private static let longest: TimeInterval = 600
+
     public init(most: Int = 400) { self.most = most }
 
+    /// The same line of WireGuard again and again is written once, and once more with a count
+    /// when it stops, or after ten minutes.
     public mutating func add(_ text: String, isError: Bool = false, at date: Date = Date()) {
-        lines.append(LogLine(id: next, date: date, text: Self.clean(text), isError: isError))
+        let text = Self.clean(text)
+        let isTalk = text.hasPrefix(Self.wireGuard)
+        // Around what Loopway does itself, the order of everything matters: begin again.
+        count { !isTalk || abs(date.timeIntervalSince($0.last)) > Self.pause || date.timeIntervalSince($0.first) > Self.longest }
+        if isTalk {
+            guard repeated[text] == nil else {
+                repeated[text]?.count += 1
+                repeated[text]?.last = date
+                return
+            }
+            repeated[text] = Repeated(first: date, last: date, isError: isError)
+        }
+        append(text, isError, date)
+    }
+
+    private mutating func count(_ isOver: (Repeated) -> Bool) {
+        for (text, seen) in repeated.filter({ isOver($0.value) }).sorted(by: { $0.value.last < $1.value.last }) {
+            repeated[text] = nil
+            if seen.count > 1 { append("\(text) (\(seen.count) times)", seen.isError, seen.last) }
+        }
+    }
+
+    private mutating func append(_ text: String, _ isError: Bool, _ date: Date) {
+        lines.append(LogLine(id: next, date: date, text: text, isError: isError))
         next += 1
         Self.shorten(&lines, to: most)
     }
@@ -126,14 +169,26 @@ public struct LogBook: Sendable {
     /// Everything, if the number is from a log before this one.
     public func after(_ id: Int) -> [LogLine] { id >= next ? lines : lines.filter { $0.id > id } }
 
-    public mutating func clear() { lines = [] }
+    public mutating func clear() { (lines, repeated) = ([], [:]) }
 
-    /// Blacks out keys, account numbers and the phone's own address in the tunnel. WireGuard
-    /// shortens keys by itself; this is for whatever slips through.
+    /// Blacks out keys, account numbers, the phone's own address in the tunnel, the ID of a
+    /// NextDNS profile, and places. WireGuard shortens keys by itself; this is for whatever slips
+    /// through.
     public static func clean(_ text: String) -> String {
-        String(text.prefix(1000))
+        let clean = text
             .replacing(#/[A-Za-z0-9+\/]{42,}={0,2}/#, with: "[hidden]")
+            // API keys
+            .replacing(#/[A-Fa-f0-9]{24,}/#, with: "[hidden]")
             .replacing(#/\b[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}\b/#, with: "[hidden]")
             .replacing(#/\b10\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b/#, with: "[address]")
+            .replacing(#/\b[Ff][CcDd][0-9A-Fa-f]{2}:[0-9A-Fa-f:]+/#, with: "[address]")
+            .replacing(#/nextdns\.io\/[^\s"'<>)]+/#.ignoresCase(), with: "nextdns.io/[profile]")
+            .replacing(#/[A-Za-z0-9\-]+\.dns\.nextdns\.io/#.ignoresCase(), with: "[profile].dns.nextdns.io")
+            // The ID stands at the end of these addresses.
+            .replacing(#/2a07:a8c[01]:[0-9a-f:]+/#.ignoresCase(), with: "[profile]")
+            .replacing(#/(profile\\?"?\s*[:=]\s*\\?"?)[a-z0-9]{4,32}/#.ignoresCase()) { "\($0.1)[profile]" }
+            .replacing(#/((?:latitude|longitude)\\?"?\s*[:=]\s*)-?[0-9.]+/#.ignoresCase()) { "\($0.1)[place]" }
+        // Last, or a key that was cut in two would not look like one anymore.
+        return String(clean.prefix(1000))
     }
 }

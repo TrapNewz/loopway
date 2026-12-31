@@ -16,11 +16,13 @@ struct Shelf {
     private var file: URL { URL.applicationSupportDirectory.appending(path: "servers.json") }
 
     func loadServers() -> (Import, [String: ServerFacts], Date?)? {
-        guard let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) else {
+        guard FileManager.default.fileExists(atPath: file.path) else {
             // The Keychain survives when an app is deleted. A key without servers is a leftover.
             try? keychain.delete()
             return nil
         }
+        // A file that can't be read right now is no reason to lose the key.
+        guard let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
         guard let secret = try? keychain.load(), let identity = try? JSONDecoder().decode(Identity.self, from: secret) else { return nil }
         return (Import(identity: identity, servers: saved.servers), saved.facts, saved.factsDate)
     }

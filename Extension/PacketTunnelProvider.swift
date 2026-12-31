@@ -10,6 +10,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
 
     override init() {
         super.init()
+        // iOS can break a socket when the routes change. Writing to it must be an error, not the
+        // end of the VPN.
+        signal(SIGPIPE, SIG_IGN)
         // Made here, or two threads could each make their own.
         _ = (engine, desk)
     }
@@ -44,7 +47,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                     }
                 } else {
                     guard let stored = try Stored.box.load() else { throw Problem.nothingStored }
-                    payload = try Wire.unpack(Payload.self, from: stored)
+                    var kept = try Wire.unpack(Payload.self, from: stored)
+                    // Those may be weeks old, and from another place.
+                    kept.latencies = [:]
+                    payload = kept
                     log.add("Started by iOS")
                 }
                 // First, so that the app can follow the start as well.
@@ -93,6 +99,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 do { try Stored.box.save(Wire.pack(payload)) } catch { log.add("Could not keep a copy in the Keychain (\(error))", isError: true) }
                 if let line = payload.line { desk.open(line) }
                 try await engine.apply(payload)
+                answer = .done
+            case .refresh(let payload):
+                do { try Stored.box.save(Wire.pack(payload)) } catch { log.add("Could not keep a copy in the Keychain (\(error))", isError: true) }
+                if let line = payload.line { desk.open(line) }
+                try await engine.refresh(payload)
                 answer = .done
             case .forget:
                 try Stored.box.delete()

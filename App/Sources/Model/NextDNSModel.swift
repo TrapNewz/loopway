@@ -1,0 +1,236 @@
+import Foundation
+import LoopwayCore
+import SwiftUI
+
+/// The user's own NextDNS account: the key, its profiles, and the numbers of one of them.
+@MainActor @Observable
+final class NextDNSModel {
+    /// True once a key was accepted and saved.
+    private(set) var hasKey = false
+    private(set) var profiles: [NextDNS.Profile] = []
+    /// The ID of the chosen one.
+    private(set) var profile: String?
+    private(set) var range = NextDNS.Range.day
+    /// The numbers of `range`. The old ones stay while new ones are loaded.
+    private(set) var dashboard: NextDNS.Dashboard?
+    private(set) var loadedAt: Date?
+    /// While a typed key is tried.
+    private(set) var isConnecting = false
+    private(set) var isLoading = false
+    private(set) var problem: NextDNS.Problem?
+    private(set) var usage = NextDNS.Usage.unknown
+
+    /// The profile this iPhone's lookups are sent to, or nothing if they don't go to NextDNS.
+    @ObservationIgnored var used: @MainActor () -> String? = { nil }
+
+    /// Only here and in the app's Keychain. The VPN part never gets it.
+    @ObservationIgnored private var key: NextDNS.Key?
+    @ObservationIgnored private let box = KeychainBox(name: "nextdns")
+    @ObservationIgnored private let shelf = Shelf()
+
+    // These count up, so that an old answer never overwrites a newer one.
+    @ObservationIgnored private var keys = 0
+    @ObservationIgnored private var loads = 0
+    @ObservationIgnored private var checks = 0
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var lastLoad = Date.distantPast
+
+    init() {
+        profile = shelf.load("nextdns.profile", String?.none)
+        range = shelf.load("nextdns.range", .day)
+        #if !targetEnvironment(simulator)
+            guard shelf.load("nextdns", false) else {
+                // The Keychain survives when an app is deleted. This would be a leftover.
+                try? box.delete()
+                return
+            }
+            key = (try? box.load()).flatMap { NextDNS.Key(String(decoding: $0, as: UTF8.self)) }
+            hasKey = key != nil
+        #endif
+    }
+
+    // MARK: The account
+
+    /// Tries a key, and keeps it only if NextDNS accepts it. Answers whether it did.
+    @discardableResult func connect(key pasted: String) async -> Bool {
+        guard !isConnecting else { return false }
+        (isConnecting, problem) = (true, nil)
+        defer { isConnecting = false }
+        guard let new = NextDNS.Key(pasted) else {
+            problem = .wrongKey
+            return false
+        }
+        keys += 1
+        let mine = keys
+        let result = await Self.findProfiles(new)
+        // Forgotten meanwhile, or the screen was left.
+        guard keys == mine, !Task.isCancelled else { return false }
+        switch result {
+        case .failure(let why):
+            problem = why
+            return false
+        case .success(let found):
+            #if !targetEnvironment(simulator)
+                do { try box.save(Data(new.text.utf8)) } catch {
+                    problem = .other("Keychain")
+                    return false
+                }
+                shelf.save(true, "nextdns")
+            #endif
+            stopLoading()
+            key = new
+            let ids = found.map(\.id)
+            let picked = [profile, used()].compactMap(\.self).first(where: ids.contains) ?? ids.first
+            withAnimation(Motion.spatial) { (hasKey, profiles, dashboard, loadedAt) = (true, found, nil, nil) }
+            keep(picked)
+            return true
+        }
+    }
+
+    /// Deletes the key and everything that was loaded.
+    func forget() throws {
+        #if !targetEnvironment(simulator)
+            try box.delete()
+        #endif
+        shelf.save(false, "nextdns")
+        keys += 1
+        key = nil
+        stopLoading()
+        connectionChanged()
+        withAnimation(Motion.spatial) { (hasKey, profiles, dashboard, loadedAt, problem) = (false, [], nil, nil, nil) }
+        keep(nil)
+    }
+
+    func choose(profile new: String) {
+        guard new != profile, NextDNS.Resolver(profile: new) != nil else { return }
+        stopLoading()
+        keep(new)
+        // Numbers of another profile would be wrong here, also for a moment.
+        withAnimation(Motion.spatial) { (dashboard, loadedAt, problem) = (nil, nil, nil) }
+        Task { await load() }
+    }
+
+    private func keep(_ new: String?) {
+        profile = new
+        shelf.save(new, "nextdns.profile")
+    }
+
+    // MARK: The numbers
+
+    func show(_ new: NextDNS.Range) async {
+        guard new != range else { return }
+        withAnimation(Motion.spatial) { range = new }
+        shelf.save(new, "nextdns.range")
+        await load()
+    }
+
+    /// For screens that appear or stay open: loads the numbers at most once a minute.
+    func refresh() async {
+        guard !isLoading, Date.now.timeIntervalSince(lastLoad) > 60 else { return }
+        await load()
+    }
+
+    /// Loads the numbers again.
+    func load() async {
+        guard let key else { return }
+        stopLoading()
+        let mine = loads
+        (isLoading, lastLoad) = (true, .now)
+        // Not in the task of the screen: that one ends with every change of the screen.
+        let work = Task { await fetch(key, mine) }
+        loading = work
+        await work.value
+    }
+
+    private func stopLoading() {
+        loading?.cancel()
+        loading = nil
+        loads += 1
+        (isLoading, lastLoad) = (false, .distantPast)
+    }
+
+    private func fetch(_ key: NextDNS.Key, _ mine: Int) async {
+        if profiles.isEmpty {
+            let result = await Self.findProfiles(key)
+            guard loads == mine else { return }
+            switch result {
+            case .success(let found):
+                profiles = found
+                if profile == nil { keep(found.first?.id) }
+            // The numbers may work without the names, but never without a key or a profile.
+            case .failure(let why) where why == .wrongKey || profile == nil: return finish(dashboard, why)
+            case .failure: break
+            }
+        }
+        guard let resolver = profile.flatMap(NextDNS.Resolver.init) else { return finish(nil, .noProfile) }
+        let range = range
+        #if targetEnvironment(simulator)
+            try? await Task.sleep(for: .seconds(0.4))
+            guard loads == mine else { return }
+            finish(NextDNSDemo.dashboard(range), nil, isNew: true)
+        #else
+            let (zone, language) = (TimeZone.current.identifier, Words.isFrench ? "fr" : "en")
+            let questions = Dictionary(
+                uniqueKeysWithValues: NextDNS.Part.allCases.map { ($0, $0.url(resolver, range, zone: zone, language: language)) })
+            let answers = await NextDNSClient.ask(questions, key: key)
+            // Another range, profile or key was chosen while this was on its way.
+            guard loads == mine else { return }
+            let (new, isNew, why) = NextDNS.Dashboard.made(from: answers, range: range, old: dashboard)
+            finish(new, why, isNew: isNew)
+        #endif
+    }
+
+    private func finish(_ new: NextDNS.Dashboard?, _ why: NextDNS.Problem?, isNew: Bool = false) {
+        withAnimation(Motion.spatial) {
+            (dashboard, problem, isLoading) = (new, why, false)
+            if isNew { loadedAt = .now } else if new == nil { loadedAt = nil }
+        }
+    }
+
+    private static func findProfiles(_ key: NextDNS.Key) async -> Result<[NextDNS.Profile], NextDNS.Problem> {
+        #if targetEnvironment(simulator)
+            try? await Task.sleep(for: .seconds(0.4))
+            return .success(NextDNSDemo.profiles)
+        #else
+            return await NextDNSClient.ask(NextDNS.profilesURL, key: key).flatMap { answer in
+                Result { () throws(NextDNS.Problem) in try NextDNS.profiles(answer) }
+            }
+        #endif
+    }
+
+    // MARK: Whether it is in use
+
+    /// Asks NextDNS whether this iPhone's lookups arrive there.
+    func checkUsage() async {
+        checks += 1
+        let mine = checks
+        usage = .checking
+        #if targetEnvironment(simulator)
+            let found = used() == nil ? NextDNS.Usage.inactive : .active(way: "DOH")
+        #else
+            // The answer names the profile in a way that only the list explains.
+            if let key, profiles.isEmpty, case .success(let list) = await Self.findProfiles(key), self.key == key, profiles.isEmpty { profiles = list }
+            let found = switch await NextDNSClient.ask(NextDNS.testURL, key: nil) {
+            case .success(let answer) where answer.status == 200: NextDNS.usage(answer.data, profile: used() ?? profile, known: profiles)
+            default: NextDNS.Usage.offline
+            }
+        #endif
+        guard checks == mine else { return }
+        usage = Task.isCancelled ? .unknown : found
+    }
+
+    /// The usage is only true for the connection it was asked in.
+    func connectionChanged() {
+        checks += 1
+        usage = .unknown
+    }
+
+    #if targetEnvironment(simulator)
+        /// For pictures: an account with numbers, without waiting.
+        func pose() {
+            (key, hasKey, profiles) = (NextDNS.Key("made-up-for-pictures"), true, NextDNSDemo.profiles)
+            (profile, range, usage) = (NextDNSDemo.profiles[0].id, .day, .active(way: "DOH"))
+            (dashboard, loadedAt, lastLoad) = (NextDNSDemo.dashboard(.day), .now, .now)
+        }
+    #endif
+}

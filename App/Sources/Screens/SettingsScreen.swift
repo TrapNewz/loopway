@@ -2,14 +2,16 @@ import LoopwayCore
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable {
-    case mode, blocking, auto, protection, look, files, log, about
+    case mode, location, auto, protection, dns, nextdns, look, files, log, about
 
     var icon: String {
         switch self {
         case .mode: "point.topleft.down.to.point.bottomright.curvepath.fill"
-        case .blocking: "hand.raised.fill"
+        case .location: "location.fill"
         case .auto: "bolt.fill"
         case .protection: "lock.shield.fill"
+        case .dns: "hand.raised.fill"
+        case .nextdns: "chart.bar.fill"
         case .look: "paintpalette.fill"
         case .files: "tray.full.fill"
         case .log: "text.alignleft"
@@ -23,7 +25,7 @@ struct SettingsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.insets) private var insets
 
-    private let groups: [[SettingsPage]] = [[.mode, .blocking, .auto, .protection], [.look], [.files, .log, .about]]
+    private let groups: [[SettingsPage]] = [[.mode, .location, .auto, .protection], [.dns, .nextdns], [.look], [.files, .log, .about]]
 
     var body: some View {
         ScrollView {
@@ -76,10 +78,12 @@ private struct SettingsHeader: View {
         let settings = model.settings
         switch page {
         case .mode: return t("mode.\(settings.mode.rawValue)")
-        case .blocking:
-            if !settings.dns.custom.isEmpty { return t("blocking.custom") }
-            let on = [(settings.dns.ads, "ads"), (settings.dns.trackers, "trackers"), (settings.dns.malware, "malware")].filter(\.0).map { t("blocking.\($0.1)") }
-            return on.isEmpty ? t("off") : on.formatted(.list(type: .and).locale(Words.locale))
+        case .location: return Sentences.whereabouts(model)
+        case .dns: return dns
+        case .nextdns:
+            guard model.nextDNS.hasKey else { return t("nextdns.none") }
+            let profile = model.nextDNS.profiles.first { $0.id == model.nextDNS.profile }
+            return profile?.name ?? t("nextdns.connected")
         case .auto:
             let on = [(model.auto.onWiFi, "wifi"), (model.auto.onMobileData, "mobile")].filter(\.0).map { t("auto.\($0.1)") }
             return on.isEmpty ? t("off") : on.formatted(.list(type: .and).locale(Words.locale))
@@ -91,6 +95,14 @@ private struct SettingsHeader: View {
         case .log: return t("log.text")
         case .about: return t("about.version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
         }
+    }
+
+    private var dns: String {
+        let choice = model.settings.dns
+        guard model.settings.mode.hasVPN else { return t("dns.loopback") }
+        guard !choice.isOverriding else { return Sentences.dns(model) }
+        let on = [(choice.ads, "ads"), (choice.trackers, "trackers"), (choice.malware, "malware")].filter(\.0).map { t("blocking.\($0.1)") }
+        return on.isEmpty ? Sentences.dns(model) : on.formatted(.list(type: .and).locale(Words.locale))
     }
 }
 
@@ -105,9 +117,11 @@ struct SettingsPageView: View {
             VStack(alignment: .leading, spacing: 3) {
                 switch page {
                 case .mode: ModePage()
-                case .blocking: BlockingPage()
+                case .location: LocationPage()
                 case .auto: AutoPage()
                 case .protection: ProtectionPage()
+                case .dns: DNSPage()
+                case .nextdns: NextDNSPage()
                 case .look: LookPage()
                 case .files: FilesPage(stage: stage)
                 case .log: LogPage()
@@ -116,109 +130,6 @@ struct SettingsPageView: View {
             }
             .padding(.top, 12)
         }
-    }
-}
-
-// MARK: Parts
-
-/// A sentence that explains something.
-private struct Note: View {
-    var words: String
-    @Environment(\.palette) private var palette
-
-    init(_ words: String) { self.words = words }
-
-    var body: some View {
-        Text(words)
-            .font(.label1)
-            .foregroundStyle(palette[.onSurfaceVariant])
-            .lineSpacing(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 10)
-    }
-}
-
-private struct SwitchRow: View {
-    var title: String
-    var text: String?
-    var place = 0
-    var count = 1
-    @Binding var isOn: Bool
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title2)
-                if let text { Text(text).font(.label1).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(2) }
-            }
-            .multilineTextAlignment(.leading)
-            .padding(.vertical, 4)
-        }
-        .toggleStyle(MaterialSwitch())
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .frame(minHeight: 64)
-        .card(place, of: count)
-    }
-}
-
-/// One of several, with a round mark.
-private struct ChoiceCard: View {
-    var title: String
-    var text: String?
-    var isOn: Bool
-    var place: Int
-    var count: Int
-    var action: () -> Void
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 22))
-                    .foregroundStyle(isOn ? palette[.primary] : palette[.outline])
-                    .contentTransition(.symbolEffect(.replace))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.title2)
-                    if let text { Text(text).font(.label1).foregroundStyle(isOn ? palette[.onSecondaryContainer] : palette[.onSurfaceVariant]).lineSpacing(2) }
-                }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .foregroundStyle(isOn ? palette[.onSecondaryContainer] : palette[.onSurface])
-            .padding(18)
-            .card(place, of: count, tone: isOn ? .secondaryContainer : .surfaceContainer)
-        }
-        .buttonStyle(Soft(scale: 0.985))
-        .sensoryFeedback(.selection, trigger: isOn)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-private struct Field: View {
-    var prompt: String
-    @Binding var text: String
-    var keyboard = UIKeyboardType.default
-    var isWrong = false
-    var submit: () -> Void
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        TextField("", text: $text, prompt: Text(prompt).foregroundStyle(palette[.onSurfaceVariant]))
-            .keyboardType(keyboard)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .submitLabel(.done)
-            .onSubmit(submit)
-            .accessibilityLabel(prompt)
-            .padding(.horizontal, 18)
-            .frame(minHeight: 56)
-            .background(palette[.surfaceHigh], in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(isWrong ? palette[.error] : .clear, lineWidth: 2) }
     }
 }
 
@@ -234,47 +145,6 @@ private struct ModePage: View {
             }
         }
         Note(t("mode.note"))
-    }
-}
-
-private struct BlockingPage: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.palette) private var palette
-    @State private var typed = ""
-    @State private var isWrong = false
-
-    var body: some View {
-        let hasOwn = !model.settings.dns.custom.isEmpty
-        Group {
-            SwitchRow(title: t("blocking.ads"), place: 0, count: 3, isOn: bind(\.ads))
-            SwitchRow(title: t("blocking.trackers"), place: 1, count: 3, isOn: bind(\.trackers))
-            SwitchRow(title: t("blocking.malware"), place: 2, count: 3, isOn: bind(\.malware))
-        }
-        .disabled(hasOwn)
-        .opacity(hasOwn ? 0.45 : 1)
-        Note(t("blocking.note"))
-        Heading(words: t("blocking.custom"))
-        Field(prompt: t("blocking.prompt"), text: $typed, keyboard: .numbersAndPunctuation, isWrong: isWrong, submit: save)
-        if isWrong { Text(t("blocking.wrong")).font(.label1).foregroundStyle(palette[.error]).padding(8) }
-        Note(t("blocking.custom.note"))
-            .onAppear { typed = model.settings.dns.custom.joined(separator: ", ") }
-            .onChange(of: typed) { isWrong = false }
-        if typed != model.settings.dns.custom.joined(separator: ", ") {
-            Button(t("save"), action: save).buttonStyle(MaterialButton(isWide: true)).transition(.opacity)
-        }
-    }
-
-    private func bind(_ path: WritableKeyPath<DNSChoice, Bool>) -> Binding<Bool> {
-        Binding { model.settings.dns[keyPath: path] } set: { isOn in model.change { $0.dns[keyPath: path] = isOn } }
-    }
-
-    private func save() {
-        guard let addresses = DNSChoice.parse(typed) else {
-            withAnimation(Motion.fast) { isWrong = true }
-            return
-        }
-        model.change { $0.dns.custom = addresses }
-        typed = addresses.joined(separator: ", ")
     }
 }
 
@@ -389,7 +259,6 @@ private struct LookPage: View {
 private struct FilesPage: View {
     var stage: Stage
     @Environment(AppModel.self) private var model
-    @State private var isAsking = false
 
     var body: some View {
         ImportButton(words: t(model.imported == nil ? "import.choose" : "import.more"))
@@ -397,24 +266,11 @@ private struct FilesPage: View {
         HowTo()
         Heading(words: t("files.delete"))
         Note(t("files.delete.note"))
-        if isAsking {
-            VStack(spacing: 10) {
-                Text(t("files.delete.sure")).font(.title2).frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                Button(t("files.delete.yes")) {
-                    Task {
-                        await model.deleteAll()
-                        if model.trouble == nil { stage.close() }
-                    }
-                }
-                .buttonStyle(MaterialButton(kind: .danger, isWide: true))
-                Button(t("cancel")) { withAnimation(Motion.spatial) { isAsking = false } }.buttonStyle(MaterialButton(kind: .text, isWide: true))
+        AskedTwice(words: t("files.delete"), question: t("files.delete.sure"), yes: t("files.delete.yes")) {
+            Task {
+                await model.deleteAll()
+                if model.trouble == nil { stage.close() }
             }
-            .padding(12)
-            .card()
-            .transition(.opacity)
-        } else {
-            Button(t("files.delete")) { withAnimation(Motion.spatial) { isAsking = true } }
-                .buttonStyle(MaterialButton(kind: .danger, isWide: true))
         }
     }
 }

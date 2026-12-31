@@ -61,6 +61,9 @@ class PacketTunnelSettingsGenerator {
             if case .success((_, let resolvedEndpoint)) = result {
                 if case .name = resolvedEndpoint.host { assert(false, "Endpoint is not resolved") }
                 wgSettings.append("endpoint=\(resolvedEndpoint.stringRepresentation)\n")
+            } else if let resolvedEndpoint = resolvedEndpoint {
+                // This peer is new. Without any address it could never be called.
+                wgSettings.append("endpoint=\(resolvedEndpoint.stringRepresentation)\n")
             }
             resolutionResults.append(result)
 

@@ -13,6 +13,8 @@
 
         private var payload: Payload?
         private var status: Status?
+        /// What it is while connected, with all numbers.
+        private var finished: Status?
         private var work: Task<Void, Never>?
         private(set) var log = LogBook()
 
@@ -54,17 +56,19 @@
                 return
             }
             // Los Angeles, wherever the Mac is that takes the pictures.
-            let selection = Selection(servers: payload.servers, facts: payload.facts, zone: TimeZone(identifier: "America/Los_Angeles")!)
+            let zone = payload.position == nil ? TimeZone(identifier: "America/Los_Angeles")! : .current
+            let selection = Selection(servers: payload.servers, facts: payload.facts, zone: zone, position: payload.position)
             let latencies = Demo.latencies.filter { selection.cities(for: payload.choice).contains($0.key) }
             guard let first = selection.queue(for: payload.choice, latencies: latencies).first else { return }
             var next = Status(phase: .choosing, mode: payload.settings.mode, latencies: latencies)
             let finished = Status(
                 phase: .connected, mode: payload.settings.mode, server: first.server.id, reason: first.reason,
                 latency: Demo.latencies[first.server.city], since: since, latencies: latencies, turned: 214)
+            self.finished = finished
             if pace == 0, !isStuck {
                 status = finished
                 log.add("Measured " + latencies.sorted { $0.value < $1.value }.map { "\($0.key) \(Selection.shown($0.value)) ms" }.joined(separator: ", "), at: since)
-                log.add("Trying \(first.server.id)", at: since)
+                log.add(selection.note(for: first), at: since)
                 log.add("Handshake received, key \(Demo.key("log"))", at: since.addingTimeInterval(0.2))
                 log.add("Connected to \(first.server.id)", at: since.addingTimeInterval(0.3))
                 changed()
@@ -78,13 +82,30 @@
                 guard !Task.isCancelled else { return }
                 (next.phase, next.server, next.reason) = (.connecting, first.server.id, first.reason)
                 status = next
-                log.add("Trying \(first.server.id)")
+                log.add(selection.note(for: first))
                 changed()
                 try? await Task.sleep(for: .seconds(1.1 * pace))
                 guard !Task.isCancelled else { return }
                 status = finished
                 status?.since = .now
                 log.add("Connected to \(first.server.id)")
+                changed()
+            }
+        }
+
+        /// The numbers go, and a moment later new ones are there. The server stays, because
+        /// here the best one is always the same.
+        private func measureAgain() {
+            status?.latencies = [:]
+            status?.latency = nil
+            log.add("Looked again")
+            changed()
+            work?.cancel()
+            work = Task {
+                try? await Task.sleep(for: .seconds(0.9))
+                guard !Task.isCancelled else { return }
+                status?.latencies = finished?.latencies ?? [:]
+                status?.latency = finished?.latency
                 changed()
             }
         }
@@ -108,6 +129,15 @@
                 } else {
                     status?.mode = new.settings.mode
                 }
+                return .done
+            case .refresh(let new):
+                let old = payload
+                payload = new
+                guard old?.choice == new.choice, old?.settings.mode.hasVPN == new.settings.mode.hasVPN, status?.phase == .connected else {
+                    connect(since: .now)
+                    return .done
+                }
+                measureAgain()
                 return .done
             case .measure, .forget: return .done
             }

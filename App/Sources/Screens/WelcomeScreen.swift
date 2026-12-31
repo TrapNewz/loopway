@@ -23,7 +23,7 @@ struct WelcomeScreen: View {
                     VStack(spacing: 14) {
                         Text(t("welcome.\(name).title")).font(.headline1).accessibilityAddTraits(.isHeader)
                             .accessibilityLabel("\(t("welcome.step", step.rawValue + 1)). \(t("welcome.\(name).title"))")
-                        Text(t("welcome.\(name).text")).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(4)
+                        Text(text).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(4)
                     }
                     .multilineTextAlignment(.center)
                     .id(step)
@@ -64,6 +64,14 @@ struct WelcomeScreen: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private var text: String {
+        guard step == .connect else { return t("welcome.\(name).text") }
+        guard model.settings.mode.hasVPN else { return t("welcome.connect.loopback") }
+        // Said before iOS asks, so that the question doesn't come out of nowhere.
+        let asks = model.usesLocation && model.whereabouts == .unasked
+        return t("welcome.connect.text") + (asks ? " " + t("welcome.connect.location") : "")
     }
 
     private var name: String {

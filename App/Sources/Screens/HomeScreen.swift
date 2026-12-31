@@ -26,6 +26,7 @@ struct HomeScreen: View {
                         .frame(width: size(area.size), height: size(area.size))
                     Spacer(minLength: 28)
                     place
+                    below
                     Spacer(minLength: 24)
                     LoopbackSwitch()
                 }
@@ -33,12 +34,31 @@ struct HomeScreen: View {
                 .padding(.top, insets.top)
                 .padding(.bottom, insets.bottom + 88)
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
+                .animation(Motion.spatial, value: model.dnsFails)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
     }
 
-    private func size(_ area: CGSize) -> Double { min(area.width * 0.66, area.height * 0.34, 300) }
+    /// Smaller while there is something to read below it.
+    private func size(_ area: CGSize) -> Double { min(area.width * 0.66, area.height * (model.dnsFails ? 0.24 : 0.34), 300) }
+
+    @ViewBuilder private var below: some View {
+        if model.dnsFails {
+            DNSProblem().frame(maxWidth: 420).padding(.top, 8)
+        } else if showsPlace {
+            PlaceLine(ink: model.phase == .connected ? .onSecondaryContainer : .onSurfaceVariant).padding(.top, 2)
+        }
+    }
+
+    /// Where the phone is only matters while Loopway may choose the city.
+    private var showsPlace: Bool {
+        guard model.settings.mode.hasVPN else { return false }
+        return switch model.choice {
+        case .smart, .country: true
+        case .city, .server: false
+        }
+    }
 
     private var ink: Color { model.phase == .connected ? palette[.onSecondaryContainer] : palette[.onSurface] }
     private var quiet: Color { model.phase == .connected ? palette[.onSecondaryContainer] : palette[.onSurfaceVariant] }
@@ -236,6 +256,9 @@ struct ConnectButton: View {
                 Text(words)
                     .font(.title1)
                     .monospacedDigit()
+                    // Never "1:12:…", not even while the button gets smaller.
+                    .lineLimit(1)
+                    .fixedSize()
                     .contentTransition(.numericText(value: Double(seconds)))
                     .animation(Motion.isReduced ? nil : Motion.spatial, value: seconds)
                     // There is only so much room in the button.

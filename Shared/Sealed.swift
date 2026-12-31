@@ -11,6 +11,9 @@ enum Sealed {
 
     /// More than all servers of a provider, or a full log.
     static let most = 4 << 20
+    /// The extension takes less at once: every app can send to its port, and iOS ends it at
+    /// about 50 MB. All servers of a provider are well below this.
+    static let mostAsked = 512 << 10
     /// Questions older than this are not answered, in case someone kept one.
     static let age: TimeInterval = 60
 
@@ -69,9 +72,9 @@ extension NWConnection {
         }
     }
 
-    func receiveWhole() async throws -> Data {
+    func receiveWhole(most: Int = Sealed.most) async throws -> Data {
         let length = try await receive(count: 4).reduce(0) { $0 << 8 | Int($1) }
-        guard length <= Sealed.most else { throw Sealed.Problem.tooLarge }
+        guard length <= most else { throw Sealed.Problem.tooLarge }
         return try await receive(count: length)
     }
 

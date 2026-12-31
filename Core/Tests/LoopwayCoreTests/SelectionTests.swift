@@ -145,6 +145,90 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         #expect(switchedAt == 10)
     }
 
+    /// What the first iPhone showed: Portland, although Los Angeles was quicker all the time.
+    private let portland: [[String: Double]] = [["us-pdx": 54, "us-lax": 37], ["us-pdx": 50, "us-lax": 36], ["us-pdx": 52, "us-lax": 30]]
+
+    @Test func correctsABadStartSoon() {
+        var rule = SwitchRule()
+        rule.connected(at: start)
+        #expect(rule.round(current: "us-pdx", latencies: portland[0], at: start.addingTimeInterval(5)) == nil)
+        #expect(rule.isWatching && rule.wait(at: start.addingTimeInterval(5)) == SwitchRule.earlyPause)
+        #expect(rule.round(current: "us-pdx", latencies: portland[1], at: start.addingTimeInterval(15)) == "us-lax")
+    }
+
+    @Test func laterTheSameNumbersAreNotEnough() {
+        var rule = SwitchRule()
+        rule.connected(at: start)
+        for (number, latencies) in portland.enumerated() {
+            #expect(rule.round(current: "us-pdx", latencies: latencies, at: start.addingTimeInterval(600 + Double(number) * 60)) == nil)
+        }
+    }
+
+    @Test func oneRoundIsNeverEnough() {
+        var rule = SwitchRule()
+        rule.connected(at: start)
+        #expect(rule.round(current: "us-pdx", latencies: ["us-pdx": 300, "us-lax": 10], at: start.addingTimeInterval(5)) == nil)
+        // The same moment again is not a second look.
+        #expect(rule.round(current: "us-pdx", latencies: ["us-pdx": 300, "us-lax": 10], at: start.addingTimeInterval(7)) == nil)
+    }
+
+    @Test func earlyIsOnlyOnce() {
+        var rule = SwitchRule()
+        rule.connected(at: start)
+        _ = rule.round(current: "us-pdx", latencies: portland[0], at: start.addingTimeInterval(5))
+        _ = rule.round(current: "us-pdx", latencies: portland[1], at: start.addingTimeInterval(15))
+        rule.switched(at: start.addingTimeInterval(15))
+        // Back again would be the jumping that the rule is there to stop.
+        for second in stride(from: 25.0, through: 170, by: 10) {
+            #expect(rule.round(current: "us-lax", latencies: ["us-lax": 50, "us-pdx": 30], at: start.addingTimeInterval(second)) == nil)
+        }
+    }
+
+    @Test func smallGainsDoNotCountEarlyEither() {
+        var rule = SwitchRule()
+        rule.connected(at: start)
+        for second in stride(from: 5.0, through: 170, by: 15) {
+            // 7 ms, and 10 ms on top of 100.
+            #expect(rule.round(current: "ca-mtr", latencies: ["ca-mtr": 20, "ca-tor": 13], at: start.addingTimeInterval(second)) == nil)
+            #expect(rule.round(current: "ca-mtr", latencies: ["ca-mtr": 100, "ca-tor": 90], at: start.addingTimeInterval(second + 7)) == nil)
+        }
+    }
+
+    @Test func leavesDownloadsAloneEarlyToo() {
+        var rule = SwitchRule()
+        rule.connected(at: start)
+        for (number, latencies) in portland.enumerated() {
+            #expect(rule.round(current: "us-pdx", latencies: latencies, isBusy: true, at: start.addingTimeInterval(5 + Double(number) * 10)) == nil)
+        }
+    }
+
+    @Test func chanceSeldomMovesItEarly() {
+        // A thousand connections, each with four rounds between two cities that are really the same.
+        var dice = Dice(state: 7)
+        var switches = 0
+        for _ in 0..<1000 {
+            var rule = SwitchRule()
+            rule.connected(at: start)
+            for round in 0..<4 {
+                let latencies = ["ca-mtr": 30 + Double.random(in: 0...10, using: &dice), "ca-tor": 30 + Double.random(in: 0...10, using: &dice)]
+                if rule.round(current: "ca-mtr", latencies: latencies, at: start.addingTimeInterval(5 + Double(round) * 10)) != nil {
+                    switches += 1
+                    break
+                }
+            }
+        }
+        #expect(switches < 5)
+    }
+
+    @Test func looksAgainInTime() {
+        var rule = SwitchRule()
+        #expect(rule.wait(at: start) == 600)
+        rule.connected(at: start)
+        #expect(rule.wait(at: start.addingTimeInterval(20)) == 600)
+        _ = rule.round(current: "ca-mtr", latencies: ["ca-mtr": 90, "us-lax": 10], at: start.addingTimeInterval(700))
+        #expect(rule.isWatching && rule.wait(at: start.addingTimeInterval(700)) == 40)
+    }
+
     @Test func leavesDownloadsAlone() {
         #expect(play(Array(repeating: ["ca-mtr": 60, "us-lax": 10], count: 10), isBusy: true) == [:])
         #expect(play(Array(repeating: ["ca-mtr": 160, "us-lax": 10], count: 3), isBusy: true) == [2: "us-lax"])

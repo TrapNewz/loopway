@@ -14,8 +14,8 @@ packages:
 
 settings:
   base:
-    MARKETING_VERSION: 0.1.0
-    CURRENT_PROJECT_VERSION: 4
+    MARKETING_VERSION: 0.2.0
+    CURRENT_PROJECT_VERSION: 5
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1"
     "ARCHS[sdk=iphonesimulator*]": arm64
@@ -50,6 +50,10 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         LSSupportsOpeningDocumentsInPlace: false
+        # In French in App/Resources/fr.lproj/InfoPlist.strings
+        NSLocationWhenInUseUsageDescription: Loopway looks for the VPN servers nearest to you. Your location stays on this iPhone.
+        # iOS then asks for the approximate location only, which is all that's needed
+        NSLocationDefaultAccuracyReduced: true
         # Shows Loopway in the share sheet for Mullvad's files
         CFBundleDocumentTypes:
           - CFBundleTypeName: WireGuard configuration

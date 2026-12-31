@@ -13,20 +13,41 @@ public struct DNSChoice: Hashable, Codable, Sendable {
     public var malware = false
     /// Addresses typed by the user. They win over the filters.
     public var custom: [String] = []
+    // These three are optional, because settings saved by 0.1.0 don't have them.
+    /// Whether `chosen` replaces the DNS of the VPN file.
+    public var overrides: Bool?
+    public var server: DNSServer?
+    public var way: DNSWay?
 
-    public init(ads: Bool = false, trackers: Bool = false, malware: Bool = false, custom: [String] = []) {
+    public init(ads: Bool = false, trackers: Bool = false, malware: Bool = false, custom: [String] = [], overrides: Bool? = nil, server: DNSServer? = nil, way: DNSWay? = nil) {
         (self.ads, self.trackers, self.malware, self.custom) = (ads, trackers, malware, custom)
+        (self.overrides, self.server, self.way) = (overrides, server, way)
     }
 
-    /// Mullvad's filters are one address each: ads count 1, trackers 2, malware 4.
-    /// https://mullvad.net/en/blog/adding-another-layer-malware-dns-blocking
-    public func servers(usual: [String]) -> [String] {
-        let valid = custom.filter { IPRange($0) != nil && !$0.contains("/") }
-        if !valid.isEmpty { return valid }
+    /// In 0.1.0 typed addresses always replaced the others.
+    public var isOverriding: Bool { overrides ?? !custom.isEmpty }
+
+    /// What was picked, also while the override is off.
+    public var chosen: DNSServer? { server ?? (custom.isEmpty ? nil : .typed(TypedDNS(kind: .plain, addresses: custom))) }
+
+    /// Mullvad's own, inside the tunnel, so that lookups never leave it.
+    static let usualServer = "10.64.0.1"
+
+    /// The addresses that answer.
+    public func servers(usual: [String]) -> [String] { plan(usual: usual).addresses }
+
+    /// Who answers, and how. `reaches` says whether an address can be used at all. Without a valid
+    /// one it's the VPN's own server: no DNS would mean no internet.
+    func plan(usual: [String], reaches: (String) -> Bool = { _ in true }) -> DNSPlan {
+        if isOverriding, var plan = chosen?.plan(way ?? .https) {
+            plan.addresses = plan.addresses.filter(reaches)
+            if !plan.addresses.isEmpty { return plan }
+        }
+        // Mullvad's filters are one address each: ads count 1, trackers 2, malware 4.
+        // https://mullvad.net/en/blog/adding-another-layer-malware-dns-blocking
         let filter = (ads ? 1 : 0) + (trackers ? 2 : 0) + (malware ? 4 : 0)
-        if filter > 0 { return ["100.64.0.\(filter)"] }
-        // Mullvad's own, inside the tunnel, so that lookups never leave it.
-        return usual.isEmpty ? ["10.64.0.1"] : usual
+        if filter > 0 { return DNSPlan(addresses: ["100.64.0.\(filter)"]) }
+        return DNSPlan(addresses: usual.isEmpty ? [Self.usualServer] : usual)
     }
 
     /// "1.1.1.1, 9.9.9.9" as addresses, or nothing if one of them is wrong.
@@ -34,6 +55,19 @@ public struct DNSChoice: Hashable, Codable, Sendable {
         let parts = text.split(whereSeparator: { ", ;\n".contains($0) }).map(String.init)
         guard parts.count <= 4, parts.allSatisfy({ IPRange($0) != nil && !$0.contains("/") }) else { return nil }
         return parts
+    }
+}
+
+extension DNSChoice {
+    /// What this version doesn't understand counts as not chosen, so that it doesn't take all the
+    /// other settings with it.
+    public init(from decoder: any Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            ads: (try? box.decode(Bool.self, forKey: .ads)) ?? false, trackers: (try? box.decode(Bool.self, forKey: .trackers)) ?? false,
+            malware: (try? box.decode(Bool.self, forKey: .malware)) ?? false, custom: (try? box.decode([String].self, forKey: .custom)) ?? [],
+            overrides: try? box.decode(Bool.self, forKey: .overrides), server: try? box.decode(DNSServer.self, forKey: .server),
+            way: try? box.decode(DNSWay.self, forKey: .way))
     }
 }
 
@@ -78,6 +112,11 @@ public struct NetworkPlan: Equatable, Sendable {
     public var included: [IPRange] = []
     public var excluded: [IPRange] = []
     public var dns: [String] = []
+    /// How lookups travel to them.
+    public var dnsKind = TypedDNS.Kind.plain
+    /// A server that answers plain lookups and is only there inside the tunnel, whoever answers
+    /// the others. Asking it shows whether the VPN works.
+    public var inside: String?
     public var mtu = 1280
 
     public static let loopback = "10.7.0.1"
@@ -98,14 +137,26 @@ public struct NetworkPlan: Equatable, Sendable {
             return
         }
         addresses = identity.addresses.compactMap(IPRange.init)
-        dns = settings.dns.servers(usual: identity.dns)
+        // A DNS server of the user's own at home is only reachable there. The VPN's own has an
+        // address like those at home, but isn't one of them.
+        let usual = identity.dns.isEmpty ? [DNSChoice.usualServer] : identity.dns
+        var typed: [String] = []
+        if settings.dns.isOverriding, case .typed(let server) = settings.dns.chosen { typed = server.addresses }
+        let isHome = { (address: String) in
+            settings.allowsLocalNetwork && typed.contains(address) && !usual.contains(address)
+                && Self.ranges(Self.local).contains { $0.contains(address) }
+        }
+        // Without an IPv6 address in the tunnel, such lookups would go around it.
+        let hasIPv6 = addresses.contains(where: \.isIPv6)
+        let plan = settings.dns.plan(usual: identity.dns) { isHome($0) || hasIPv6 || !$0.contains(":") }
+        (dns, dnsKind) = (plan.addresses, plan.kind)
+        inside = (settings.dns.isOverriding ? usual : dns).first { IPRange($0)?.isIPv6 == false }
         // The most exact route wins. Mullvad's DNS and the loopback have addresses like those
         // at home, so they get routes of their own.
-        // A DNS server of the user's own at home is only reachable there, though.
-        let isHome = { (address: String) in
-            settings.allowsLocalNetwork && settings.dns.custom.contains(address) && Self.ranges(Self.local).contains { $0.contains(address) }
+        included = Self.ranges(["0.0.0.0/0", "::/0"])
+        for address in dns.filter({ !isHome($0) }) + [inside].compactMap(\.self) + (settings.mode.hasLoopback ? [Self.loopback] : []) {
+            if let route = IPRange(address), !included.contains(route) { included.append(route) }
         }
-        included = Self.ranges(["0.0.0.0/0", "::/0"] + dns.filter { !isHome($0) }) + (settings.mode.hasLoopback ? Self.ranges(["\(Self.loopback)/32"]) : [])
         if settings.allowsLocalNetwork { excluded = Self.ranges(Self.local) }
     }
 

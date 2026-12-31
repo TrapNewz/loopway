@@ -8,7 +8,12 @@ What was open, what was chosen, and why.
 | Which Go? | Exactly 1.27.5 | WireGuard's patch for Go's clock has to fit. `Tunnel/build.sh` stops if it doesn't apply or the version is another. |
 | Which Xcode? | 27, with iOS 26 as the oldest system | GitHub's `xcode-27` Macs. |
 | How to measure? | Ping, then TCP to port 443 | Mullvad's servers answer both. Checked on 31 December 2026 from a Mac at GitHub with the app's own code (`tools/probe.sh`): 5 of 5 servers, the same times as the system's `ping`. A handshake would need the key and could disturb the running tunnel. |
-| Where is the user? | Time zone | Needs no permission. It only decides which cities are measured. |
+| Where is the user? | The approximate location, if allowed, rounded to a tenth of a degree. Otherwise the time zone | The owner's wish for 0.2.0. A time zone is up to 2,000 km wide. The exact place would bring nothing more. The name shown is the nearest city with a server, because asking Apple for the real one would send the place out. |
+| When to ask for the location? | At the first connect that needs it, or with the round arrow | The question makes sense there. |
+| Which DNS services? | NextDNS, Cloudflare, Quad9, AdGuard, Google, or typed | Known, free to use, with addresses of their own for encrypted DNS. |
+| DNS that doesn't answer | The app says so and offers the VPN's DNS with one tap | Changing it silently would send lookups to someone who wasn't chosen. |
+| NextDNS | The user's own API key, only in the app | Their API is documented for this, and their terms allow a program that uses one's own account. |
+| Chart | Drawn with plain shapes | Developers report missing bars in Swift Charts on iOS 27. |
 | Address of the phone in *loopback only* | `10.7.0.0/32` | What other loopback apps use, as far as is known. With `/32` nothing else in `10.7.0.x` is touched. |
 | Address of the phone with VPN | Only Mullvad's | The swap works with any address. A second one could end up as the sender of normal traffic, which Mullvad would drop. |
 | Packets from the VPN that claim to be `10.7.0.1` | Dropped | Wasn't asked for, but a server could otherwise reach services that trust the loopback. |
@@ -22,7 +27,7 @@ What was open, what was chosen, and why.
 | File picker | Apple's `UIDocumentPickerViewController`, asked for a copy | SwiftUI's own one opens files where they lie. Apps that were signed again often may not do that, and then nothing happens. The copy is deleted once it was read. |
 | When the VPN part doesn't start | Show what iOS said, and write into the live log how the app was signed | Signing is the most likely reason, and only the phone knows. |
 | How app and extension talk | A port on 127.0.0.1, encrypted; iOS's own way only as a second choice | iOS's way depends on the signature, and Loopway is mostly signed again by others. |
-| New sockets and a new configuration | Never at the same time, and shorter queues than wireguard-go's own on iOS | Both could make wireguard-go wait for itself forever. Shown with tests on 31 December 2026. |
+| New sockets and a new configuration | A new server gets a new port, opened while no server is set, so that the old one's calls end. Otherwise never at the same time, and shorter queues than wireguard-go's own on iOS | Both could make wireguard-go wait for itself forever. Shown with tests on 31 December 2026. |
 | Names of other companies | Not in the app | The owner's wish. Documents name them where it matters, as in `PRIVACY.md`. |
 | Colours | Worked out with Google's library at development time | The app needs no colour library. Contrast is checked by the same script. |
 | Font | Google Sans Flex (OFL), as in PinchyPlay | Fits Material. |

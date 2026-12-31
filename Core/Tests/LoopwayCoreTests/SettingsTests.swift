@@ -18,6 +18,33 @@ import Testing
         #expect(DNSChoice(ads: true, custom: ["nonsense"]).servers(usual: []) == ["100.64.0.1"])
     }
 
+    /// Word for word what 0.1.0 saved, made with its own code. The routes are the ones it chose.
+    @Test func settingsOfTheFirstVersion() throws {
+        let read = { (dns: String) in
+            let text = #"{"allowsLocalNetwork":true,"blocksWithoutVPN":false,"dns":\#(dns),"mode":"vpnAndLoopback"}"#
+            return try JSONDecoder().decode(TunnelSettings.self, from: Data(text.utf8))
+        }
+        let usual = ["0.0.0.0/0", "::/0"].map { IPRange($0)! }
+        let loopback = IPRange("10.7.0.1/32")!
+
+        let plain = try read(#"{"ads":false,"custom":[],"malware":false,"trackers":false}"#)
+        #expect(plain == TunnelSettings() && !plain.dns.isOverriding && plain.dns.chosen == nil)
+        var plan = NetworkPlan(settings: plain, identity: identity)
+        #expect(plan.dns == ["10.64.0.1"] && plan.dnsKind == .plain && plan.included == usual + [IPRange("10.64.0.1")!, loopback] && plan.excluded.count == 9)
+
+        let filters = try read(#"{"ads":true,"custom":[],"malware":true,"trackers":false}"#)
+        plan = NetworkPlan(settings: filters, identity: identity)
+        #expect(plan.dns == ["100.64.0.5"] && plan.dnsKind == .plain && plan.included == usual + [IPRange("100.64.0.5")!, loopback])
+
+        // Typed addresses win over the filters, and the one at home stays there. New is only the
+        // route to the VPN's own server, which is asked to try the VPN.
+        let typed = try read(#"{"ads":true,"custom":["192.168.1.2","9.9.9.9"],"malware":false,"trackers":false}"#)
+        #expect(typed.dns.isOverriding && typed.dns.chosen == .typed(TypedDNS(kind: .plain, addresses: ["192.168.1.2", "9.9.9.9"])))
+        plan = NetworkPlan(settings: typed, identity: identity)
+        #expect(plan.dns == ["192.168.1.2", "9.9.9.9"] && plan.dnsKind == .plain)
+        #expect(Set(plan.included) == Set(usual + [IPRange("9.9.9.9")!, IPRange("10.64.0.1")!, loopback]))
+    }
+
     @Test func typedDNS() {
         #expect(DNSChoice.parse("1.1.1.1, 2606:4700:4700::1111") == ["1.1.1.1", "2606:4700:4700::1111"])
         #expect(DNSChoice.parse("") == [])

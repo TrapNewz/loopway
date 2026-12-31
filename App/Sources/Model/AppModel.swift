@@ -9,8 +9,11 @@ final class AppModel {
     enum Phase { case off, connecting, waiting, connected }
 
     let look = Look()
+    let nextDNS = NextDNSModel()
+    let dns = DNSWatch()
     private let shelf = Shelf()
     private let tunnel: any Tunnel
+    private let locator: any Locating
 
     private(set) var imported: Import?
     private(set) var facts: [String: ServerFacts] = [:]
@@ -18,12 +21,14 @@ final class AppModel {
     /// The same servers, sorted into cities once instead of at every look.
     private(set) var cities: [City] = []
 
-    private(set) var phase = Phase.off
+    private(set) var phase = Phase.off { didSet { if phase != oldValue { checkNames() } } }
     private(set) var status: Status?
     private(set) var isInstalled = false
     private(set) var latencies: [String: Double] = [:]
     private var measured = Date.distantPast
     private(set) var isMeasuring = false
+    /// Counts up when all numbers are thrown away. Answers that were on their way don't count.
+    private var era = 0
     private(set) var log: [LogLine] = []
 
     var trouble: Trouble?
@@ -64,11 +69,26 @@ final class AppModel {
         Words.use(spoken)
         #if targetEnvironment(simulator)
             tunnel = DemoTunnel()
+            locator = DemoLocator()
         #else
             tunnel = RealTunnel()
+            locator = Locator()
         #endif
+        usesLocation = shelf.load("location", true)
+        hasAskedPlace = shelf.load("asked", false)
+        owes = shelf.load("owes", false)
         shelf.save(seed, "seed")
         if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
+        if usesLocation { position = PlaceFile.load() } else { try? PlaceFile.delete() }
+        tellPlace()
+        nextDNS.used = { [weak self] in
+            guard let self, usesNextDNS, case .nextDNS(let resolver) = settings.dns.chosen else { return nil }
+            return resolver.profile
+        }
+        dns.tunnelWorks = { [weak self] in
+            guard let self, case .works = await VPNCheck.run(settings, imported?.identity) else { return false }
+            return true
+        }
         tunnel.changed = { [weak self] in self?.tunnelChanged() }
         #if targetEnvironment(simulator)
             pose()
@@ -80,7 +100,9 @@ final class AppModel {
     /// Runs as long as the app is in front.
     func live() async {
         await tunnel.load()
-        if phase == .off { await measure() }
+        checkPlace()
+        // Not `phase`: right after the start of the app that is "off", even if the VPN runs.
+        if tunnel.state == .off { await measure() }
         await refreshFacts()
         while !Task.isCancelled {
             await look(atLog: false)
@@ -112,6 +134,7 @@ final class AppModel {
         guard !isLooking else { return }
         isLooking = true
         defer { isLooking = false }
+        let mine = era
         var answer: Status?
         if tunnel.state != .off, case .status(let status) = await tunnel.send(.status) { answer = status }
         // Asked again, because it may have ended while the question was on its way.
@@ -138,10 +161,15 @@ final class AppModel {
             default: new = .connecting
             }
         }
-        if let answer, !answer.latencies.isEmpty { latencies.merge(answer.latencies) { _, new in new } }
+        if let answer, !answer.latencies.isEmpty, mine == era { latencies.merge(answer.latencies) { _, new in new } }
         if new != phase || answer != status {
+            // The VPN may go to another server between two looks.
+            let isElsewhere = new == phase && answer?.server != status?.server
             withAnimation(new == phase ? Motion.spatial : Motion.slow) { (phase, status) = (new, answer) }
+            if isElsewhere { checkNames() }
         }
+        // Something changed that the VPN part hasn't heard of, maybe because iOS started it alone.
+        if answer != nil, owes, deliveries == 0, !isBusy { deliver(isAgain: true) }
         // It runs, but says nothing. Turning forever would only hide that.
         if state == .on, answer == nil, new != .connected { silentSince = silentSince ?? .now } else { silentSince = nil }
         if let since = silentSince, Date.now.timeIntervalSince(since) > 15, trouble == nil {
@@ -234,7 +262,7 @@ final class AppModel {
         let fresh = Date.now.timeIntervalSince(measured) < 120 ? latencies : [:]
         return Payload(
             identity: imported?.identity, servers: imported?.servers ?? [], facts: facts, settings: settings, choice: choice,
-            latencies: fresh, seed: seed)
+            latencies: fresh, seed: seed, position: usesLocation ? position : nil)
     }
 
     func toggle() {
@@ -251,11 +279,22 @@ final class AppModel {
         defer { isBusy = false }
         (wasWanted, hasBegun, wantedAt) = (true, false, .now)
         withAnimation(Motion.slow) { phase = .connecting }
+        // iOS asks about the VPN the first time. Its two questions shouldn't lie on each other.
+        let asksLater = !isInstalled
+        if !asksLater { await waitForPlace() }
+        // Someone may have tapped again meanwhile.
+        guard wasWanted else { return withAnimation(Motion.slow) { phase = .off } }
+        wantedAt = .now
+        let mine = changes
         do { try await tunnel.start(payload, auto) } catch {
             wasWanted = false
             withAnimation(Motion.slow) { phase = .off }
             trouble = error as? Trouble ?? .other(error.localizedDescription)
+            return
         }
+        wantedAt = .now
+        if mine == changes { owes = false }
+        if asksLater { Task { await waitForPlace() } }
     }
 
     /// The question iOS asks once.
@@ -276,9 +315,248 @@ final class AppModel {
         withAnimation(Motion.spatial) { work(&settings) }
         guard settings != old else { return }
         shelf.save(settings, "settings")
+        if settings.dns != old.dns {
+            #if targetEnvironment(simulator)
+                isNamesPosed = false
+            #endif
+            checkNames()
+        }
         // These belong to the VPN as iOS keeps it, not to the running tunnel.
         let isDeeper = old.blocksWithoutVPN != settings.blocksWithoutVPN || old.allowsLocalNetwork != settings.allowsLocalNetwork || old.mode.hasVPN != settings.mode.hasVPN
         if isDeeper, isInstalled { Task { await restart() } } else { pass() }
+    }
+
+    // MARK: DNS
+
+    /// The switch "override": off means that the DNS of the VPN file answers. The choice is kept.
+    func overrideDNS(_ isOn: Bool) { change { $0.dns.overrides = isOn } }
+
+    /// Picks a server and turns the override on.
+    func chooseDNS(_ server: DNSServer) {
+        change {
+            $0.dns.server = server
+            $0.dns.overrides = true
+        }
+    }
+
+    func chooseDNSWay(_ way: DNSWay) { change { $0.dns.way = way } }
+
+    /// True while lookups are sent to NextDNS, whatever its answer is.
+    var usesNextDNS: Bool {
+        guard settings.mode.hasVPN, settings.dns.isOverriding, case .nextDNS = settings.dns.chosen else { return false }
+        return true
+    }
+
+    /// The profile whose numbers are shown. If NextDNS is in use, lookups go there as well.
+    func chooseNextDNS(profile: String) {
+        nextDNS.choose(profile: profile)
+        // Also while the override is off: it would come back with the old one otherwise.
+        guard case .nextDNS = settings.dns.chosen, let resolver = NextDNS.Resolver(profile: profile) else { return }
+        change { $0.dns.server = .nextDNS(resolver) }
+    }
+
+    /// Deletes the API key. NextDNS stays the DNS if it was.
+    func forgetNextDNSKey() {
+        do { try nextDNS.forget() } catch { trouble = error as? Trouble ?? .noKeychain }
+    }
+
+    private var namesCheck: Task<Void, Never>?
+    #if targetEnvironment(simulator)
+        /// For pictures: what was posed stays until another DNS is chosen.
+        private var isNamesPosed = false
+    #endif
+
+    /// Whether names are found, and by whom, is only true for one connection and one DNS.
+    private func checkNames() {
+        #if targetEnvironment(simulator)
+            if isNamesPosed { return }
+        #endif
+        namesCheck?.cancel()
+        namesCheck = nil
+        dns.reset()
+        nextDNS.connectionChanged()
+        guard phase == .connected, settings.mode.hasVPN else { return }
+        namesCheck = Task {
+            // The VPN part waits half a second for more taps, and iOS needs a moment for a new DNS.
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await dns.check()
+            guard !Task.isCancelled, usesNextDNS else { return }
+            await nextDNS.checkUsage()
+        }
+    }
+
+    // MARK: Where the phone is
+
+    /// What the screens say about it.
+    enum Whereabouts: Equatable {
+        /// The user turned it off in Loopway.
+        case off
+        /// iOS wasn't asked yet: the time zone decides until then.
+        case unasked
+        case searching
+        /// `city` is a code like `us-lax`: the nearest city with a server, not the user's own.
+        case near(city: String, at: Date)
+        /// iOS doesn't allow it. Only the iPhone's settings can change that.
+        case denied
+        case failed
+    }
+
+    private(set) var whereabouts = Whereabouts.unasked
+    private(set) var usesLocation = true
+    /// While the place is looked up and the cities are measured again.
+    private(set) var isRefreshing = false
+
+    private var position: Position?
+    /// Connecting asks once. After that only the button does.
+    private var hasAskedPlace = false
+    private var hasFailedPlace = false
+    private var seeking: Task<Void, Never>?
+    /// Counts up when the place must be forgotten. What was on its way then doesn't count.
+    private var placeWave = 0
+
+    func useLocation(_ isOn: Bool) {
+        guard isOn != usesLocation else { return }
+        usesLocation = isOn
+        shelf.save(isOn, "location")
+        if isOn {
+            // Whoever turns it on may be asked again.
+            hasAskedPlace = false
+            shelf.save(false, "asked")
+            checkPlace()
+        } else {
+            forgetPlace()
+            tellPlace()
+        }
+    }
+
+    /// Looks where the phone is, measures again, and lets the VPN choose again.
+    func refreshPlace() async {
+        guard !isRefreshing else { return }
+        withAnimation(Motion.color) { isRefreshing = true }
+        defer { withAnimation(Motion.color) { isRefreshing = false } }
+        if usesLocation { await seekPlace(asks: true).value }
+        guard imported != nil, settings.mode.hasVPN else { return }
+        // Numbers from another place would choose the wrong city.
+        dropNumbers()
+        guard phase != .off else { return await measure(isRefresh: true) }
+        guard await tunnel.send(.refresh(payload)) != nil else { return pass() }
+        // A look that was on its way still brought the old ones.
+        dropNumbers()
+        // The VPN part answers at once and measures then. New numbers mean that it is done.
+        let start = ContinuousClock.now
+        while phase != .off, status?.latencies.isEmpty != false, start.duration(to: .now) < .seconds(12) {
+            try? await Task.sleep(for: .milliseconds(400))
+            // Asking is pointless for a task that has ended, and would never pause.
+            if Task.isCancelled { return }
+            await look(atLog: false)
+        }
+    }
+
+    private func dropNumbers() {
+        era += 1
+        measured = .distantPast
+        withAnimation(Motion.spatial) {
+            latencies = [:]
+            status?.latencies = [:]
+        }
+    }
+
+    /// When the app comes to the front. Quietly: iOS shows no question here.
+    private func checkPlace() {
+        if locator.permission == .denied { forgetPlace() }
+        tellPlace()
+        guard usesLocation, settings.mode.hasVPN, locator.permission == .allowed, position?.isOld() ?? true else { return }
+        seekPlace(asks: false)
+    }
+
+    /// Before connecting, if the place helps to choose. It never takes long: without a place the
+    /// time zone decides, and a place that comes later is handed over then.
+    private func waitForPlace() async {
+        guard usesLocation, settings.mode.hasVPN, position?.isUsable() != true else { return }
+        switch choice {
+        case .city, .server: return
+        case .smart, .country: break
+        }
+        switch locator.permission {
+        case .denied: return
+        case .unasked: if hasAskedPlace { return }
+        case .allowed: break
+        }
+        seekPlace(asks: true)
+        for _ in 0..<40 where seeking != nil && wasWanted { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    /// One search at a time. Whoever comes later waits for the same one.
+    @discardableResult private func seekPlace(asks: Bool) -> Task<Void, Never> {
+        if let seeking { return seeking }
+        let mine = placeWave
+        let task = Task {
+            await findPlace(asks: asks, mine)
+            if mine == placeWave { seeking = nil }
+        }
+        seeking = task
+        return task
+    }
+
+    private func findPlace(asks: Bool, _ mine: Int) async {
+        var permission = locator.permission
+        if permission == .unasked, asks {
+            hasAskedPlace = true
+            shelf.save(true, "asked")
+            permission = await locator.ask()
+            guard mine == placeWave else { return }
+        }
+        guard permission == .allowed else {
+            if permission == .denied { forgetPlace() }
+            return tellPlace()
+        }
+        // Without a place yet, or when asked for one, it says that it is looking.
+        if asks || position == nil { withAnimation(Motion.color) { whereabouts = .searching } }
+        let found = await locator.find()
+        guard mine == placeWave else { return }
+        // A quiet look that found nothing changes nothing: the place from before still counts.
+        hasFailedPlace = found == nil && (asks || position == nil)
+        if let found { keepPlace(found) } else { tunnel.note("iOS didn't say where the phone is", isError: false) }
+        tellPlace()
+    }
+
+    private func keepPlace(_ new: Position) {
+        let isElsewhere = new.isFar(from: position)
+        position = new
+        PlaceFile.save(new)
+        // `refreshPlace` hands it over and measures by itself.
+        if isRefreshing { return }
+        pass()
+        // While the VPN runs, its part measures when the place is far from the one before.
+        guard isElsewhere, phase == .off else { return }
+        dropNumbers()
+        Task { await measure(isRefresh: true) }
+    }
+
+    /// Not only here: the VPN part gets everything again without it.
+    private func forgetPlace() {
+        placeWave += 1
+        (seeking, hasFailedPlace) = (nil, false)
+        try? PlaceFile.delete()
+        guard position != nil else { return }
+        position = nil
+        pass()
+    }
+
+    private func tellPlace() {
+        let near = position.flatMap { place in
+            place.isUsable() ? Places.nearest(place, among: cities.map(\.id)).map { Whereabouts.near(city: $0, at: place.date) } : nil
+        }
+        let new: Whereabouts
+        switch locator.permission {
+        case _ where !usesLocation: new = .off
+        case .denied: new = .denied
+        // An old answer doesn't hide that the last look found nothing.
+        case .allowed where hasFailedPlace: new = .failed
+        case .allowed, .unasked: new = near ?? .unasked
+        }
+        if new != whereabouts { withAnimation(Motion.color) { whereabouts = new } }
     }
 
     /// iOS only looks at some settings when it starts the VPN.
@@ -305,13 +583,34 @@ final class AppModel {
         Task { do { try await tunnel.install(settings, auto) } catch { trouble = error as? Trouble } }
     }
 
+    /// True while the VPN part doesn't know the newest. It keeps a copy for the times iOS starts
+    /// it without the app, and that copy can only be changed while it runs.
+    private var owes = false { didSet { if owes != oldValue { shelf.save(owes, "owes") } } }
+    private var changes = 0
+    private var deliveries = 0
+    private var hasOverlapped = false
+
     /// Tells the running tunnel. Also saves its copy, for the next time iOS starts it.
     private func pass() {
-        guard phase != .off else { return }
-        let payload = payload
+        changes += 1
+        owes = true
+        if phase != .off { deliver() }
+    }
+
+    private func deliver(isAgain: Bool = false) {
+        let (mine, payload) = (changes, payload)
+        deliveries += 1
+        if deliveries > 1 { hasOverlapped = true }
         Task {
-            _ = await tunnel.send(.apply(payload))
-            await look(atLog: false)
+            let answer = await tunnel.send(.apply(payload))
+            deliveries -= 1
+            if deliveries == 0 {
+                // Two at once may arrive the other way around. Then it stays owed, and the next
+                // look sends the newest once more. If that is nothing new, nothing happens.
+                if answer != nil, mine == changes, !hasOverlapped { owes = false }
+                hasOverlapped = false
+            }
+            if !isAgain { await look(atLog: false) }
         }
     }
 
@@ -364,6 +663,7 @@ final class AppModel {
             return
         }
         withAnimation(Motion.spatial) { take(all, facts, factsDate) }
+        tellPlace()
         // A choice that no longer exists would never connect.
         if Selection(servers: all.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
         notice = .imported(servers: all.servers.count, skipped: new.skipped)
@@ -376,28 +676,42 @@ final class AppModel {
     }
 
     /// Times for the cities people are likely to want. While connected, the tunnel measures
-    /// by itself: what the app sends would go through it.
-    func measure() async {
-        guard let imported, settings.mode.hasVPN, !isMeasuring else { return }
+    /// by itself: it knows the network better.
+    func measure() async { await measure(isRefresh: false) }
+
+    /// `isRefresh`: again, even if there are numbers from a moment ago.
+    private func measure(isRefresh: Bool) async {
+        guard let imported, settings.mode.hasVPN else { return }
         guard phase == .off else {
-            _ = await tunnel.send(.measure)
+            if !isRefresh { _ = await tunnel.send(.measure) }
             return
         }
-        guard Date.now.timeIntervalSince(measured) > 60 else { return }
+        // The running one may have begun in another place.
+        while isRefresh, isMeasuring, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+        guard !isMeasuring, isRefresh || Date.now.timeIntervalSince(measured) > 60 else { return }
+        isMeasuring = true
+        defer { isMeasuring = false }
+        let mine = era
         #if targetEnvironment(simulator)
+            // Long enough to see that something happens.
+            if isRefresh { try? await Task.sleep(for: .milliseconds(700)) }
+            guard mine == era else { return }
             measured = .now
             withAnimation(Motion.spatial) { latencies = Demo.latencies }
         #else
-            isMeasuring = true
-            defer { isMeasuring = false }
-            let selection = Selection(servers: imported.servers, facts: facts)
+            // Past any other VPN app that may still be on. Its server would be the one that is near.
+            guard let way = await Probe.wayOut() else { return }
+            let selection = Selection(servers: imported.servers, facts: facts, position: usesLocation ? position : nil)
             var codes = selection.cities(for: choice)
             for code in [Choice.smart, .country("ca"), .country("us")].flatMap(selection.cities) where !codes.contains(code) { codes.append(code) }
             let targets = codes.compactMap { city in selection.probe(for: city).map { Probe.Target(city: city, host: $0.host) } }
-            let result = await Probe.measure(targets, over: nil)
-            guard phase == .off, !result.isEmpty else { return }
+            let result = await Probe.measure(targets, over: way)
+            guard phase == .off, mine == era else { return }
+            guard !result.isEmpty else { return tunnel.note("Nobody answered the app's measurement over \(way.name)", isError: false) }
             measured = .now
             withAnimation(Motion.spatial) { latencies = result }
+            let quickest = result.sorted { $0.value < $1.value }.prefix(4).map { "\($0.key) \(Selection.shown($0.value)) ms" }
+            tunnel.note("The app measured over \(way.name): " + quickest.joined(separator: ", "), isError: false)
         #endif
     }
 
@@ -430,6 +744,9 @@ final class AppModel {
         defer { isBusy = false }
         do {
             try await tunnel.remove()
+            try nextDNS.forget()
+            placeWave += 1
+            try PlaceFile.delete()
             try shelf.deleteAll()
         } catch {
             // Saying "deleted" when it isn't would be the worst answer.
@@ -441,7 +758,10 @@ final class AppModel {
             tunnelLog = []
             (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
             (measured, hasStarted) = (.distantPast, false)
+            (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
         }
+        era += 1
+        tellPlace()
     }
 
     #if targetEnvironment(simulator)
@@ -454,11 +774,17 @@ final class AppModel {
             look.isBlack = wanted.bool(forKey: "black")
             guard let state = wanted.string(forKey: "state"), let demo = tunnel as? DemoTunnel else { return }
             (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:us-lax-wg-002"], AutoConnect())
+            pose(place: wanted.string(forKey: "place") ?? (state == "welcome" ? "unasked" : "near"))
+            if let server = Self.server(wanted.string(forKey: "dns")) { settings.dns = DNSChoice(overrides: true, server: server) }
+            isNamesPosed = wanted.string(forKey: "dnsstate") != nil
+            if wanted.string(forKey: "dnsstate") == "fails" { dns.pose(.fails) }
+            if wanted.string(forKey: "nextdns") == "key" { nextDNS.pose() }
             if state == "welcome" {
                 (imported, cities, hasStarted) = (nil, [], false)
                 return
             }
             take(Demo.made, Demo.facts, .now)
+            tellPlace()
             hasStarted = state != "step2" && state != "step3"
             (latencies, measured) = (Demo.latencies, .now)
             switch state {
@@ -473,6 +799,29 @@ final class AppModel {
             case "noEntitlement": trouble = .noEntitlement
             case "noExtension": trouble = .noExtension
             default: break
+            }
+        }
+
+        /// `-place near`, `unasked`, `searching`, `failed`, `denied` or `off`, and `-refreshing YES`.
+        private func pose(place: String) {
+            guard let demo = locator as? DemoLocator else { return }
+            (usesLocation, hasAskedPlace, hasFailedPlace) = (place != "off", false, place == "failed")
+            demo.permission = place == "unasked" ? .unasked : place == "denied" ? .denied : .allowed
+            demo.findsNothing = place == "failed"
+            // Longer than anyone looks at a picture.
+            demo.pace = place == "searching" ? 1000 : 1
+            position = place == "near" ? DemoLocator.made : nil
+            isRefreshing = UserDefaults.standard.bool(forKey: "refreshing")
+            tellPlace()
+        }
+
+        /// `-dns nextdns`, `typed` or a known one like `quad9`: that one instead of the VPN's own.
+        private static func server(_ name: String?) -> DNSServer? {
+            switch name {
+            case nil: nil
+            case "nextdns": NextDNS.Resolver(profile: "abc123").map(DNSServer.nextDNS)
+            case "typed": .typed(TypedDNS(kind: .plain, addresses: ["192.0.2.53"]))
+            case let name?: KnownDNS(rawValue: name).map(DNSServer.known)
             }
         }
 

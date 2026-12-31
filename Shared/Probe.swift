@@ -38,6 +38,20 @@ enum Probe {
         path.availableInterfaces.first { [.wifi, .cellular, .wiredEthernet].contains($0.type) }
     }
 
+    /// The way out right now. The app needs it as much as the extension: when another VPN app is
+    /// still on, everything that isn't bound goes through that one, and the cities near its
+    /// server look quickest.
+    static func wayOut() async -> NWInterface? {
+        for monitor in [NWPathMonitor(prohibitedInterfaceTypes: [.other, .loopback]), NWPathMonitor()] {
+            for await path in monitor {
+                if let found = physicalInterface(of: path) { return found }
+                // The first path is how things are. The next one would only come after a change.
+                break
+            }
+        }
+        return nil
+    }
+
     private static func time(_ host: String, _ interface: NWInterface?) async -> Double? {
         let index = interface?.index
         let ping = await withCheckedContinuation { done in

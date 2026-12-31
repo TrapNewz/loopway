@@ -58,6 +58,9 @@ func (p *Pump) run(failed func(error)) {
 	}
 }
 
+// Done is closed when the pump has ended, also by itself.
+func (p *Pump) Done() <-chan struct{} { return p.done }
+
 // Close ends the pump and waits until it has let go of the device.
 func (p *Pump) Close() error {
 	var err error

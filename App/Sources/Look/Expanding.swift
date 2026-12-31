@@ -89,6 +89,14 @@ struct ExpandedPage<Header: View, Content: View>: View {
     @Environment(\.insets) private var insets
     @AccessibilityFocusState private var isFocused: Bool
 
+    /// For pictures of what is further down: `-end YES`.
+    private static var startsAt: UnitPoint? {
+        #if targetEnvironment(simulator)
+            if UserDefaults.standard.bool(forKey: "end") { return .bottom }
+        #endif
+        return nil
+    }
+
     var body: some View {
         GeometryReader { area in
             VStack(alignment: .leading, spacing: 0) {
@@ -121,6 +129,7 @@ struct ExpandedPage<Header: View, Content: View>: View {
                         .padding(.bottom, insets.bottom + 24)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(Self.startsAt)
                 // As wide as in the end from the start. Breaking all lines anew in every
                 // picture would make the movement stutter.
                 .frame(width: area.size.width)
