@@ -2,20 +2,22 @@ import Foundation
 
 /// A ping as bytes. The socket that sends it is in Shared/Probe.swift.
 public enum Echo {
-    public static func request(identifier: UInt16, sequence: UInt16) -> [UInt8] {
-        var bytes: [UInt8] = [8, 0, 0, 0] + [identifier, sequence].flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] }
+    /// For IPv6 the system works out the sum, because the addresses belong to it.
+    public static func request(identifier: UInt16, sequence: UInt16, isIPv6: Bool = false) -> [UInt8] {
+        var bytes: [UInt8] = [isIPv6 ? 128 : 8, 0, 0, 0] + [identifier, sequence].flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] }
         bytes += Array("loopway-loopway-".utf8)
+        if isIPv6 { return bytes }
         let sum = checksum(bytes)
         (bytes[2], bytes[3]) = (UInt8(sum >> 8), UInt8(sum & 0xFF))
         return bytes
     }
 
     /// The sequence number of an answer to one of our pings. iOS puts the IP header in
-    /// front of what it hands over.
-    public static func answer(_ bytes: [UInt8], identifier: UInt16) -> UInt16? {
+    /// front of what it hands over, but not for IPv6.
+    public static func answer(_ bytes: [UInt8], identifier: UInt16, isIPv6: Bool = false) -> UInt16? {
         var start = 0
-        if let first = bytes.first, first >> 4 == 4 { start = Int(first & 0x0F) * 4 }
-        guard bytes.count >= start + 8, bytes[start] == 0, bytes[start + 1] == 0 else { return nil }
+        if !isIPv6, let first = bytes.first, first >> 4 == 4 { start = Int(first & 0x0F) * 4 }
+        guard bytes.count >= start + 8, bytes[start] == (isIPv6 ? 129 : 0), bytes[start + 1] == 0 else { return nil }
         let number = { (place: Int) in UInt16(bytes[start + place]) << 8 | UInt16(bytes[start + place + 1]) }
         return number(4) == identifier ? number(6) : nil
     }
