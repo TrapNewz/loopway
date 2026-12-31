@@ -86,8 +86,9 @@ struct LocationPage: View {
             StateCard(icon: icon, isGood: isNear, title: Sentences.whereabouts(model), text: text) { trailing }
                 .animation(Motion.color, value: model.whereabouts)
             action
-            if model.isAllowedOnce {
-                Note(t("location.once"))
+            // Not while iOS is still asking: nobody has chosen anything yet.
+            if model.isAllowedOnce, !model.isRefreshing {
+                Note(t("location.once") + (isNear ? " " + t("location.once.place") : ""))
                 Button(t("place.denied")) { openURL.settings() }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("location.once")
             }
         }
@@ -148,7 +149,8 @@ extension Sentences {
     static func whereabouts(_ model: AppModel) -> String {
         switch model.whereabouts {
         case .off: t("place.off")
-        case .unasked: t("place.unasked")
+        // iOS forgot "Allow Once", and the place from then doesn't count anymore.
+        case .unasked: t(model.isAllowedOnce ? "place.unknown" : "place.unasked")
         case .searching: t("place.searching")
         case .near(let city, _): t("place.near", Names.city(city))
         // None of the servers says where it is, so there is no nearest.

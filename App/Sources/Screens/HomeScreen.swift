@@ -103,6 +103,7 @@ struct HomeScreen: View {
             Button(action: openDNS) {
                 VStack(spacing: 6) {
                     Text(t("home.dns", Sentences.dns(model))).font(.title1).foregroundStyle(ink).contentTransition(.opacity)
+                    if model.phase == .waiting { Text(t("home.waiting.text")).font(.label1).foregroundStyle(quiet).transition(.opacity) }
                     // Whoever sees "Connected" may take it for a VPN otherwise.
                     Text(t("home.dns.text")).font(.label1).foregroundStyle(quiet).lineSpacing(2)
                 }

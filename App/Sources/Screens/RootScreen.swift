@@ -193,6 +193,9 @@ private struct BottomBar: View {
                             }
                         Text(t("tab.\(one.rawValue)"))
                             .font(.small)
+                            // Four of them, with large text on a small iPhone: never a word in two lines.
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(tab == one ? palette[.onSurface] : palette[.onSurfaceVariant])
                     }
                     .frame(maxWidth: .infinity)

@@ -14,12 +14,13 @@ struct WelcomeScreen: View {
 
     var body: some View {
         GeometryReader { area in
+            let isSmall = isTight(area.size)
             ScrollView {
                 VStack(spacing: 0) {
                     NameMark().padding(.top, 20)
-                    Spacer(minLength: 24)
+                    Spacer(minLength: isSmall ? 16 : 24)
                     picture(area.size)
-                    Spacer(minLength: 28)
+                    Spacer(minLength: isSmall ? 18 : 28)
                     VStack(spacing: 14) {
                         Text(t("welcome.\(name).title")).font(.headline1).accessibilityAddTraits(.isHeader)
                             .accessibilityLabel("\(t("welcome.step", step.rawValue + 1)). \(t("welcome.\(name).title"))")
@@ -31,7 +32,7 @@ struct WelcomeScreen: View {
                     if step == .bring, let result = model.result {
                         ResultCard(report: Report(result, model)).id(model.told).padding(.top, 20).transition(.opacity)
                     }
-                    Spacer(minLength: 28)
+                    Spacer(minLength: isSmall ? 18 : 28)
                     buttons
                     steps.padding(.top, 8)
                 }
@@ -87,7 +88,7 @@ struct WelcomeScreen: View {
         case .loopback: return t("welcome.connect.loopback")
         }
         // Said before iOS asks, so that the question doesn't come out of nowhere.
-        let asks = model.usesLocation && model.whereabouts == .unasked
+        let asks = model.usesLocation && model.whereabouts == .unasked && !model.isAllowedOnce
         return t("welcome.connect.text") + (asks ? " " + t("welcome.connect.location") : "")
     }
 
@@ -99,9 +100,13 @@ struct WelcomeScreen: View {
         }
     }
 
+    /// The first step has four buttons. On a small iPhone the last ones would be out of sight, and
+    /// nothing would say that there are more.
+    private func isTight(_ area: CGSize) -> Bool { step == .bring && area.height - insets.top - insets.bottom < 700 }
+
     /// One shape through all steps. It ends as the connect button.
     @ViewBuilder private func picture(_ area: CGSize) -> some View {
-        let size = min(area.width * 0.52, area.height * 0.28, 240)
+        let size = isTight(area) ? 96 : min(area.width * 0.52, area.height * 0.28, 240)
         if step == .connect {
             ConnectButton().frame(width: size, height: size).transition(.opacity)
         } else {

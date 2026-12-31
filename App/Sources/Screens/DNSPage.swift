@@ -206,7 +206,8 @@ private struct DNSServers: View {
         }
         if isEncrypted {
             DNSWays()
-            Note(t("dns.siri"))
+            // Without a VPN iOS isn't told how lookups travel: Loopway encrypts them itself.
+            if model.settings.mode.hasVPN { Note(t("dns.siri")) }
         }
     }
 

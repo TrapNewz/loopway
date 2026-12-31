@@ -28,6 +28,8 @@ struct ServersScreen: View {
                     if model.imported == nil {
                         empty
                     } else {
+                        // Whoever picks a city here may think that the internet goes through it.
+                        if !model.settings.mode.hasVPN { Note(t("import.mode", t("mode.\(model.settings.mode.rawValue)"))).padding(.top, 6) }
                         searchField.padding(.top, 12)
                         if words.isEmpty {
                             chips.padding(.top, 10)

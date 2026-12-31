@@ -20,7 +20,7 @@ struct FilesPage: View {
         VStack(alignment: .leading, spacing: 3) {
             Heading(words: t("files.delete"))
             Note(t("files.delete.note"))
-            AskedTwice(words: t("files.delete"), question: t("files.delete.sure"), yes: t("files.delete.yes")) {
+            AskedTwice(words: t("files.delete"), question: t(model.imported == nil ? "files.delete.sure.empty" : "files.delete.sure"), yes: t("files.delete.yes")) {
                 await model.deleteAll()
                 if model.trouble == nil { stage.close() }
             }
@@ -60,7 +60,8 @@ struct Report {
             self.init(left.isEmpty ? .good : .partly, title: servers == 1 ? t("import.one") : t("import.done", servers))
             var more: [String] = []
             if let other { more.append(t("import.other", t("kind.\(other.rawValue).title"))) }
-            if loopback { more.append(t("import.loopback")) }
+            // With the loopback alone it was on anyway, and Home has no switch for it.
+            if loopback, model.settings.mode.way != .loopback { more.append(t("import.loopback")) }
             if !model.settings.mode.hasVPN { more.append(t("import.mode", t("mode.\(model.settings.mode.rawValue)"))) }
             fill(left, more)
         case .unreadable: self.init(.bad, title: t("import.unreadable"), text: t("import.unreadable.text"))

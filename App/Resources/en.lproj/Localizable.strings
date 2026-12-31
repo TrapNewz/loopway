@@ -36,7 +36,8 @@
 "place.found" = "Location found";
 "place.off" = "Using your time zone";
 "place.unasked" = "Location not asked yet";
-"place.searching" = "Looking for near servers";
+"place.unknown" = "Location not known";
+"place.searching" = "Looking for nearby servers";
 "place.failed" = "Location not found right now";
 "place.notAllowed" = "Location isn’t allowed";
 "place.ask" = "Use my location";
@@ -92,7 +93,7 @@
 "import.left" = "Left out:";
 "import.partly" = "Some things were left out. “Your files” in Settings says what.";
 "import.other" = "It was of another kind (%@), which is fine too.";
-"import.mode" = "Loopway is set to “%@”. To use the servers, choose VPN under Connection in Settings.";
+"import.mode" = "Loopway is set to “%@”. To use servers, choose VPN under Connection in Settings.";
 "import.loopback" = "The file uses the loopback, so it is on. You can turn it off on Home.";
 "import.unreadable" = "This file couldn’t be opened";
 "import.unreadable.text" = "Save it in the Files app first, then try again.";
@@ -194,7 +195,7 @@
 
 "mode.vpnAndLoopback" = "VPN and loopback";
 "way.vpn" = "VPN";
-"way.vpn.text" = "All your traffic goes through a server from your VPN file.";
+"way.vpn.text" = "Your traffic goes through a server from your VPN file.";
 "way.dns" = "DNS only";
 "way.dns.text" = "Only the names of websites are looked up at the DNS you choose. It needs no VPN file. Your IP address isn’t hidden, and no VPN encrypts your traffic.";
 "way.loopback" = "Loopback only";
@@ -212,7 +213,8 @@
 "location.searching" = "This takes a few seconds.";
 "location.failed" = "Loopway goes on with what it knew before.";
 "location.zone" = "Your time zone decides which servers are near.";
-"location.once" = "You chose “Allow Once”. Your iPhone forgets that when you leave Loopway, so it asks again each time you tap the arrow. Choose “While Using the App” in Settings, and it stops asking. Until then, Loopway goes on with the last place it found.";
+"location.once" = "You chose “Allow Once”. Your iPhone forgets that when you leave Loopway, so it asks again each time you tap the arrow. Choose “While Using the App” in Settings, and it stops asking.";
+"location.once.place" = "Until then, Loopway goes on with the last place it found.";
 "location.vpn" = "A VPN changes your internet address, not the location of your iPhone. Apps you allowed to see it still do.";
 
 "blocking.ads" = "Ads";
@@ -367,7 +369,7 @@
 "protection.on" = "Blocks traffic without VPN";
 "protection.off" = "Normal";
 "protection.without" = "Only with the VPN";
-"protection.vpn" = "These settings count when the VPN is on.";
+"protection.vpn" = "These settings only count with the VPN.";
 "protection.block" = "Block traffic when the VPN drops";
 "protection.block.text" = "While Loopway is on, iOS lets nothing out except through the VPN.";
 "protection.block.note" = "iOS still makes exceptions, for example for calls and for signing in to a hotel’s Wi-Fi. Turn this off before you update Loopway, or your iPhone may have no internet until you restart it.";
@@ -415,6 +417,7 @@
 "files.delete" = "Delete everything";
 "files.delete.note" = "Your keys, the servers, all settings and the VPN in the iPhone’s settings. Do this before you delete the app, because iOS can keep keys of deleted apps.";
 "files.delete.sure" = "Delete everything? You need your VPN file again afterwards.";
+"files.delete.sure.empty" = "Delete everything? This can’t be undone.";
 "files.delete.yes" = "Yes, delete everything";
 
 "log.text" = "What Loopway does right now";
@@ -424,7 +427,7 @@
 
 "about.version" = "Version %@";
 "about.text" = "A VPN and a loopback in one, because iOS runs only one at a time. Free and open source. No ads, no tracking, no server of its own.";
-"about.provider" = "Loopway isn’t made by or connected to any VPN provider. You need your own subscription with one.";
+"about.provider" = "Loopway isn’t made by or connected to any VPN provider. For a VPN you need your own file.";
 "about.source" = "Source code";
 "about.privacy" = "Privacy";
 "about.licences" = "Licences";

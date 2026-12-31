@@ -78,7 +78,8 @@ private struct SettingsHeader: View {
         let settings = model.settings
         switch page {
         case .mode: return t("mode.\(settings.mode.rawValue)")
-        case .location: return Sentences.whereabouts(model)
+        // Without a VPN there is no server to look for.
+        case .location: return settings.mode.hasVPN ? Sentences.whereabouts(model) : t("protection.without")
         case .dns: return dns
         case .nextdns:
             guard model.nextDNS.hasKey else { return t("nextdns.none") }
