@@ -1,0 +1,32 @@
+# Decisions
+
+What was open, what was chosen, and why.
+
+| Question | Choice | Why |
+|---|---|---|
+| Which WireGuardKit? | The original at its last commit, copied into this repository, with a new bridge and the newest wireguard-go | Forks were looked at in December 2026. Mullvad's is maintained but made for its own app, with multihop and post-quantum parts. Amnezia's brings Xray and about 50 more dependencies. The Swift part of the original still works; what gets old is wireguard-go, and that is a normal pinned dependency here. |
+| Which Go? | Exactly 1.27.5 | WireGuard's patch for Go's clock has to fit. `Tunnel/build.sh` stops if it doesn't apply or the version is another. |
+| Which Xcode? | 27, with iOS 26 as the oldest system | GitHub's `xcode-27` Macs. |
+| How to measure? | Ping, then TCP to port 443 | Mullvad's servers answer both. Checked on 31 December 2026 from a Mac at GitHub with the app's own code (`tools/probe.sh`): 5 of 5 servers, the same times as the system's `ping`. A handshake would need the key and could disturb the running tunnel. |
+| Where is the user? | Time zone | Needs no permission. It only decides which cities are measured. |
+| Address of the phone in *loopback only* | `10.7.0.0/32` | What other loopback apps use, as far as is known. With `/32` nothing else in `10.7.0.x` is touched. |
+| Address of the phone with VPN | Only Mullvad's | The swap works with any address. A second one could end up as the sender of normal traffic, which Mullvad would drop. |
+| Packets from the VPN that claim to be `10.7.0.1` | Dropped | Wasn't asked for, but a server could otherwise reach services that trust the loopback. |
+| Keepalive | Every 25 seconds | Keeps the way back open in routers, so that notifications arrive. Costs a little battery. |
+| "Chosen networks" for connecting by itself | Typed names; there Loopway doesn't start, but isn't stopped either | Reading the name of the current Wi-Fi needs the location permission. |
+| Turning it off by hand | Also pauses connecting by itself until the next connect | Otherwise iOS would turn it on again at once. |
+| Deleting everything | Starts the extension for a moment if it isn't running | Only the extension can reach its own Keychain. |
+| A single server that is down | Its neighbours in the same city | Closest to what was chosen. The app says so. |
+| Files whose name isn't Mullvad's | Refused with an explanation | City and country come from the name. |
+| Zip and deflate | Written here | iOS can't read zips by itself, and a hostile file shouldn't meet a big library. About 250 lines, tested with broken files. |
+| File picker | Apple's `UIDocumentPickerViewController`, asked for a copy | SwiftUI's own one opens files where they lie. Apps that were signed again often may not do that, and then nothing happens. The copy is deleted once it was read. |
+| When the VPN part doesn't start | Show what iOS said, and write into the live log how the app was signed | Signing is the most likely reason, and only the phone knows. |
+| How app and extension talk | A port on 127.0.0.1, encrypted; iOS's own way only as a second choice | iOS's way depends on the signature, and Loopway is mostly signed again by others. |
+| New sockets and a new configuration | Never at the same time, and shorter queues than wireguard-go's own on iOS | Both could make wireguard-go wait for itself forever. Shown with tests on 31 December 2026. |
+| Names of other companies | Not in the app | The owner's wish. Documents name them where it matters, as in `PRIVACY.md`. |
+| Colours | Worked out with Google's library at development time | The app needs no colour library. Contrast is checked by the same script. |
+| Font | Google Sans Flex (OFL), as in PinchyPlay | Fits Material. |
+| Haptics, motion | One set of springs in `Motion` | Same feeling everywhere. With Reduce Motion things fade. |
+| Demo tunnel | Only in simulator builds | The real app can never pretend to be connected. |
+| Contributions | GPL-3.0, plus permission for the owner to use other terms | Keeps the App Store possible. |
+| Releases | One per version, `feather.json` keeps all of them | Feather can offer older ones too. |

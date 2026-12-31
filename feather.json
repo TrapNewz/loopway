@@ -1,0 +1,33 @@
+{
+  "name": "Loopway",
+  "identifier": "com.trapnewz.loopway.source",
+  "subtitle": "Loopway for iPhone",
+  "iconURL": "https://raw.githubusercontent.com/TrapNewz/Loopway/main/App/Assets.xcassets/AppIcon.appiconset/light.png",
+  "website": "https://github.com/TrapNewz/Loopway",
+  "tintColor": "#1B6871",
+  "apps": [
+    {
+      "name": "Loopway",
+      "bundleIdentifier": "com.trapnewz.loopway",
+      "developerName": "TrapNewz",
+      "subtitle": "VPN and sideloading loopback in one",
+      "localizedDescription": "A VPN that finds the quickest server by itself, with the WireGuard files of your own provider, and the loopback that sideloading tools need, in one connection. Free and open source, no ads, no tracking. The certificate needs Network Extensions. Not made by or connected to any VPN provider.",
+      "iconURL": "https://raw.githubusercontent.com/TrapNewz/Loopway/main/App/Assets.xcassets/AppIcon.appiconset/light.png",
+      "tintColor": "#1B6871",
+      "category": "utilities",
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/home-light.png",
+        "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/servers-light.png",
+        "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/city-dark.png"
+      ],
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.networking.networkextension"
+        ],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
