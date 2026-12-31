@@ -206,6 +206,17 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         #expect(play([a, b, a, b, a, b, a, b]) == [:])
     }
 
+    @Test func onlyOneChangeIsEarly() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var rule = SwitchRule()
+        #expect(!rule.isEarly(at: now))
+        rule.connected(at: now)
+        #expect(rule.isEarly(at: now) && rule.isEarly(at: now + 179) && !rule.isEarly(at: now + 180) && !rule.isEarly(at: now - 1))
+        // One change is enough. After that every city gets its time.
+        rule.switched(at: now + 20)
+        #expect(!rule.isEarly(at: now + 20))
+    }
+
     @Test func noisyNumbersDoNotMoveIt() {
         // Two cities that are really the same, with a lot of noise on both.
         var dice = Dice(state: 42)

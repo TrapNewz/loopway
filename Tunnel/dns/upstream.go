@@ -33,7 +33,12 @@ const (
 	// first try is short, and the second one starts with a new connection.
 	firstTry   = 2500 * time.Millisecond
 	perAddress = 1500 * time.Millisecond
-	mostBytes  = 65535
+	// How long a connection may wait for the next question.
+	idleTime  = time.Minute
+	mostBytes = 65535
+	// Over TLS each question that goes on at the same time has a connection of its own. A page
+	// with a hundred sites must not open a hundred: iOS counts files and memory.
+	mostStreams = 16
 )
 
 var errBadAnswer = errors.New("not an answer to this question")
@@ -95,15 +100,19 @@ func Parse(text string) (Config, error) {
 type asker struct {
 	config Config
 	// The address that answered last goes first.
-	good    atomic.Int32
+	good atomic.Int32
+	// Somebody took a connection, and somebody even answered a question.
+	hasReached, hasAnswered atomic.Bool
+
 	client  *http.Client
 	carrier *http.Transport
 	idle    chan net.Conn
+	streams chan struct{}
 	closed  atomic.Bool
 }
 
 func newAsker(config Config) *asker {
-	a := &asker{config: config, idle: make(chan net.Conn, 4)}
+	a := &asker{config: config, idle: make(chan net.Conn, 4), streams: make(chan struct{}, mostStreams)}
 	if config.Kind == "https" {
 		a.carrier = &http.Transport{
 			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
@@ -117,7 +126,7 @@ func newAsker(config Config) *asker {
 			ForceAttemptHTTP2:   true,
 			MaxConnsPerHost:     4,
 			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     time.Minute,
+			IdleConnTimeout:     idleTime,
 			TLSHandshakeTimeout: patience,
 			// A question has no body worth it, and an answer isn't text.
 			DisableCompression: true,
@@ -174,19 +183,47 @@ func (a *asker) each(ctx context.Context, work func(context.Context, netip.Addr)
 			a.good.Store(int32(place))
 			return nil
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if isOver(ctx) {
+			// The next try goes on here, or it would never get to the last ones.
+			a.good.CompareAndSwap(int32(first), int32(place))
+			return last
 		}
 	}
 	return last
 }
 
+// isOver also says so when a connection noticed the end of the time a moment before `ctx` did.
+func isOver(ctx context.Context) bool {
+	end, ok := ctx.Deadline()
+	return ctx.Err() != nil || ok && !time.Now().Before(end)
+}
+
 func (a *asker) dial(ctx context.Context, network, port string) (conn net.Conn, err error) {
+	// The HTTP client goes on after the question was given up, for up to a minute and more.
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
 	err = a.each(ctx, func(ctx context.Context, address netip.Addr) (err error) {
 		conn, err = new(net.Dialer).DialContext(ctx, network, net.JoinHostPort(address.String(), port))
 		return err
 	})
+	if err == nil {
+		a.hasReached.Store(true)
+	}
 	return conn, err
+}
+
+// mayBeDead says whether it's worth it to begin again soon. A connection that is only being made
+// is slow, not dead, and in a slow network one that always began again would never be there.
+func (a *asker) mayBeDead() bool { return a.config.Kind == "plain" || a.hasAnswered.Load() }
+
+// next is the address to begin with after this one was given up.
+func (a *asker) next() int {
+	place := int(a.good.Load())
+	// It takes connections, but nobody there answers. The others may.
+	if a.hasReached.Load() && !a.hasAnswered.Load() {
+		place++
+	}
+	return place
 }
 
 func (a *asker) port(usual int) string {
@@ -196,15 +233,19 @@ func (a *asker) port(usual int) string {
 	return fmt.Sprint(usual)
 }
 
-func (a *asker) ask(ctx context.Context, query []byte) ([]byte, error) {
+func (a *asker) ask(ctx context.Context, query []byte) (answer []byte, err error) {
 	switch a.config.Kind {
 	case "https":
-		return a.https(ctx, query)
+		answer, err = a.https(ctx, query)
 	case "tls":
-		return a.tlsStream(ctx, query)
+		answer, err = a.tlsStream(ctx, query)
 	default:
-		return a.plain(ctx, query)
+		answer, err = a.plain(ctx, query)
 	}
+	if err == nil {
+		a.hasAnswered.Store(true)
+	}
+	return answer, err
 }
 
 func (a *asker) https(ctx context.Context, query []byte) ([]byte, error) {
@@ -242,6 +283,12 @@ func (a *asker) https(ctx context.Context, query []byte) ([]byte, error) {
 }
 
 func (a *asker) tlsStream(ctx context.Context, query []byte) ([]byte, error) {
+	select {
+	case a.streams <- struct{}{}:
+		defer func() { <-a.streams }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	var conn net.Conn
 	select {
 	case conn = <-a.idle:
@@ -338,6 +385,10 @@ func (a *asker) overUDP(ctx context.Context, address netip.Addr, query []byte) (
 		}
 		// Anyone can send something here. Only an answer to this question counts.
 		if fits(buffer[:count], query) {
+			if count == len(buffer) {
+				// The end was cut off on the way in here.
+				buffer[2] |= truncated
+			}
 			return bytes.Clone(buffer[:count]), nil
 		}
 	}
@@ -347,6 +398,8 @@ func (a *asker) overUDP(ctx context.Context, address netip.Addr, query []byte) (
 type Forwarder struct {
 	lock  sync.Mutex
 	asker *asker
+	// When the last question came, by the clock on the wall.
+	last atomic.Int64
 }
 
 // New is ready to ask.
@@ -358,15 +411,16 @@ func (f *Forwarder) current() *asker {
 	return f.asker
 }
 
-// replace gives up the connections of `old`, unless somebody else has done that already.
-func (f *Forwarder) replace(old *asker, config Config) {
+// replace gives up the connections of `old`, unless somebody else has done that already. The new
+// ones begin with the address at `place`.
+func (f *Forwarder) replace(old *asker, place int) {
 	f.lock.Lock()
 	if f.asker != old {
 		f.lock.Unlock()
 		return
 	}
-	f.asker = newAsker(config)
-	f.asker.good.Store(old.good.Load() % int32(len(config.Addresses)))
+	f.asker = newAsker(old.config)
+	f.asker.good.Store(int32(place % len(old.config.Addresses)))
 	f.lock.Unlock()
 	old.close()
 }
@@ -383,7 +437,7 @@ func (f *Forwarder) Set(config Config) {
 // Refresh is for after a change of the network. The old connections lead nowhere.
 func (f *Forwarder) Refresh() {
 	old := f.current()
-	f.replace(old, old.config)
+	f.replace(old, int(old.good.Load()))
 }
 
 // Close lets go of all connections.
@@ -401,20 +455,29 @@ func (f *Forwarder) Ask(ctx context.Context, query []byte) []byte {
 	if strings.EqualFold(name, "_dns.resolver.arpa") {
 		return reply(query, noError)
 	}
+	// The clock that Go counts idle time with stands still while the phone sleeps. Nobody would
+	// notice that a connection is hours old, and the first lookups would wait for it.
+	now := time.Now().UnixNano()
+	if pause := now - f.last.Swap(now); pause > int64(idleTime) {
+		f.Refresh()
+	}
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
-	for _, limit := range []time.Duration{firstTry, patience} {
-		asker := f.current()
+	for range 2 {
+		asker, limit := f.current(), patience
+		if asker.mayBeDead() {
+			limit = firstTry
+		}
 		short, stop := context.WithTimeout(ctx, limit)
 		answer, err := asker.ask(short, query)
 		stop()
 		if err == nil {
 			return answer
 		}
-		if ctx.Err() != nil {
+		f.replace(asker, asker.next())
+		if isOver(ctx) {
 			break
 		}
-		f.replace(asker, asker.config)
 	}
 	return reply(query, serverFailed)
 }

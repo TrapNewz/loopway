@@ -455,3 +455,85 @@ func TestDNSAlone(t *testing.T) {
 		t.Error("it still runs")
 	}
 }
+
+// Everything that Swift can call, all at once, while the phone asks and the loopback turns packets
+// around. Then the end, also when the interface broke before it.
+func TestDNSAloneNeverLocksUp(t *testing.T) {
+	server, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
+	if err != nil {
+		t.Skip("this needs port 53")
+	}
+	defer server.Close()
+	go func() {
+		buffer := make([]byte, 1500)
+		for {
+			count, from, err := server.ReadFromUDP(buffer)
+			if err != nil {
+				return
+			}
+			// One in four gets lost.
+			if buffer[1]%4 != 0 {
+				buffer[2] |= 0x80
+				server.WriteToUDP(buffer[:count], from)
+			}
+		}
+	}()
+	query := []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1}
+	question := append([]byte{0x45, 0, 0, byte(28 + len(query)), 0, 0, 0, 0, 64, 17, 0, 0, 10, 7, 0, 0, 10, 7, 0, 53, 16, 0, 0, 53, 0, byte(8 + len(query)), 0, 0}, query...)
+	loop := tuntest.Ping(netip.MustParseAddr("10.7.0.1"), netip.MustParseAddr("10.7.0.0"))
+	before := runtime.NumGoroutine()
+	for round := range 10 {
+		phone := newMadeUp()
+		tunnel, err := alone(phone, true, "kind=plain\naddress=127.0.0.1", (&notes{}).logger())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		var group sync.WaitGroup
+		for part, work := range []func(int){
+			func(i int) {
+				packet := question
+				if i%3 == 0 {
+					packet = loop
+				} else {
+					packet = append([]byte(nil), question...)
+					packet[28], packet[29] = byte(i>>8), byte(i)
+				}
+				select {
+				case phone.in <- packet:
+				case <-stop:
+				}
+			},
+			func(int) { tunnel.ask("kind=plain\naddress=127.0.0.1"); time.Sleep(time.Millisecond) },
+			func(int) { tunnel.names.Refresh(); time.Sleep(time.Millisecond) },
+			func(i int) { tunnel.loop.SetOn(i%2 == 0); tunnel.statistics(); time.Sleep(time.Millisecond) },
+		} {
+			group.Go(func() {
+				for i := part; ; i++ {
+					select {
+					case <-stop:
+						return
+					default:
+						work(i)
+					}
+				}
+			})
+		}
+		time.Sleep(100 * time.Millisecond)
+		if round%2 == 1 {
+			close(phone.broken)
+		}
+		inTime(t, "the end", 5*time.Second, tunnel.close)
+		arrived := phone.arrived.Load()
+		if arrived == 0 {
+			t.Error("nothing arrived")
+		}
+		time.Sleep(20 * time.Millisecond)
+		if phone.arrived.Load() != arrived {
+			t.Error("something was sent after the end")
+		}
+		close(stop)
+		group.Wait()
+	}
+	eventually(t, "something is left running", func() bool { return runtime.NumGoroutine() <= before+2 })
+}
