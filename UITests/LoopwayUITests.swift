@@ -1,0 +1,132 @@
+import XCTest
+
+/// Taps through the app with the pretend tunnel.
+@MainActor
+final class LoopwayUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws { continueAfterFailure = false }
+
+    private func launch(_ arguments: String...) {
+        app = XCUIApplication()
+        app.launchArguments = ["-language", "en"] + arguments
+        app.launch()
+    }
+
+    private func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+
+    private func waitFor(headline: String, file: StaticString = #filePath, line: UInt = #line) {
+        let text = app.staticTexts["headline"]
+        let isThere = expectation(for: NSPredicate(format: "label == %@", headline), evaluatedWith: text)
+        XCTAssertEqual(XCTWaiter.wait(for: [isThere], timeout: 20), .completed, "says \(text.exists ? text.label : "nothing")", file: file, line: line)
+    }
+
+    private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let one = button(id)
+        XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing", file: file, line: line)
+        for _ in 0..<5 where !one.isHittable { app.swipeUp(velocity: .slow) }
+        one.tap()
+    }
+
+    func testFirstLaunch() {
+        launch("-state", "welcome")
+        tap("how")
+        app.swipeDown(velocity: .fast)
+        tap("import")
+        tap("allow")
+        tap("connect")
+        XCTAssertTrue(button("tab.home").waitForExistence(timeout: 20))
+        waitFor(headline: "Connected")
+    }
+
+    func testOnlyTheLoopback() {
+        launch("-state", "welcome")
+        tap("justLoopback")
+        tap("allow")
+        tap("later")
+        waitFor(headline: "Not connected")
+        tap("connect")
+        waitFor(headline: "Connected")
+    }
+
+    func testConnectChooseAndDisconnect() {
+        launch("-state", "off")
+        waitFor(headline: "Not connected")
+        tap("connect")
+        waitFor(headline: "Connected")
+        XCTAssertTrue(button("place").label.contains("Los Angeles"), button("place").label)
+        tap("tab.servers")
+        tap("country:ca")
+        tap("tab.home")
+        waitFor(headline: "Connected")
+        XCTAssertTrue(button("place").label.contains("Vancouver"), button("place").label)
+        tap("tab.servers")
+        tap("city:us-sjc")
+        tap("choose")
+        tap("close")
+        tap("tab.home")
+        waitFor(headline: "Connected")
+        XCTAssertTrue(button("place").label.contains("San Jose"), button("place").label)
+        app.switches["loopback"].firstMatch.tap()
+        waitFor(headline: "Connected")
+        tap("connect")
+        waitFor(headline: "Not connected")
+    }
+
+    func testPagesCanBeInterrupted() {
+        launch("-state", "off", "-tab", "settings")
+        for page in ["mode", "blocking", "auto", "protection", "look", "files", "log", "about"] {
+            tap("settings.\(page)")
+            tap("close")
+        }
+        // Pull a page down with a finger, and open it again before it is gone.
+        for _ in 0..<3 {
+            tap("settings.mode")
+            XCTAssertTrue(button("close").waitForExistence(timeout: 5))
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1))
+            top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
+        }
+        XCTAssertTrue(button("settings.mode").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("settings.mode").isHittable)
+    }
+
+    func testSearchFindsBothLanguages() {
+        launch("-state", "off", "-tab", "servers", "-search", "Londres")
+        XCTAssertTrue(button("city:gb-lon").waitForExistence(timeout: 10))
+    }
+
+    func testDeleteEverything() {
+        launch("-state", "connected", "-tab", "settings", "-page", "files")
+        tap("Delete everything")
+        tap("Yes, delete everything")
+        XCTAssertTrue(button("import").waitForExistence(timeout: 10))
+        XCTAssertTrue(button("justLoopback").waitForExistence(timeout: 10))
+    }
+
+    /// Apple's own check for names, contrast, sizes and cut off text.
+    func testAccessibility() throws {
+        continueAfterFailure = true
+        let screens: [[String]] = [
+            ["-state", "welcome"], ["-state", "off"], ["-state", "connected"], ["-state", "connected", "-tab", "servers"],
+            ["-state", "connected", "-tab", "servers", "-page", "city:us-lax"], ["-state", "off", "-tab", "settings"],
+            ["-state", "off", "-tab", "settings", "-page", "mode"], ["-state", "off", "-tab", "settings", "-page", "protection"],
+            ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "noEntitlement"],
+        ]
+        for mode in ["light", "dark"] {
+            for screen in screens {
+                app = XCUIApplication()
+                app.launchArguments = ["-language", "en", "-mode", mode] + screen
+                app.launch()
+                _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
+                Thread.sleep(forTimeInterval: 1.5)
+                try app.performAccessibilityAudit { issue in
+                    let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
+                    print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
+                    return self.isKnown(issue)
+                }
+            }
+        }
+    }
+
+    private func isKnown(_ issue: XCUIAccessibilityAuditIssue) -> Bool { false }
+}

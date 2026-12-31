@@ -137,10 +137,37 @@ jobs:
       - name: Take pictures
         run: |
           tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
-          ./tools/pictures.sh build/app/Loopway.app build/pictures ${{ matrix.mode }}
+          ./tools/pictures.sh build/app/Debug-iphonesimulator/Loopway.app build/pictures ${{ matrix.mode }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: pictures-${{ matrix.mode }}
           path: build/pictures
+          if-no-files-found: ignore
+
+  taps:
+    name: Taps and accessibility
+    needs: app
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the newest finished Xcode
+        run: ./tools/xcode.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Loopway-simulator.tar.gz
+          path: build/app
+          skip-decompress: true
+      - name: Tap through the app
+        run: |
+          tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
+          ./tools/taps.sh build/app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: taps
+          path: build/taps.xcresult
           if-no-files-found: ignore

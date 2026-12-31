@@ -43,10 +43,10 @@ struct MorphShape: Shape {
 /// The mark of the app: a way that makes one loop and goes on. Traffic that comes back.
 struct LoopMark: Shape {
     func path(in rect: CGRect) -> Path {
-        // A point on a wheel that is wider than its road. tools/icon.py draws the same.
+        // A point on the rim of a wheel, below its road. tools/icon.py draws the same.
         let points = (0...120).map { step -> CGPoint in
-            let t = -Double.pi * 1.18 + Double(step) / 120 * 2 * .pi * 1.18
-            return CGPoint(x: 0.52 * t + 1.25 * sin(t), y: -1.25 * cos(t))
+            let t = (Double(step) / 60 - 1) * .pi
+            return CGPoint(x: 0.6 * t - 1.5 * sin(t), y: -1.14 * cos(t))
         }
         let (left, right) = (points.map(\.x).min()!, points.map(\.x).max()!)
         let (top, bottom) = (points.map(\.y).min()!, points.map(\.y).max()!)

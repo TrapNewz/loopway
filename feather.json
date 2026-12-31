@@ -1,0 +1,33 @@
+{
+  "name": "Loopway",
+  "identifier": "com.trapnewz.loopway.source",
+  "subtitle": "Loopway for iPhone",
+  "iconURL": "https://raw.githubusercontent.com/TrapNewz/Loopway/main/App/Assets.xcassets/AppIcon.appiconset/light.png",
+  "website": "https://github.com/TrapNewz/Loopway",
+  "tintColor": "#1B6871",
+  "apps": [
+    {
+      "name": "Loopway",
+      "bundleIdentifier": "com.trapnewz.loopway",
+      "developerName": "TrapNewz",
+      "subtitle": "Mullvad VPN and sideloading loopback in one",
+      "localizedDescription": "A VPN for your own Mullvad subscription that finds the quickest server by itself, and the loopback that BariStore and SideStore need, in one connection. Free and open source, no ads, no tracking. The certificate needs Network Extensions. Not made by or connected to Mullvad.",
+      "iconURL": "https://raw.githubusercontent.com/TrapNewz/Loopway/main/App/Assets.xcassets/AppIcon.appiconset/light.png",
+      "tintColor": "#1B6871",
+      "category": "utilities",
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/home-light.png",
+        "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/servers-light.png",
+        "https://raw.githubusercontent.com/TrapNewz/Loopway/main/docs/pictures/city-dark.png"
+      ],
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.networking.networkextension"
+        ],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

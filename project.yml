@@ -95,8 +95,22 @@ targets:
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/build/tunnel/iphoneos
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/build/tunnel/iphonesimulator
 
+  LoopwayUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Loopway
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.trapnewz.loopway.uitests
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   Loopway:
     build:
       targets:
         Loopway: all
+        LoopwayUITests: [test]
+    test:
+      targets: [LoopwayUITests]

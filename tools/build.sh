@@ -4,9 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-build() { # folder, configuration, sdk, destination
+build() { # folder, configuration, sdk, destination, what to do
   xcodebuild -project Loopway.xcodeproj -scheme Loopway -configuration "$2" -sdk "$3" -destination "$4" \
-    -derivedDataPath "build/$1" -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO build > "build/$1.log" 2>&1 || {
+    -derivedDataPath "build/$1" -skipPackagePluginValidation -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGNING_ALLOWED=NO "${5:-build}" > "build/$1.log" 2>&1 || {
     grep -E 'error:|fatal|Undefined|ld: ' -A 4 "build/$1.log" | head -120 || true
     tail -25 "build/$1.log"
     exit 1
@@ -16,8 +16,9 @@ build() { # folder, configuration, sdk, destination
 
 case $1 in
   simulator)
-    build sim Debug iphonesimulator 'generic/platform=iOS Simulator'
-    tar -czf build/Loopway-simulator.tar.gz -C build/sim/Build/Products/Debug-iphonesimulator Loopway.app
+    build sim Debug iphonesimulator 'generic/platform=iOS Simulator' build-for-testing
+    # The app, and the tests with their list, for the Macs that try it.
+    (cd build/sim/Build/Products && tar -czf ../../../Loopway-simulator.tar.gz Debug-iphonesimulator/Loopway.app Debug-iphonesimulator/LoopwayUITests-Runner.app ./*.xctestrun)
     ls -lh build/Loopway-simulator.tar.gz
     ;;
   phone)

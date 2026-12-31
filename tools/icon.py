@@ -13,8 +13,8 @@ SIZE, BIG = 1024, 3072
 def loop(width, middle):
     points = []
     for step in range(1201):
-        t = -math.pi * 1.18 + step / 1200 * 2 * math.pi * 1.18
-        points.append((0.52 * t + 1.25 * math.sin(t), -1.25 * math.cos(t)))
+        t = (step / 600 - 1) * math.pi
+        points.append((0.6 * t - 1.5 * math.sin(t), -1.14 * math.cos(t)))
     left, right = min(x for x, _ in points), max(x for x, _ in points)
     top, bottom = min(y for _, y in points), max(y for _, y in points)
     scale = width / (right - left)
@@ -37,7 +37,7 @@ def icon(ground, shape, line):
     picture = column.resize((BIG, BIG))
     draw = ImageDraw.Draw(picture)
     draw.polygon(scallop(BIG * 0.385, 0.04, 9, BIG / 2), fill=shape)
-    points, thick = loop(BIG * 0.43, BIG / 2), BIG * 0.062
+    points, thick = loop(BIG * 0.47, BIG / 2), BIG * 0.056
     for x, y in points:
         draw.ellipse((x - thick / 2, y - thick / 2, x + thick / 2, y + thick / 2), fill=line)
     return picture.resize((SIZE, SIZE), Image.LANCZOS)

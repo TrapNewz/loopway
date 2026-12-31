@@ -45,7 +45,7 @@ public struct TunnelSetup {
     }
 }
 
-public struct TunnelStatistics {
+public struct TunnelStatistics: Sendable {
     public var received: Int64
     public var sent: Int64
     /// Seconds since 1970, 0 for none yet.
