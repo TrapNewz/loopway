@@ -470,9 +470,11 @@ actor Engine {
         {
         case .waiting: break
         case .healthy:
+            // WireGuard was started again, for example after airplane mode, and nobody answered it yet.
+            if phase == .connected, statistics.handshake == 0 { phase = .connecting }
             if phase != .connected, isOnline, statistics.handshake > 0 {
                 phase = .connected
-                since = now
+                since = since ?? now
                 unanswered = 0
                 silent[current.server.host] = nil
                 log.add("Connected to \(current.server.id)")
