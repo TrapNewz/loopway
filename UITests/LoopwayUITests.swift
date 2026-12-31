@@ -201,10 +201,10 @@ final class LoopwayUITests: XCTestCase {
         tap("kind.openVPN")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'yet'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(button("choose.openVPN").exists)
-        tap("kind.clash")
-        waitFor(button("kind.clash"), "value == 'Open'")
+        tap("kind.configuration")
+        waitFor(button("kind.configuration"), "value == 'Open'")
         waitFor(button("kind.openVPN"), "value == 'Closed'")
-        tap("choose.clash")
+        tap("choose.configuration")
         waitFor(result, "label CONTAINS '16 servers imported'")
         for words in ["Left out", "3 vmess", "312 rules", "6 groups"] { XCTAssertTrue(result.label.contains(words), result.label) }
         // Longer than any bar stays.
@@ -309,7 +309,7 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "noEntitlement"],
             ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
-            ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "clash"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "configuration"],
             ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "later"],
             ["-state", "off", "-tab", "servers", "-servers", "mixed", "-search", "relay"], ["-state", "welcome", "-import", "damaged"], ["-state", "off", "-servers", "none"],
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],

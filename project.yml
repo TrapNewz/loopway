@@ -61,7 +61,7 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.wireguard.config.quick, public.zip-archive]
-          - CFBundleTypeName: Clash file
+          - CFBundleTypeName: Configuration file
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.yaml]

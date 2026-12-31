@@ -38,5 +38,37 @@
                 .map { NextDNS.Count(id: $0.0, name: $0.1, queries: part($0.2, board.total)) }
             return board
         }
+
+        /// Made-up lookups, newest first, a few seconds from one to the next.
+        static func lookups(_ filter: NextDNS.LogFilter, count: Int = 60, until now: Date = .now) -> [NextDNS.Lookup] {
+            (0..<count).map { lookup($0, at: now.addingTimeInterval(Double(-7 * $0 - $0 * $0 % 5))) }.filter { fits($0, filter) }
+        }
+
+        static func lookup(_ number: Int, at date: Date) -> NextDNS.Lookup {
+            let one = log[number % log.count]
+            return NextDNS.Lookup(date: date, domain: one.0, verdict: one.1, reasons: one.2.map { [$0] } ?? [], device: number % 7 == 3 ? "iPad" : "iPhone")
+        }
+
+        /// As the stream would bring it.
+        static func event(_ lookup: NextDNS.Lookup) -> Data? {
+            let status = switch lookup.verdict { case .plain: "default" case .blocked: "blocked" case .allowed: "allowed" case .rewritten: "rewritten" case .failed: "error" }
+            let row: [String: Any] = [
+                "timestamp": lookup.date.formatted(.iso8601), "domain": lookup.domain ?? "", "status": status,
+                "reasons": lookup.reasons.map { ["id": $0, "name": $0] }, "device": ["id": "AAAA1", "name": lookup.device ?? ""],
+            ]
+            return try? JSONSerialization.data(withJSONObject: row)
+        }
+
+        static func fits(_ lookup: NextDNS.Lookup, _ filter: NextDNS.LogFilter) -> Bool {
+            let words = filter.words.trimmingCharacters(in: .whitespaces).lowercased()
+            return (!filter.isBlockedOnly || lookup.verdict == .blocked) && (words.isEmpty || lookup.domain?.contains(words) == true)
+        }
+
+        private static let log: [(String, NextDNS.Lookup.Verdict, String?)] = [
+            ("www.example.com", .plain, nil), ("ads.example.net", .blocked, "NextDNS Ads & Trackers Blocklist"), ("mail.example.org", .plain, nil),
+            ("metrics.example.com", .blocked, "Native Tracking Protection"), ("cdn.video.example", .plain, nil), ("shop.example", .allowed, "Allowlist"),
+            ("a-very-long-name-that-does-not-fit-on-one-line.images.weather.example", .plain, nil), ("tracker.example.org", .blocked, "Denylist"),
+            ("nas.home.example", .rewritten, "Rewrites"), ("old.example.net", .failed, nil), ("news.example", .plain, nil),
+        ]
     }
 #endif

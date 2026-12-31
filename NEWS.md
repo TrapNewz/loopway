@@ -1,13 +1,17 @@
 # News
 
 ## 0.3.0
-More files work now, and importing is sorted by kind of file. Tested automatically with made-up files, but not yet on an iPhone.
+More files, only a DNS if you like, and NextDNS with its own place and a live log. Tested automatically, but not yet on an iPhone.
 
-- Clash files: Loopway takes their WireGuard servers and tells you what it left out.
+- Only a DNS: works without a VPN and without a file. Your IP address isn't hidden then, and Loopway says so.
+- NextDNS has its own place in the bar, with a log that shows new lookups live, what was blocked and why.
+- Configuration files (.yaml): Loopway takes their WireGuard servers, turns the loopback on if the file asks for it, and tells you what it left out.
 - WireGuard files of more providers, and of your own server at home. The names no longer matter.
-- You see every file you imported and can take out a single one.
-- OpenVPN files don't work yet, and Loopway says so.
-- Many fixes: switching to a server with another key could lock up, IPv6 could go around the VPN, filters and DNS with other files, wrong "not working" messages, and more.
+- Importing is sorted by kind of file, and you can take out a single one. OpenVPN files don't work yet.
+- Smart still takes the lowest ms, but a short network gap no longer leaves you on a slower server. The live log names both times.
+- Your location: Loopway asks once, keeps the last place longer, and explains what "Allow Once" does.
+- The first row in Settings is called Connection now.
+- Many fixes: switching to a server with another key could lock up, IPv6 could go around the VPN, wrong "not working" messages, and more.
 
 Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.
 

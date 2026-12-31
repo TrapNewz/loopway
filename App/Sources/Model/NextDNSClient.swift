@@ -5,12 +5,7 @@ import LoopwayCore
 enum NextDNSClient {
     /// Asks all of them side by side. One that fails doesn't stop the others.
     static func ask<Name: Hashable & Sendable>(_ questions: [Name: URL], key: NextDNS.Key?) async -> [Name: Result<NextDNS.Answer, NextDNS.Problem>] {
-        let quiet = URLSessionConfiguration.ephemeral
-        quiet.httpCookieStorage = nil
-        quiet.httpShouldSetCookies = false
-        quiet.urlCredentialStorage = nil
-        quiet.urlCache = nil
-        quiet.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let quiet = quietly()
         quiet.timeoutIntervalForRequest = 15
         quiet.timeoutIntervalForResource = 25
         let session = URLSession(configuration: quiet, delegate: Redirects(areAllowed: key == nil), delegateQueue: nil)
@@ -27,11 +22,57 @@ enum NextDNSClient {
         await ask([0: url], key: key)[0] ?? .failure(.offline)
     }
 
+    /// Keeps a line open and hands over what comes, until it is cancelled or the line ends. Answers
+    /// why, or nothing if it just ended: NextDNS closes each one after about an hour.
+    static func follow(
+        _ url: URL, key: NextDNS.Key, opened: @MainActor () -> Void, take: @MainActor (NextDNS.Event) -> Void
+    ) async -> NextDNS.Problem? {
+        guard isTheirs(url) else { return .other("address") }
+        let quiet = quietly()
+        // Between two lookups can be a while, at night even hours. A new line costs little.
+        quiet.timeoutIntervalForRequest = 300
+        quiet.timeoutIntervalForResource = 7200
+        let session = URLSession(configuration: quiet, delegate: Redirects(areAllowed: false), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: url)
+        request.setValue(key.text, forHTTPHeaderField: "X-Api-Key")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let status = (response as? HTTPURLResponse)?.statusCode else { return .other("answer") }
+            guard status == 200 else {
+                var data = Data()
+                for try await byte in bytes where data.count < 1 << 16 { data.append(byte) }
+                return NextDNS.refusal(NextDNS.Answer(data: data, status: status)) ?? .other("HTTP \(status)")
+            }
+            await opened()
+            var reader = NextDNS.EventReader()
+            for try await byte in bytes {
+                if let event = reader.read(byte) { await take(event) }
+            }
+            return nil
+        } catch {
+            return (error as? URLError)?.code == .timedOut ? nil : problem(error)
+        }
+    }
+
+    /// The key only ever goes to this one place.
+    private static func isTheirs(_ url: URL) -> Bool { url.scheme == "https" && url.host() == NextDNS.profilesURL.host() }
+
+    private static func quietly() -> URLSessionConfiguration {
+        let quiet = URLSessionConfiguration.ephemeral
+        quiet.httpCookieStorage = nil
+        quiet.httpShouldSetCookies = false
+        quiet.urlCredentialStorage = nil
+        quiet.urlCache = nil
+        quiet.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return quiet
+    }
+
     private static func answer(_ url: URL, _ key: NextDNS.Key?, _ session: URLSession) async -> Result<NextDNS.Answer, NextDNS.Problem> {
         var request = URLRequest(url: url)
         if let key {
-            // Only ever to this one place.
-            guard url.scheme == "https", url.host() == NextDNS.profilesURL.host() else { return .failure(.other("address")) }
+            guard isTheirs(url) else { return .failure(.other("address")) }
             request.setValue(key.text, forHTTPHeaderField: "X-Api-Key")
         } else {
             request.setValue(NextDNS.testAgent, forHTTPHeaderField: "User-Agent")

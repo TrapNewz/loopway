@@ -177,7 +177,7 @@
         }()
 
         /// From a file with other names: some with a city, some with a country, most with neither.
-        static let clash = unplaced(12, left: [
+        static let configuration = unplaced(12, left: [
             Import.Left(.servers("vmess"), count: 3), Import.Left(.servers("trojan"), count: 1), Import.Left(.rules, count: 312),
             Import.Left(.groups, count: 6),
         ])
@@ -190,16 +190,16 @@
                 return Server(
                     id: id, publicKey: key(id), host: "198.51.100.\(number % 250 + 1)", port: 51820, identity: 0, place: one.0, name: one.1, file: "home.yaml")
             }
-            return Import(identities: [Identity(key: SecretKey(base64: key("clash"))!, addresses: ["10.98.1.2/32"], dns: [])], servers: servers, left: left)
+            return Import(identities: [Identity(key: SecretKey(base64: key("configuration"))!, addresses: ["10.98.1.2/32"], dns: [])], servers: servers, left: left)
         }
 
-        /// `-servers mixed` has both files, `clash` only that one, `many` hundreds of servers without a place, `old` what
+        /// `-servers mixed` has both files, `configuration` only that one, `many` hundreds of servers without a place, `old` what
         /// was imported before files had names, `files` a file for each server, `none` nothing.
         static func servers(_ name: String?) -> Import? {
             switch name {
             case "none": return nil
-            case "clash": return clash
-            case "mixed": return clash.added(to: made)
+            case "configuration": return configuration
+            case "mixed": return configuration.added(to: made)
             case "many": return unplaced(600).added(to: made)
             case "old", "files":
                 var all = made

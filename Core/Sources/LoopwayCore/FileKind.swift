@@ -3,7 +3,7 @@ import Foundation
 /// What a file is, by what is in it. Names lie: a phone adds `.txt`, a browser `(1)`, and a mail
 /// program takes the end away.
 enum FileKind: Equatable {
-    case wireGuard, clash, openVPN
+    case wireGuard, configuration, openVPN
     /// A list of links like `vless://…`, plain or packed as Base64 the way subscriptions are. How
     /// many there are of each kind, by the word in front.
     case links([String: Int])
@@ -27,7 +27,7 @@ enum FileKind: Equatable {
             // No word that is looked for is longer.
             let start = String(decoding: line.prefix(40), as: UTF8.self).lowercased()
             if start.hasPrefix("[interface]") || start.hasPrefix("[peer]") { return .wireGuard }
-            if isClash(start) { return .clash }
+            if isConfiguration(start) { return .configuration }
             if let word = start.split(whereSeparator: \.isWhitespace).first, openVPNWords.contains(String(word)) {
                 openVPN.insert(String(word))
                 // One word alone could stand in any text.
@@ -35,13 +35,13 @@ enum FileKind: Equatable {
             }
         }
         // All in one line, as programs write it.
-        if text.utf8.first(where: { $0 > 0x20 }) == UInt8(ascii: "{"), text.contains(#""proxies""#) { return .clash }
+        if text.utf8.first(where: { $0 > 0x20 }) == UInt8(ascii: "{"), text.contains(#""proxies""#) { return .configuration }
         let links = links(in: text)
         if !links.isEmpty { return .links(links) }
         return unpacked(text).map(Self.links).flatMap { $0.isEmpty ? nil : .links($0) } ?? .unknown
     }
 
-    private static let clashKeys: Set<Substring> = [
+    private static let configurationKeys: Set<Substring> = [
         "proxies", "proxy", "proxy-providers", "proxy-groups", "proxy group", "rules", "rule", "rule-providers", "sub-rules", "payload",
         "mixed-port", "socks-port", "redir-port", "tproxy-port", "allow-lan", "external-controller",
     ]
@@ -51,11 +51,11 @@ enum FileKind: Equatable {
     ]
 
     /// `proxies:`, also with quotes around it.
-    private static func isClash(_ start: String) -> Bool {
+    private static func isConfiguration(_ start: String) -> Bool {
         guard let colon = start.firstIndex(of: ":") else { return false }
         let rest = start[start.index(after: colon)...]
         let key = start[..<colon].trimmingCharacters(in: ["\"", "'", " ", "\t", "{"])
-        return (rest.isEmpty || rest.first?.isWhitespace == true || start.contains("\"")) && clashKeys.contains(key[...])
+        return (rest.isEmpty || rest.first?.isWhitespace == true || start.contains("\"")) && configurationKeys.contains(key[...])
     }
 
     /// How many lines are a link, by the word in front. Nothing if the first line isn't one.

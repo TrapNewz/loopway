@@ -9,10 +9,14 @@ What was open, what was chosen, and why.
 | Which Xcode? | 27, with iOS 26 as the oldest system | GitHub's `xcode-27` Macs. |
 | How to measure? | Ping, then TCP to port 443 | The servers of one provider answered both. Checked on 31 December 2026 from a Mac at GitHub with the app's own code (`tools/probe.sh`): 5 of 5 servers, the same times as the system's `ping`. A handshake would need the key and could disturb the running tunnel. |
 | Where is the user? | The approximate location, if allowed, rounded to a tenth of a degree. Otherwise the time zone | The owner's wish for 0.2.0. A time zone is up to 2,000 km wide. The exact place would bring nothing more. The name shown is the nearest city with a server, because asking Apple for the real one would send the place out. |
-| When to ask for the location? | At the first connect that needs it, or with the round arrow | The question makes sense there. |
+| When to ask for the location? | Once, at the first connect that needs it. After that only when the user taps the round arrow | The question makes sense there. iOS forgets "Allow Once" and says "never asked" again, so Loopway remembers by itself that it asked (`AskRule`). The last place counts for 90 days. |
+| Lowest time or shortest distance? | The lowest time, also if the server is farther away | The owner's wish. The place only decides which servers are measured. |
+| Every server of a city is silent | Everyone is measured again. If nobody answers, it is the network, and the same city is tried again, twice at most | Otherwise a short gap would leave the phone in a slower city for an hour. |
+| DNS without a VPN | Loopway answers at `10.7.0.53` in the tunnel and asks the chosen service by itself (`Tunnel/dns`) | iOS's own setting for that needs another entitlement, and couldn't run beside the loopback. |
+| `loopback-address` in a file | `10.7.0.1` turns the loopback on, and the app says so. Others are named as left out | It was in the file, so it was wanted. The tools need exactly this address. |
 | Which DNS services? | NextDNS, Cloudflare, Quad9, AdGuard, Google, or typed | Known, free to use, with addresses of their own for encrypted DNS. |
 | DNS that doesn't answer | The app says so and offers the VPN's DNS with one tap | Changing it silently would send lookups to someone who wasn't chosen. |
-| NextDNS | The user's own API key, only in the app | Their API is documented for this, and their terms allow a program that uses one's own account. |
+| NextDNS | The user's own API key, only in the app. A place in the bar once there is one. The log only in memory | Their API is documented for this, and their terms allow a program that uses one's own account. |
 | Chart | Drawn with plain shapes | Developers report missing bars in Swift Charts on iOS 27. |
 | Address of the phone in *loopback only* | `10.7.0.0/32` | What other loopback apps use, as far as is known. With `/32` nothing else in `10.7.0.x` is touched. |
 | Address of the phone with VPN | Only the one from the file | The swap works with any address. A second one could end up as the sender of normal traffic, which the server would drop. |
@@ -24,7 +28,7 @@ What was open, what was chosen, and why.
 | A single server that is down | Its neighbours in the same city | Closest to what was chosen. The app says so. |
 | Files with any name | Taken. Country and city are read from the name where it says them, otherwise the place is unknown and the server is found by measuring | Every provider names its files in its own way. A wrong place would be worse than none. |
 | Where cities are | A table in the app, made from Natural Earth and OurAirports, both in the public domain | Asking someone would send out where one's servers are. |
-| Clash files | Only their WireGuard servers. Rules, groups and other kinds of servers are left out, and the app says so | The rest needs another engine. Nothing is skipped silently. |
+| Configuration files (`.yaml`) | Only their WireGuard servers. Rules, groups and other kinds of servers are left out, and the app says so | The rest needs another engine. Nothing is skipped silently. |
 | What a file is | Read from what is in it, not from its name | Files are renamed on the way. |
 | No DNS in the file | Quad9, inside the VPN | Without one, no website would open. |
 | MTU | 1280, or less if the file says so | Small enough for every network. |
@@ -36,7 +40,7 @@ What was open, what was chosen, and why.
 | When the VPN part doesn't start | Show what iOS said, and write into the live log how the app was signed | Signing is the most likely reason, and only the phone knows. |
 | How app and extension talk | A port on 127.0.0.1, encrypted; iOS's own way only as a second choice | iOS's way depends on the signature, and Loopway is mostly signed again by others. |
 | New sockets and a new configuration | A new server gets a new port, opened while no server is set, so that the old one's calls end. Otherwise never at the same time, and shorter queues than wireguard-go's own on iOS | Both could make wireguard-go wait for itself forever. Shown with tests on 31 December 2026. |
-| Names of other companies | Not in the app | The owner's wish. Documents name them where it matters, as in `PRIVACY.md`. |
+| Names of other apps and of VPN companies | Not in the app, the news or the pictures: only kinds of files. DNS services are named, because one picks them | The owner's wish. `PRIVACY.md` names an address where the app asks it, and the README the apps one installs with. |
 | Colours | Worked out with Google's library at development time | The app needs no colour library. Contrast is checked by the same script. |
 | Font | Google Sans Flex (OFL), as in PinchyPlay | Fits Material. |
 | Haptics, motion | One set of springs in `Motion` | Same feeling everywhere. With Reduce Motion things fade. |

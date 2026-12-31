@@ -44,7 +44,7 @@ import Testing
     @Test func whatIsBesideTheFilesInAZipIsToldToo() throws {
         let inner = Made.zip([("x.conf", conf())])
         let zip = Made.zip([
-            ("a.conf", conf()), ("b.txt", conf("192.0.2.2")), ("clash.json", Data(#"{"proxies":[{"name":"c","type":"ss"}]}"#.utf8)), ("more.zip", inner),
+            ("a.conf", conf()), ("b.txt", conf("192.0.2.2")), ("servers.json", Data(#"{"proxies":[{"name":"c","type":"ss"}]}"#.utf8)), ("more.zip", inner),
             ("readme.txt", Data("https://help.example\nDear customer, …".utf8)), ("logo.png", Data([0, 1])), ("LICENSE", Data("Free".utf8)),
         ])
         let result = try Import.read([("all.zip", zip)])

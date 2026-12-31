@@ -50,8 +50,8 @@ if [ "$set" != more ]; then
   p servers-usa -state off -tab servers -area us
   p servers-all -state off -tab servers -area all
   p servers-search -state off -tab servers -search lond
-  p servers-unplaced -state off -tab servers -servers clash -area all
-  p servers-clash -state off -tab servers -servers clash
+  p servers-unplaced -state off -tab servers -servers configuration -area all
+  p servers-configuration -state off -tab servers -servers configuration
   p servers-none -state off -tab servers -servers none
   p home-none -state off -servers none
   p servers-search-name -state off -tab servers -servers mixed -search canada
@@ -62,7 +62,7 @@ if [ "$set" != more ]; then
   for page in mode location auto protection dns nextdns look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
   p files-empty -state off -tab settings -page files -servers none
   p files-wireguard -state off -tab settings -page files -servers mixed -open wireGuard
-  p files-clash -state off -tab settings -page files -servers mixed -open clash
+  p files-configuration -state off -tab settings -page files -servers mixed -open configuration
   p files-openvpn -state off -tab settings -page files -servers mixed -open openVPN
   p files-left -state off -tab settings -page files -servers mixed -import left
   p files-later -state off -tab settings -page files -import later
@@ -87,7 +87,7 @@ picture large-home 3 -language en -state connected
 picture large-servers 3 -language en -state connected -tab servers
 picture large-dns-fails 3 -language fr -state connected -dns quad9 -dnsstate fails
 picture large-nextdns 3 -language fr -state connected -tab settings -page nextdns -nextdns key
-picture large-files 3 -language fr -state off -tab settings -page files -servers mixed -open clash
+picture large-files 3 -language fr -state off -tab settings -page files -servers mixed -open configuration
 picture large-files-left 3 -language fr -state off -tab settings -page files -servers mixed -import left
 picture large-files-end 3 -language fr -state off -tab settings -page files -end YES
 picture large-unplaced 3 -language fr -state off -tab servers -servers mixed -search relay

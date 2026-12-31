@@ -26,6 +26,9 @@ final class NextDNSModel {
     /// For the live log. Never with anything of the account in it.
     @ObservationIgnored var note: @MainActor (String) -> Void = { _ in }
 
+    /// What the chosen profile recorded.
+    @ObservationIgnored let log = NextDNSLogModel()
+
     /// Only here and in the app's Keychain. The VPN part never gets it.
     @ObservationIgnored private var key: NextDNS.Key?
     @ObservationIgnored private let box = KeychainBox(name: "nextdns")
@@ -42,6 +45,7 @@ final class NextDNSModel {
     init() {
         profile = shelf.load("nextdns.profile", String?.none)
         range = shelf.load("nextdns.range", .day)
+        log.key = { [weak self] in self?.key }
         #if !targetEnvironment(simulator)
             guard shelf.load("nextdns", false) else {
                 // The Keychain survives when an app is deleted. This would be a leftover. But iOS can
@@ -104,6 +108,7 @@ final class NextDNSModel {
         keys += 1
         key = nil
         stopLoading()
+        log.clear()
         connectionChanged()
         withAnimation(Motion.spatial) { (hasKey, profiles, dashboard, loadedAt, problem) = (false, [], nil, nil, nil) }
         keep(nil)
@@ -112,6 +117,7 @@ final class NextDNSModel {
     func choose(profile new: String) {
         guard new != profile, NextDNS.Resolver(profile: new) != nil else { return }
         stopLoading()
+        log.clear()
         keep(new)
         // Numbers of another profile would be wrong here, also for a moment.
         withAnimation(Motion.spatial) { (dashboard, loadedAt, problem) = (nil, nil, nil) }

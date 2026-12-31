@@ -56,10 +56,11 @@ struct Report {
 
     @MainActor init(_ notice: AppModel.Notice, _ model: AppModel) {
         switch notice {
-        case .imported(let servers, let left, let other):
+        case .imported(let servers, let left, let other, let loopback):
             self.init(left.isEmpty ? .good : .partly, title: servers == 1 ? t("import.one") : t("import.done", servers))
             var more: [String] = []
             if let other { more.append(t("import.other", t("kind.\(other.rawValue).title"))) }
+            if loopback { more.append(t("import.loopback")) }
             if !model.settings.mode.hasVPN { more.append(t("import.mode", t("mode.\(model.settings.mode.rawValue)"))) }
             fill(left, more)
         case .unreadable: self.init(.bad, title: t("import.unreadable"), text: t("import.unreadable.text"))
@@ -87,7 +88,7 @@ struct Report {
 
     private mutating func fill(_ all: [Import.Left], _ more: [String]) {
         var others: [(word: String, count: Int)] = []
-        var (special, rules, groups, downloads, dns) = (0, 0, 0, 0, 0)
+        var (special, rules, groups, loopbacks, downloads, dns) = (0, 0, 0, 0, 0, 0)
         var files: [(problem: ConfReader.Problem, count: Int, name: String)] = []
         for one in all {
             switch one.kind {
@@ -95,6 +96,7 @@ struct Report {
             case .special: special += one.count
             case .rules: rules += one.count
             case .groups: groups += one.count
+            case .loopbacks: loopbacks += one.count
             case .downloads: downloads += one.count
             case .dns: dns += one.count
             case .file(let problem):
@@ -113,7 +115,7 @@ struct Report {
         }
         let amounts = [
             (special, "left.special.one", "left.special.many"), (rules, "left.rules.one", "left.rules.many"),
-            (groups, "left.groups.one", "left.groups.many"), (downloads, "left.downloads.one", "left.downloads.many"),
+            (groups, "left.groups.one", "left.groups.many"), (loopbacks, "left.loopbacks.one", "left.loopbacks.many"), (downloads, "left.downloads.one", "left.downloads.many"),
             // However many there are, it is one thing to people.
             (min(1, dns), "left.dns", "left.dns"),
         ]
@@ -123,6 +125,7 @@ struct Report {
         var why = more
         if other > 0 { why.append(t("left.servers.why")) }
         if rules + groups > 0, mood == .partly { why.append(t("left.rules.why")) }
+        if loopbacks > 0 { why.append(t("left.loopbacks.why")) }
         if downloads > 0 { why.append(t("left.downloads.why")) }
         if !why.isEmpty { text = why.joined(separator: " ") }
     }
@@ -304,12 +307,12 @@ extension Import.Kind {
     fileprivate var icon: String {
         switch self {
         case .wireGuard: "doc.zipper"
-        case .clash: "list.bullet.rectangle.fill"
+        case .configuration: "list.bullet.rectangle.fill"
         case .openVPN: "clock.fill"
         }
     }
 
-    /// What is in the strings, `kind.clash.1` and so on.
+    /// What is in the strings, `kind.configuration.1` and so on.
     fileprivate var steps: Int { isReady ? 3 : 0 }
 }
 
@@ -334,7 +337,7 @@ struct ImportKinds: View {
         .onChange(of: model.told) { withAnimation(Motion.spatial) { opened = nil } }
         .onAppear {
             #if targetEnvironment(simulator)
-                // For pictures: `-open clash`.
+                // For pictures: `-open configuration`.
                 if let wanted = UserDefaults.standard.string(forKey: "open").flatMap(Import.Kind.init) { opened = wanted }
             #endif
         }

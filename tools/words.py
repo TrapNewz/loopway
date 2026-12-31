@@ -35,11 +35,11 @@ asked = {language: read(language, "InfoPlist") for language in ("en", "fr")}
 problems += [f"only in one language, InfoPlist: {key}" for key in asked["en"].keys() ^ asked["fr"].keys()]
 problems += [f"straight apostrophe, InfoPlist: {key}" for one in asked.values() for key in one if "'" in one[key]]
 
-# The app names no VPN company. Services for DNS are fine, because one has to pick them. "Clash
-# file" is what people call the format.
-company = re.compile("mullvad|(?<!fichier )(?<!fichiers )clash(?! files?\\b)|nordvpn|protonvpn|expressvpn|surfshark|tailscale", re.I)
+# The app names no other app and no VPN company, only kinds of files. Services for DNS are fine,
+# because one has to pick them.
+company = re.compile("mullvad|clash|mihomo|nordvpn|protonvpn|expressvpn|surfshark|tailscale|feather|sidestore|altstore|stikdebug|shadowrocket", re.I)
 for one in (english, french, asked["en"], asked["fr"]):
-    problems += [f"names a VPN company: {key}" for key in one if company.search(one[key])]
+    problems += [f"names another app or a VPN company: {key}" for key in one if company.search(one[key])]
 
 code = "\n".join(path.read_text(encoding="utf-8") for path in ROOT.glob("Sources/**/*.swift"))
 used, patterns = set(), []
@@ -57,10 +57,10 @@ left = [key for key in english if key not in used and not any(p.match(key) for p
 problems += [f"never used: {key}" for key in left]
 # Keys put together from names have to exist for every name.
 for start, names, end in [
-    ("tab.", "home servers settings", ""), ("area.", "smart ca us all", ""), ("settings.", "mode location auto protection dns nextdns look files log about", ""),
-    ("mode.", "vpnAndLoopback vpnOnly loopbackOnly", ""), ("mode.", "vpnAndLoopback vpnOnly loopbackOnly", ".text"), ("color.", "lagoon sky fern iris rose ember honey mocha", ""),
-    ("look.", "system light dark", ""), ("language.", "system en fr", ""), ("welcome.", "bring allow connect", ".title"), ("welcome.", "bring allow connect", ".text"),
-    ("trouble.", "entitlement extension denied keychain start silent nobody other", ".title"), ("trouble.", "entitlement extension denied keychain start silent nobody other", ".text"), ("kind.", "wireGuard clash openVPN", ".title"), ("kind.", "wireGuard clash openVPN", ".text"), ("kind.wireGuard.", "1 2 3", ""), ("kind.clash.", "1 2 3", ""),
+    ("tab.", "home servers nextdns settings", ""), ("nextdns.part.", "dashboard log", ""), ("area.", "smart ca us all", ""), ("settings.", "mode location auto protection dns nextdns look files log about", ""),
+    ("mode.", "vpnAndLoopback vpnOnly dnsAndLoopback dnsOnly loopbackOnly", ""), ("way.", "vpn dns loopback", ""), ("way.", "vpn dns loopback", ".text"), ("files.remove.last.", "vpn dns loopback", ""), ("color.", "lagoon sky fern iris rose ember honey mocha", ""),
+    ("look.", "system light dark", ""), ("look.", "system light dark", ".inside"), ("language.", "system en fr", ""), ("welcome.", "bring allow connect", ".title"), ("welcome.", "bring allow connect", ".text"),
+    ("trouble.", "entitlement extension denied keychain start silent nobody other", ".title"), ("trouble.", "entitlement extension denied keychain start silent nobody other", ".text"), ("kind.", "wireGuard configuration openVPN", ".title"), ("kind.", "wireGuard configuration openVPN", ".text"), ("kind.wireGuard.", "1 2 3", ""), ("kind.configuration.", "1 2 3", ""),
     ("blocking.", "ads trackers malware", ""), ("dns.", "cloudflare quad9 adguard google", ".text"), ("dns.way.", "https tls", ""), ("nextdns.range.", "day week month", ""),
 ]:
     problems += [f"missing: {start}{name}{end}" for name in names.split() if start + name + end not in english]

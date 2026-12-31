@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum Tab: String, CaseIterable {
-    case home, servers, settings
+    case home, servers, nextdns, settings
 
     var icon: String {
         switch self {
         case .home: "house.fill"
         case .servers: "globe.americas.fill"
+        case .nextdns: "chart.bar.fill"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -41,6 +42,8 @@ struct RootScreen: View {
                 stage.set(nil)
                 tab = .home
             }
+            // The account can go while its tab is open.
+            .onChange(of: tabs) { _, new in if !new.contains(tab) { go(.home) } }
             .fullScreenCover(item: $model.trouble) { trouble in
                 Themed(look: model.look) { TroubleScreen(trouble: trouble) }.environment(model)
             }
@@ -58,13 +61,14 @@ struct RootScreen: View {
                 if model.hasStarted {
                     ZStack {
                         switch tab {
-                        case .home: HomeScreen(shared: shared, openServers: { go(.servers) }, openFiles: openFiles).transition(.opacity)
+                        case .home: HomeScreen(shared: shared, openServers: { go(.servers) }, openFiles: openFiles, openDNS: { open(.dns) }).transition(.opacity)
                         case .servers: ServersScreen(stage: stage, shared: shared, openFiles: openFiles).transition(.opacity)
+                        case .nextdns: NextDNSScreen().transition(.opacity)
                         case .settings: SettingsScreen(stage: stage).transition(.opacity)
                         }
                     }
                     .accessibilityHidden(stage.open != nil)
-                    BottomBar(tab: tab, go: go)
+                    BottomBar(tabs: tabs, tab: tab, go: go)
                         .accessibilityHidden(stage.open != nil)
                         .offset(y: stage.progress > 0 && !Motion.isReduced ? stage.progress * 160 : 0)
                         .opacity(stage.open != nil && Motion.isReduced ? 0 : 1)
@@ -101,16 +105,20 @@ struct RootScreen: View {
         }
     }
 
+    private var tabs: [Tab] { Tab.allCases.filter { $0 != .nextdns || model.nextDNS.hasKey && model.showsNextDNSTab } }
+
     private func go(_ new: Tab) {
         withAnimation(Motion.spatial) { tab = new }
     }
 
+    private func openFiles() { open(.files) }
+
     /// The card has to be on the screen before it can grow.
-    private func openFiles() {
+    private func open(_ page: SettingsPage) {
         go(.settings)
         Task {
             try? await Task.sleep(for: .milliseconds(350))
-            if tab == .settings, stage.open == nil { stage.show(SettingsPage.files.rawValue) }
+            if tab == .settings, stage.open == nil { stage.show(page.rawValue) }
         }
     }
 
@@ -162,6 +170,7 @@ extension Trouble: Identifiable {
 
 /// Material's bottom bar: a pill moves to the chosen place.
 private struct BottomBar: View {
+    var tabs: [Tab]
     var tab: Tab
     var go: (Tab) -> Void
     @Environment(\.palette) private var palette
@@ -170,7 +179,7 @@ private struct BottomBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Tab.allCases, id: \.self) { one in
+            ForEach(tabs, id: \.self) { one in
                 Button { go(one) } label: {
                     VStack(spacing: 4) {
                         Image(systemName: one.icon)

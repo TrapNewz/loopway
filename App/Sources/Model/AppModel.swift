@@ -63,7 +63,7 @@ final class AppModel {
 
     enum Notice: Equatable {
         /// `other` is what the file was, if another kind was asked for.
-        case imported(servers: Int, left: [Import.Left], other: Import.Kind?)
+        case imported(servers: Int, left: [Import.Left], other: Import.Kind?, loopback: Bool = false)
         case failed(Import.Problem)
         case unreadable
     }
@@ -86,6 +86,7 @@ final class AppModel {
             locator = Locator()
         #endif
         usesLocation = shelf.load("location", true)
+        showsNextDNSTab = shelf.load("nextdns.tab", true)
         hasAskedPlace = shelf.load("asked", false)
         owes = shelf.load("owes", false)
         tookInternet = shelf.load("internet", Bool?.none)
@@ -406,6 +407,14 @@ final class AppModel {
         // Also while the override is off: it would come back with the old one otherwise.
         guard case .nextDNS = settings.dns.chosen, let resolver = NextDNS.Resolver(profile: profile) else { return }
         change { $0.dns.server = .nextDNS(resolver) }
+    }
+
+    /// NextDNS has a place in the bar at the bottom once there is an account.
+    private(set) var showsNextDNSTab = true
+
+    func showNextDNSTab(_ isOn: Bool) {
+        withAnimation(Motion.spatial) { showsNextDNSTab = isOn }
+        shelf.save(isOn, "nextdns.tab")
     }
 
     /// Deletes the API key. NextDNS stays the DNS if it was.
@@ -803,7 +812,9 @@ final class AppModel {
 
     private func keep(_ new: Import, other: Import.Kind? = nil) {
         guard store(new.added(to: imported)) else { return }
-        tell(.imported(servers: new.servers.count, left: new.left, other: other))
+        // It was in the file, so it was wanted. The result says so, and it can be turned off again.
+        if new.asksForLoopback, !settings.mode.hasLoopback { change { $0.mode = Mode($0.mode.way, hasLoopback: true) } }
+        tell(.imported(servers: new.servers.count, left: new.left, other: other, loopback: new.asksForLoopback))
         Task {
             await refreshFacts()
             // There may be numbers from a moment ago, but none for the new cities.
@@ -978,6 +989,7 @@ final class AppModel {
             hasStarted = false
             (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
             tookInternet = nil
+            showsNextDNSTab = true
         }
         era += 1
         tellPlace()
@@ -1056,7 +1068,7 @@ final class AppModel {
         private func pose(result name: String?) {
             switch name {
             case "good": result = .imported(servers: 1, left: [], other: nil)
-            case "left": result = .imported(servers: Demo.clash.servers.count, left: Demo.clash.left, other: .clash)
+            case "left": result = .imported(servers: Demo.configuration.servers.count, left: Demo.configuration.left, other: .configuration, loopback: true)
             case "later": result = .failed(.notYet(.openVPN))
             case "nothing": result = .failed(.nothingUsable([Import.Left(.servers("vmess"), count: 12), Import.Left(.downloads)]))
             case "damaged": result = .failed(.damaged)
@@ -1066,6 +1078,6 @@ final class AppModel {
         }
 
         /// What a file picker would bring, for trying the start in the simulator.
-        func addDemo(_ kind: Import.Kind?) { keep(kind == .clash ? Demo.clash : Demo.made) }
+        func addDemo(_ kind: Import.Kind?) { keep(kind == .configuration ? Demo.configuration : Demo.made) }
     #endif
 }

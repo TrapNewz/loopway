@@ -3,10 +3,12 @@ import Foundation
 /// Takes the WireGuard servers out of a profile of a rule-based proxy app, and counts the rest.
 /// What a profile can hold: https://wiki.metacubex.one/en/config/
 /// Nothing in it is ever loaded from the internet or run.
-enum ClashReader {
+enum ConfigurationReader {
     struct Result: Sendable {
         var servers: [(server: Server, identity: Identity)] = []
         var left: [Import.Left] = []
+        /// It brings the traffic for our loopback address back to the phone.
+        var asksForLoopback = false
     }
 
     /// Real ones have tens of thousands of rules, which are a few megabytes.
@@ -58,17 +60,42 @@ enum ClashReader {
         }
 
         // One that only says "everything else" changes nothing.
-        let isRule = { (rule: YAML) in rule.text.map { !$0.prefix(6).uppercased().hasPrefix("MATCH,") } ?? false }
+        let isRule = { (rule: YAML) in rule.text.map { !$0.prefix(6).uppercased().hasPrefix("MATCH,") && !isAboutHome($0) } ?? false }
         var rules = (all["rules"] ?? all["Rule"])?.list.count(where: isRule) ?? 0
         for list in (all["sub-rules"]?.map ?? [:]).values.prefix(1000) { rules += list.list.count }
         // A list of rules in a file of its own.
         if all["proxies"] == nil { rules += all["payload"]?.list.count ?? 0 }
         counts.add(.rules, count: rules)
         counts.add(.groups, count: (all["proxy-groups"] ?? all["Proxy Group"])?.list.count ?? 0)
+        let addresses = loopbacks(all["tun"])
+        result.asksForLoopback = addresses.contains(NetworkPlan.loopback)
+        counts.add(.loopbacks, count: addresses.count { $0 != NetworkPlan.loopback })
         counts.add(.downloads, count: downloads + (all["rule-providers"]?.map.count ?? 0))
         if common.isMore || (common.isSet && !usesCommon) { counts.add(.dns, count: 1) }
         result.left = counts.all
         return result
+    }
+
+    /// Devices at home are reached directly here as well.
+    private static func isAboutHome(_ rule: String) -> Bool {
+        let parts = rule.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+        guard parts.count >= 3, parts[2] == "DIRECT" else { return false }
+        switch parts[0] {
+        case "GEOIP": return ["LAN", "PRIVATE"].contains(parts[1])
+        case "IP-CIDR", "IP-CIDR6":
+            guard let range = IPRange(parts[1]) else { return false }
+            return (NetworkPlan.local + ["127.0.0.0/8", "::1/128"]).compactMap(IPRange.init).contains { $0.isIPv6 == range.isIPv6 && $0.length <= range.length && $0.contains(range.address) }
+        default: return false
+        }
+    }
+
+    /// Addresses whose traffic comes back to the phone, each once. Turned off, they mean nothing.
+    private static func loopbacks(_ tun: YAML?) -> Set<String> {
+        guard let tun, !["false", "off", "no"].contains(tun["enable"]?.text?.lowercased()) else { return [] }
+        return Set(strings(get(tun, "loopback-address")).map { text in
+            // `10.7.0.1/32` is the same.
+            IPRange(text).map { $0.length == ($0.isIPv6 ? 128 : 32) ? $0.address : text } ?? text
+        })
     }
 
     /// The links of a subscription, as if each was a server in a profile.

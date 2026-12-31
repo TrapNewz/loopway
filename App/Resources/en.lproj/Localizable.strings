@@ -10,6 +10,7 @@
 
 "tab.home" = "Home";
 "tab.servers" = "Servers";
+"tab.nextdns" = "NextDNS";
 "tab.settings" = "Settings";
 
 /* Home */
@@ -92,10 +93,11 @@
 "import.partly" = "Some things were left out. “Your files” in Settings says what.";
 "import.other" = "It was of another kind (%@), which is fine too.";
 "import.mode" = "Loopway is set to “%@”. To use the servers, choose VPN under Connection in Settings.";
+"import.loopback" = "The file uses the loopback, so it is on. You can turn it off on Home.";
 "import.unreadable" = "This file couldn’t be opened";
 "import.unreadable.text" = "Save it in the Files app first, then try again.";
 "import.nothing" = "There are no servers in there";
-"import.nothing.text" = "Loopway reads WireGuard files, zips of them, and Clash files.";
+"import.nothing.text" = "Loopway reads WireGuard files, zips of them, and configuration files (.yaml).";
 "import.damaged" = "This zip is damaged";
 "import.damaged.text" = "Download it once more.";
 "import.locked" = "This zip has a password";
@@ -130,6 +132,9 @@
 "left.groups.one" = "1 group";
 "left.groups.many" = "%d groups";
 "left.rules.why" = "Everything goes through one server here, and Smart finds the quickest.";
+"left.loopbacks.one" = "1 other loopback address";
+"left.loopbacks.many" = "%d other loopback addresses";
+"left.loopbacks.why" = "The loopback here always has the address 10.7.0.1.";
 "left.downloads.one" = "1 list that would have to be downloaded";
 "left.downloads.many" = "%d lists that would have to be downloaded";
 "left.downloads.why" = "Loopway loads nothing that a file points to.";
@@ -145,11 +150,11 @@
 "kind.wireGuard.1" = "On your VPN provider’s website, look for WireGuard files. They are often under downloads, devices or manual setup.";
 "kind.wireGuard.2" = "Take all the places you can get, so that Loopway can compare them.";
 "kind.wireGuard.3" = "Download, then choose the file here. A zip can stay as it is.";
-"kind.clash.title" = "Clash file";
-"kind.clash.text" = "One .yaml file with a list of servers";
-"kind.clash.1" = "Get your profile as a .yaml file, from your VPN provider or from the app you use now. A link alone isn’t enough.";
-"kind.clash.2" = "Save it in the Files app, then choose it here.";
-"kind.clash.3" = "Loopway takes the WireGuard servers in it. Rules and groups stay out.";
+"kind.configuration.title" = "Configuration file";
+"kind.configuration.text" = "One .yaml file with a list of servers";
+"kind.configuration.1" = "Get your profile as a .yaml file, from your VPN provider or from the app you use now. A link alone isn’t enough.";
+"kind.configuration.2" = "Save it in the Files app, then choose it here.";
+"kind.configuration.3" = "Loopway takes the WireGuard servers in it. Rules and groups stay out.";
 "kind.openVPN.title" = "OpenVPN";
 "kind.openVPN.text" = "A .ovpn file. Not yet.";
 "kind.later" = "Loopway can’t use these files yet. Most VPN providers also have WireGuard files, and those work today.";
@@ -254,9 +259,14 @@
 "dns.way.plain" = "Not encrypted";
 "dns.siri" = "Siri may not answer while the DNS is encrypted. That is a fault in iOS, and Loopway can’t fix it.";
 
-"nextdns.none" = "Numbers from your account";
+"nextdns.none" = "Numbers and log of your account";
 "nextdns.connected" = "Connected to your account";
-"nextdns.text" = "See what NextDNS blocks for you. The numbers come straight from your own NextDNS account.";
+"nextdns.text" = "See what NextDNS looks up and blocks for you. All of it comes straight from your own NextDNS account.";
+"nextdns.part.dashboard" = "Dashboard";
+"nextdns.part.log" = "Log";
+"nextdns.account" = "Your account";
+"nextdns.tab" = "In the bar at the bottom";
+"nextdns.tab.text" = "Gives NextDNS a place beside Home and Servers.";
 "nextdns.key" = "API key";
 "nextdns.key.prompt" = "Paste your API key";
 "nextdns.key.where" = "You find the key on the account page of my.nextdns.io, at the bottom under API.";
@@ -283,6 +293,7 @@
 "nextdns.usage.unclear.text" = "NextDNS didn’t say if this iPhone uses it.";
 "nextdns.usage.check" = "Check again";
 "nextdns.use" = "Use NextDNS in the VPN";
+"nextdns.use.alone" = "Use NextDNS";
 "nextdns.profile" = "Profile";
 "nextdns.range" = "Time";
 "nextdns.range.day" = "24 hours";
@@ -308,6 +319,36 @@
 "nextdns.loading" = "Loading";
 "nextdns.notLoaded" = "No numbers yet";
 "nextdns.refresh" = "Load the numbers again";
+"nextdns.log.live" = "Live";
+"nextdns.log.live.text" = "New lookups appear by themselves.";
+"nextdns.log.held" = "%d new ones at the top";
+"nextdns.log.held.one" = "1 new one at the top";
+"nextdns.log.new" = "%d new";
+"nextdns.log.new.one" = "1 new";
+"nextdns.log.paused" = "Paused";
+"nextdns.log.paused.text" = "The log stands still until you go on.";
+"nextdns.log.waiting" = "Connecting again";
+"nextdns.log.waiting.text" = "This takes a few seconds.";
+"nextdns.log.off" = "NextDNS records nothing";
+"nextdns.log.off.text" = "The log is turned off in this profile. You can turn it on in its settings at NextDNS.";
+"nextdns.log.open" = "Open the settings at NextDNS";
+"nextdns.log.failed" = "No log right now";
+"nextdns.log.again" = "Try again";
+"nextdns.log.pause" = "Pause the log";
+"nextdns.log.continue" = "Go on with the log";
+"nextdns.log.search" = "Search for a website";
+"nextdns.log.all" = "Everything";
+"nextdns.log.blocked" = "Only blocked";
+"nextdns.log.hidden" = "This profile doesn’t record the names of websites.";
+"nextdns.log.empty" = "Nothing recorded yet";
+"nextdns.log.nothing" = "Nothing found";
+"nextdns.log.older" = "Load older ones";
+"nextdns.log.older.failed" = "That didn’t work. Try again";
+"nextdns.log.noName" = "Name not recorded";
+"nextdns.log.by" = "Blocked by %@";
+"nextdns.log.allowed" = "Let through by %@";
+"nextdns.log.rewritten" = "Led to another address";
+"nextdns.log.noAnswer" = "No answer";
 "nextdns.disconnect" = "Disconnect NextDNS account";
 "nextdns.disconnect.note" = "Removes the key from this iPhone. If NextDNS is your DNS, it stays that way.";
 "nextdns.disconnect.sure" = "Disconnect? You need the API key to come back.";

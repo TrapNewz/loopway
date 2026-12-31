@@ -94,7 +94,7 @@ import Testing
     }
 
     @Test func survivesNonsense() {
-        let good = [UInt8](Data(ClashTests.profile.utf8))
+        let good = [UInt8](Data(ConfigurationTests.profile.utf8))
         for end in stride(from: 0, to: good.count, by: 3) { _ = try? YAML.read(String(decoding: good[..<end], as: UTF8.self)) }
         var dice = Dice(state: 5)
         let signs = [UInt8](" \n\t:-,[]{}'\"#&*|>\\a!?%".utf8)
@@ -103,12 +103,12 @@ import Testing
             for _ in 0..<4 { bad[Int.random(in: 0..<bad.count, using: &dice)] = signs.randomElement(using: &dice)! }
             let text = String(decoding: bad, as: UTF8.self)
             _ = try? YAML.read(text)
-            _ = try? ClashReader.read(text)
+            _ = try? ConfigurationReader.read(text)
         }
     }
 }
 
-@Suite final class ClashTests {
+@Suite final class ConfigurationTests {
     /// Everything that is in a usual one.
     static let profile = """
         # made up
@@ -156,7 +156,7 @@ import Testing
           - MATCH,Auto
         """
 
-    private func file(_ text: String, name: String = "clash.yaml") -> (name: String, data: Data) { (name, Data(text.utf8)) }
+    private func file(_ text: String, name: String = "servers.yaml") -> (name: String, data: Data) { (name, Data(text.utf8)) }
 
     /// One server, with lines changed or added.
     private func one(_ changes: [String: String] = [:], more: String = "") throws -> (Server, Identity)? {
@@ -165,7 +165,7 @@ import Testing
         ]
         lines.merge(changes) { $1 }
         let text = "proxies:\n  - " + lines.filter { !$0.value.isEmpty }.map { "\($0.key): \($0.value)" }.sorted().joined(separator: "\n    ") + "\n" + more
-        let result = try ClashReader.read(text)
+        let result = try ConfigurationReader.read(text)
         lastLeft = result.left
         return result.servers.first.map { ($0.server, $0.identity) }
     }
@@ -175,16 +175,54 @@ import Testing
         let result = try Import.read([file(Self.profile)])
         #expect(result.servers.count == 2 && result.identities.count == 2)
         let montreal = try #require(result.servers.first { $0.name == "🇨🇦 Montréal 01" })
-        #expect(montreal.publicKey == Made.key("s") && montreal.host == "192.0.2.1" && montreal.port == 51820 && montreal.file == "clash.yaml" && montreal.place != nil)
+        #expect(montreal.publicKey == Made.key("s") && montreal.host == "192.0.2.1" && montreal.port == 51820 && montreal.file == "servers.yaml" && montreal.place != nil)
         let identity = try #require(result.identity(of: montreal))
         #expect(identity.key.base64 == Made.key("p") && identity.presharedKey?.base64 == Made.key("t") && identity.addresses == ["10.99.1.2/32", "fd00:99::2/128"])
         #expect(identity.dns == ["10.99.0.1"] && identity.mtu == nil && identity.allowed == nil)
         let angeles = try #require(result.servers.first { $0.id == "us-lax-wg-002" })
         #expect(angeles.city == "us-lax" && angeles.number == "002" && angeles.host == "us.example" && angeles.port == 443)
         #expect(result.left == [
-            .init(.servers("vmess"), count: 2, name: "Tokyo"), .init(.servers("ss"), name: "Paris"), .init(.rules, count: 3), .init(.groups, count: 2),
+            .init(.servers("vmess"), count: 2, name: "Tokyo"), .init(.servers("ss"), name: "Paris"), .init(.rules, count: 2), .init(.groups, count: 2),
             .init(.downloads, count: 2), .init(.dns),
         ])
+    }
+
+    /// A made-up file like the ones people write by hand for sideloading.
+    @Test func theLoopbackOfAFile() throws {
+        let start = """
+            mode: rule
+            proxies:
+              - {name: CA Montreal, type: wireguard, server: 192.0.2.1, port: 51820, ip: 10.99.1.2/32, ipv6: "fd00:99::2/128", private-key: \(Made.key("p")), public-key: \(Made.key("s")), allowed-ips: ['0.0.0.0/0', '::/0'], udp: true, mtu: 1280, remote-dns-resolve: true, dns: [10.64.0.1]}
+              - {name: US Los Angeles, type: wireguard, server: 192.0.2.2, port: 51820, ip: 10.99.1.2/32, ipv6: "fd00:99::2/128", private-key: \(Made.key("p")), public-key: \(Made.key("t")), allowed-ips: ['0.0.0.0/0', '::/0'], udp: true, dns: [10.64.0.1]}
+            proxy-groups:
+              - {name: Pick, type: select, proxies: [All, Canada, USA]}
+              - {name: All, type: url-test, proxies: [CA Montreal, US Los Angeles], interval: 600, tolerance: 50}
+              - {name: Canada, type: url-test, proxies: [CA Montreal], interval: 600}
+              - {name: USA, type: url-test, proxies: [US Los Angeles], interval: 600}
+            rules:
+              - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+              - IP-CIDR,172.16.0.0/12,DIRECT
+              - IP-CIDR,192.168.0.0/16,DIRECT
+              - IP-CIDR6,fe80::/10,DIRECT
+              - MATCH,Pick
+
+            """
+        func read(_ tun: String) throws -> Import { try Import.read([file(start + tun)]) }
+        let all = try read("tun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n  dns-hijack: [any:53]\n  loopback-address:\n    - 10.7.0.1\n")
+        #expect(all.asksForLoopback && all.servers.map(\.city).sorted() == ["ca-mtr", "us-lax"] && all.identities.count == 1)
+        #expect(all.left == [.init(.groups, count: 4)], "home is reached directly here too")
+        #expect(try read("tun:\n  enable: true\n  loopback-address: 10.7.0.1/32\n").asksForLoopback)
+        // Several, or others: only ours works, and the rest is told.
+        let several = try read("tun:\n  enable: true\n  loopback-address: [10.7.0.1, 198.51.100.1, 'fd00::1', 10.7.0.1]\n")
+        #expect(several.asksForLoopback && several.left.contains(.init(.loopbacks, count: 2)))
+        let other = try read("tun:\n  loopback-address: [198.51.100.1]\n")
+        #expect(!other.asksForLoopback && other.left.contains(.init(.loopbacks)))
+        #expect(try !read("tun:\n  enable: false\n  loopback-address: [10.7.0.1]\n").asksForLoopback)
+        #expect(try !read("").asksForLoopback)
+        // Together with what is there, only the new file counts.
+        #expect(try !read("").added(to: all).asksForLoopback)
+        // Other ways home are rules like any other.
+        #expect(try read("sub-rules:\n  a:\n    - IP-CIDR,8.8.8.0/24,DIRECT\n").left.contains(.init(.rules)))
     }
 
     @Test func oldAndOtherSpellings() throws {
@@ -193,7 +231,7 @@ import Testing
         #expect(try one(["ip": "10.99.1.2/24", "ipv6": "FD00::2"])?.1.addresses == ["10.99.1.2/24", "FD00::2/128"])
         #expect(try one(["server": "'[2001:db8::1]'"])?.0.host == "2001:db8::1")
         #expect(try one(["type": "WireGuard"]) != nil)
-        #expect(try ClashReader.read("Proxy:\n- {name: a, type: ss}\nRule:\n- DOMAIN,a.example,DIRECT").left == [.init(.servers("ss"), name: "a"), .init(.rules)])
+        #expect(try ConfigurationReader.read("Proxy:\n- {name: a, type: ss}\nRule:\n- DOMAIN,a.example,DIRECT").left == [.init(.servers("ss"), name: "a"), .init(.rules)])
     }
 
     @Test func numbersThatMatter() throws {
@@ -294,25 +332,25 @@ import Testing
     private static let openVPN = "client\ndev tun\nproto udp\nremote 192.0.2.1 1194\n<ca>\nx\n</ca>\n"
 
     @Test func theContentCountsAndNotTheName() throws {
-        for name in ["clash.conf", "clash.txt", "clash", "clash.zip"] { #expect(try Import.read([file(Self.profile, name: name)]).servers.count == 2, "\(name)") }
+        for name in ["servers.conf", "servers.txt", "servers", "servers.zip"] { #expect(try Import.read([file(Self.profile, name: name)]).servers.count == 2, "\(name)") }
         #expect(try Import.read([file(Made.conf(), name: "ca-mtr-wg-301.yaml")]).servers.map(\.id) == ["ca-mtr-wg-301"])
-        #expect(FileKind.of(Self.profile) == .clash && FileKind.of("{\"port\":1,\"proxies\":[]}") == .clash && FileKind.of("{\n  \"proxies\": [") == .clash)
+        #expect(FileKind.of(Self.profile) == .configuration && FileKind.of("{\"port\":1,\"proxies\":[]}") == .configuration && FileKind.of("{\n  \"proxies\": [") == .configuration)
         #expect(FileKind.of(Self.openVPN) == .openVPN && FileKind.of("# x\n; y\n [INTERFACE]\n") == .wireGuard)
         for text in ["", "hello", "client", "remote work", "title: x\nrules are rules", "PrivateKey = x"] { #expect(FileKind.of(text) == .unknown, "\(text)") }
         // Saved by Windows as UTF-16.
         let wide = Data([0xFF, 0xFE]) + Self.profile.data(using: .utf16LittleEndian)!
-        #expect(try Import.read([("clash.yaml", wide)]).servers.count == 2)
+        #expect(try Import.read([("servers.yaml", wide)]).servers.count == 2)
         // A remark in the way old programs write accents.
         #expect(try Import.read([("ca-mtr-wg-301.conf", Data([0x23, 0x4D, 0xE9, 0x0A]) + Data(Made.conf().utf8))]).servers.count == 1)
     }
 
     @Test func insideAZip() throws {
-        let zip = Made.zip([("a/clash.yaml", Data(Self.profile.utf8)), ("ca-mtr-wg-301.conf", Data(Made.conf().utf8)), ("readme.txt", Data("rules: be nice".utf8))])
+        let zip = Made.zip([("a/servers.yaml", Data(Self.profile.utf8)), ("ca-mtr-wg-301.conf", Data(Made.conf().utf8)), ("readme.txt", Data("rules: be nice".utf8))])
         let result = try Import.read([("all.zip", zip)])
         #expect(result.servers.count == 3 && Set(result.servers.map(\.file)) == ["all.zip"])
         // Larger than a WireGuard file may be.
         let large = Self.profile + "\n" + String(repeating: "  - DOMAIN,example.com,DIRECT\n", count: 5000)
-        #expect(try Import.read([("all.zip", Made.zip([("clash.yml", Data(large.utf8))]))]).left.contains(.init(.rules, count: 5003)))
+        #expect(try Import.read([("all.zip", Made.zip([("servers.yml", Data(large.utf8))]))]).left.contains(.init(.rules, count: 5002)))
         #expect(try Import.read([("all.zip", Made.zip([("ca-mtr-wg-301.conf.txt", Data(Made.conf().utf8))]))]).servers.count == 1)
         #expect(throws: Import.Problem.notYet(.openVPN)) { try Import.read([("all.zip", Made.zip([("a.ovpn", Data(Self.openVPN.utf8))]))]) }
     }
@@ -337,7 +375,7 @@ import Testing
         #expect(throws: Import.Problem.nothingUsable([.init(.rules, count: 2)])) { try Import.read([file("payload:\n  - DOMAIN,a.example\n  - DOMAIN,b.example")]) }
         #expect(throws: Import.Problem.unreadable("a.yaml", .notText)) { try Import.read([file("proxies: [", name: "a.yaml")]) }
         #expect(throws: Import.Problem.unreadable("a.yml", .notText)) { try Import.read([file("hello", name: "a.yml")]) }
-        #expect(throws: Import.Problem.tooLarge) { try Import.read([file("proxies: []\n" + String(repeating: "#\n", count: ClashReader.mostBytes))]) }
+        #expect(throws: Import.Problem.tooLarge) { try Import.read([file("proxies: []\n" + String(repeating: "#\n", count: ConfigurationReader.mostBytes))]) }
     }
 
     /// What a subscription is made of. Nothing is loaded, but it is known what it was.

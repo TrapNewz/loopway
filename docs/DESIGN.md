@@ -64,6 +64,7 @@ If the extension still doesn't answer, the app writes the reason into the live l
 - **Measuring:** three pings each, four cities at a time, the middle value counts. The sockets are bound to Wi-Fi or mobile data, so they don't go through the tunnel. If ping gets no answer, the time a TCP connection to port 443 takes.
 - **In a city:** servers that are online first, then the highest speed, where a provider publishes a list of its servers, then spread at random by a number each installation makes once.
 - **Changing the city** breaks open connections. So `SwitchRule` wants at least 15 ms *and* 25 % less, three rounds in a row for the same city, 10 minutes after the last change, and 60 ms less while a lot is being loaded.
+- **A city where nobody answers:** before another one is tried, all are measured again. If nobody answers at all, it is the network, and the same city gets two more rounds. A city that was really silent counts again after 10 minutes, one that answered pings but let nobody in after an hour.
 - **A dead server:** `HealthRule` looks for data that gets no answer for 25 seconds, or keys older than 190 seconds. A quiet tunnel is not a dead one, because servers don't answer keepalives.
 - **In the beginning:** for 3 minutes after connecting, little is open yet, so one quicker change is allowed: 8 ms and 15 % less, twice in a row.
 - **When the user asks again:** a new place, new numbers, and another city as soon as it is 5 ms quicker (`RefreshRule`).
@@ -78,6 +79,7 @@ While the extension looks for another server, its routes stay. Traffic waits ins
 |---|---|---|
 | VPN and loopback | everything, plus `10.7.0.1/32` and the DNS servers | home networks, if allowed |
 | VPN only | everything, plus the DNS servers | home networks, if allowed |
+| DNS only | `10.7.0.53/32`, and `10.7.0.1/32` with the loopback | everything else |
 | Loopback only | `10.7.0.1/32` | everything else |
 
 `10.7.0.1` and the DNS of many VPNs lie in ranges that count as home networks. They have their own routes, and the most exact route wins.
@@ -89,6 +91,10 @@ Without the override, the DNS of the VPN file or its filters answer. With it, `N
 New DNS or routes only change iOS's settings. WireGuard goes on untouched. `DNSWatch` in the app looks up a random name after each change. If that fails while the tunnel works, the app says so and offers the way back.
 
 The NextDNS dashboard is only in the app: `NextDNSClient` asks, `NextDNS` in Core reads the answers.
+
+**DNS only** has no server. iOS gets one DNS address, `10.7.0.53`, and only that and the loopback are routed into the tunnel. `loopback.Pump` hands packets for it to `dns.Server`, which asks the chosen service over HTTPS, TLS or plain UDP and TCP, outside the tunnel, and writes the answer back. Connections are kept, and made anew after a change of the network or when one stays silent. If nobody answers, iOS hears "server failed" and not nothing.
+
+**The log** comes from the same API: a page first, then a line that stays open and brings new entries (`NextDNSLogModel`). It only runs while the log is on the screen, and after a break it goes on where it was.
 
 ## Memory
 

@@ -89,11 +89,15 @@ extension NextDNS {
         public var cursor: String?
         /// Where the stream goes on.
         public var stream: String?
+
+        public init(lookups: [Lookup], cursor: String? = nil, stream: String? = nil) { (self.lookups, self.cursor, self.stream) = (lookups, cursor, stream) }
     }
 
     public struct LogSettings: Equatable, Sendable {
         public var isOn: Bool
         public var hidesDomains: Bool
+
+        public init(isOn: Bool, hidesDomains: Bool = false) { (self.isOn, self.hidesDomains) = (isOn, hidesDomains) }
     }
 
     /// One lookup, in a page or in the stream. The API is a beta, so nothing is taken for granted.
@@ -141,6 +145,12 @@ extension NextDNS {
     private struct Refusal: Decodable {
         struct One: Decodable { var code: String? }
         var errors: [Maybe<One>]
+    }
+
+    /// Why NextDNS didn't do what was asked, or nothing if it did.
+    public static func refusal(_ answer: Answer) -> Problem? {
+        do throws(Problem) { try check(answer) } catch { return error }
+        return nil
     }
 
     private static func check(_ answer: Answer) throws(Problem) {
@@ -272,7 +282,7 @@ public struct LookupList: Sendable {
     }
 
     /// Oldest first, as they come out of the stream.
-    public mutating func add(_ new: [NextDNS.Lookup], last id: String?) {
+    public mutating func add(_ new: [NextDNS.Lookup], last id: String? = nil) {
         all.insert(contentsOf: numbered(new).reversed(), at: 0)
         last = id ?? last
         cut()

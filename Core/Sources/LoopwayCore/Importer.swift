@@ -20,9 +20,11 @@ public struct Import: Equatable, Sendable {
     public var left: [Left]
     /// What the files were, if all that could be used came from one kind.
     public var kind: Kind?
+    /// A file wants the loopback. Whoever imports it is told, and can turn it off.
+    public var asksForLoopback = false
 
-    public init(identities: [Identity], servers: [Server], left: [Left] = [], kind: Kind? = nil) {
-        (self.identities, self.servers, self.left, self.kind) = (identities, servers, left, kind)
+    public init(identities: [Identity], servers: [Server], left: [Left] = [], kind: Kind? = nil, asksForLoopback: Bool = false) {
+        (self.identities, self.servers, self.left, self.kind, self.asksForLoopback) = (identities, servers, left, kind, asksForLoopback)
     }
 
     public func identity(of server: Server) -> Identity? {
@@ -43,6 +45,8 @@ public struct Import: Equatable, Sendable {
             case rules
             /// Groups of servers. Smart does what they are for.
             case groups
+            /// Other addresses than ours that should come back to the phone.
+            case loopbacks
             /// Lists the file wants to load from the internet.
             case downloads
             /// The file's own DNS settings, or a part of them. DNS is chosen in Loopway.
@@ -58,7 +62,7 @@ public struct Import: Equatable, Sendable {
     }
 
     /// What a file is, read from what is in it and not from its name.
-    public enum Kind: String, CaseIterable, Sendable { case wireGuard, clash, openVPN }
+    public enum Kind: String, CaseIterable, Sendable { case wireGuard, configuration, openVPN }
 
     public static func read(_ files: [(name: String, data: Data)]) throws(Problem) -> Import {
         var basket = Basket()
@@ -178,13 +182,14 @@ private struct Basket {
     private var kinds: Set<Import.Kind> = []
     /// The kinds that servers came from.
     private var useful: Set<Import.Kind> = []
+    private var asksForLoopback = false
 
     /// A zip is read by names first: what else is in there is mostly text for people.
     mutating func unpack(_ file: (name: String, data: Data)) {
         let isNamed = { (name: String, ends: [String]) in ends.contains { name.lowercased().hasSuffix($0) } }
         // The usual limits are small. A profile may be larger, whatever it is called, but not without end.
         var limits = ZipReader.Limits()
-        (limits.file, limits.total) = (ClashReader.mostBytes, 4 * ClashReader.mostBytes)
+        (limits.file, limits.total) = (ConfigurationReader.mostBytes, 4 * ConfigurationReader.mostBytes)
         do {
             var zips: [String] = []
             let entries = try ZipReader.read(file.data, limits: limits) { name in
@@ -220,26 +225,27 @@ private struct Basket {
     }
 
     mutating func add(_ name: String, _ data: Data, from file: String, in folder: String = "") {
-        guard data.count <= ClashReader.mostBytes else { return skip(name, .tooLarge) }
+        guard data.count <= ConfigurationReader.mostBytes else { return skip(name, .tooLarge) }
         guard let text = FileKind.text(of: data) else {
             return name.lowercased().hasSuffix(".zip") ? skip(name, .notAZip) : leave(name, .notText)
         }
         let kind = FileKind.of(text)
         switch kind {
-        case .clash:
+        case .configuration:
             do {
-                let found = try ClashReader.read(text)
-                kinds.insert(.clash)
-                if !found.servers.isEmpty { useful.insert(.clash) }
+                let found = try ConfigurationReader.read(text)
+                kinds.insert(.configuration)
+                if !found.servers.isEmpty { useful.insert(.configuration) }
                 for (server, identity) in found.servers { take(server, identity, from: file) }
+                asksForLoopback = asksForLoopback || found.asksForLoopback
                 found.left.forEach { add($0) }
             } catch .tooLarge { skip(name, .tooLarge) } catch { leave(name, .notText) }
         case .openVPN:
             kinds.insert(.openVPN)
             add(Import.Left(.servers("openvpn"), name: name))
         case .links(let links):
-            kinds.insert(.clash)
-            ClashReader.left(links).forEach { add($0) }
+            kinds.insert(.configuration)
+            ConfigurationReader.left(links).forEach { add($0) }
         case .unknown where name.lowercased().hasSuffix(".zip"): skip(name, .notAZip)
         case .unknown where [".yaml", ".yml"].contains { name.lowercased().hasSuffix($0) }: leave(name, .notText)
         case .wireGuard, .unknown:
@@ -298,6 +304,7 @@ private struct Basket {
         let all = servers.values.sorted { $0.id < $1.id }.map { ($0, $0.identity.map { identities[$0] }) }
         if var found = Import.packed(all, left: left) {
             found.kind = useful.count == 1 ? useful.first : nil
+            found.asksForLoopback = asksForLoopback
             return found
         }
         if kinds == [.openVPN], left.count == 1 { throw .notYet(.openVPN) }
