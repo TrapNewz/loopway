@@ -29,13 +29,14 @@ final class LoopwayUITests: XCTestCase {
     private func flip(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let one = app.switches[id].firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
+        for _ in 0..<8 where one.frame.midY > app.frame.maxY - 60 { app.swipeUp(velocity: .slow) }
         one.tap()
     }
 
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let one = button(id)
         XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
-        for _ in 0..<5 where !one.isHittable || isBehindTabs(one, id) { app.swipeUp(velocity: .slow) }
+        for _ in 0..<8 where !one.isHittable || isBehindTabs(one, id) { app.swipeUp(velocity: .slow) }
         one.tap()
     }
 
@@ -66,6 +67,68 @@ final class LoopwayUITests: XCTestCase {
         waitFor(headline: "Not connected")
         tap("connect")
         waitFor(headline: "Connected")
+    }
+
+    /// Without a file, and Home never lets it look like a VPN.
+    func testOnlyADNS() {
+        launch("-state", "welcome")
+        tap("justDNS")
+        tap("allow")
+        tap("connect")
+        XCTAssertTrue(button("tab.home").waitForExistence(timeout: 20))
+        waitFor(headline: "Connected")
+        waitFor(button("dns"), "label CONTAINS 'DNS only: Quad9' AND label CONTAINS 'no VPN'")
+        XCTAssertFalse(button("place").exists)
+        XCTAssertFalse(app.staticTexts["whereabouts"].exists)
+        // A tap leads to where another one is chosen. There is nothing to override.
+        tap("dns")
+        tap("dns.cloudflare")
+        waitFor(button("dns.cloudflare"), "selected == true")
+        XCTAssertFalse(app.switches["dns.override"].exists)
+        tap("close")
+        tap("tab.home")
+        waitFor(button("dns"), "label CONTAINS 'DNS only: Cloudflare'")
+    }
+
+    func testConnectionPage() {
+        launch("-state", "off", "-tab", "settings")
+        tap("settings.mode")
+        tap("way.dns")
+        waitFor(button("way.dns"), "selected == true")
+        flip("way.switch")
+        waitFor(app.switches["way.switch"].firstMatch, "value == '0'")
+        tap("close")
+        waitFor(button("settings.mode"), "label CONTAINS 'DNS only'")
+        waitFor(button("settings.location"), "label CONTAINS 'Only with the VPN'")
+        tap("settings.mode")
+        // Alone it is always on.
+        tap("way.loopback")
+        waitFor(app.switches["way.switch"].firstMatch, "value == '1'")
+        tap("way.vpn")
+        waitFor(button("way.vpn"), "selected == true")
+        tap("close")
+        waitFor(button("settings.mode"), "label CONTAINS 'VPN and loopback'")
+    }
+
+    func testNextDNSInTheBar() {
+        // What was switched off is remembered, also for the next start.
+        launch("-state", "connected", "-nextdns", "key", "-nextdns.tab", "true")
+        tap("tab.nextdns")
+        tap("nextdns.part.log")
+        waitFor(button("nextdns.log.live"), "label == 'Pause the log'")
+        tap("nextdns.log.live")
+        waitFor(button("nextdns.log.live"), "label == 'Go on with the log'")
+        tap("nextdns.part.dashboard")
+        XCTAssertTrue(button("nextdns.range.week").waitForExistence(timeout: 5))
+        tap("tab.settings")
+        tap("settings.nextdns")
+        flip("nextdns.tab")
+        tap("close")
+        XCTAssertTrue(button("tab.nextdns").waitForNonExistence(timeout: 5))
+        tap("settings.nextdns")
+        flip("nextdns.tab")
+        tap("close")
+        XCTAssertTrue(button("tab.nextdns").waitForExistence(timeout: 5))
     }
 
     func testConnectChooseAndDisconnect() {
@@ -307,6 +370,7 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "connected", "-tab", "servers", "-page", "city:us-lax"], ["-state", "off", "-tab", "settings"],
             ["-state", "off", "-tab", "settings", "-page", "mode"], ["-state", "off", "-tab", "settings", "-page", "protection"],
             ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "noEntitlement"],
+            ["-state", "dns"], ["-state", "connected", "-tab", "nextdns", "-nextdns", "key"],
             ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
             ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "configuration"],

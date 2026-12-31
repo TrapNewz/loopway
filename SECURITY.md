@@ -4,9 +4,9 @@
 
 Please don't open a public issue for a security problem. Use **[Report a vulnerability](https://github.com/TrapNewz/Loopway/security/advisories/new)** on GitHub. It is private.
 
-**Never send your Mullvad files, your private key, your account number, certificates or profiles,** also not in a private report. Nobody needs them to find a bug.
+**Never send your VPN files, your private key, your account number, certificates or profiles,** also not in a private report. Nobody needs them to find a bug.
 
-If your key got out by accident: remove that device in your Mullvad account and make a new one.
+If your key got out by accident: remove that device or key at your VPN provider and make a new one.
 
 Only the newest version gets fixes.
 

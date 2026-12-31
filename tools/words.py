@@ -37,9 +37,20 @@ problems += [f"straight apostrophe, InfoPlist: {key}" for one in asked.values() 
 
 # The app names no other app and no VPN company, only kinds of files. Services for DNS are fine,
 # because one has to pick them.
-company = re.compile("mullvad|clash|mihomo|nordvpn|protonvpn|expressvpn|surfshark|tailscale|feather|sidestore|altstore|stikdebug|shadowrocket", re.I)
+company = re.compile(
+    "mullvad|clash|mihomo|(nord|proton|express|air)[ -]?vpn|surfshark|tailscale|windscribe|cyberghost|private internet access|feather|sidestore|altstore"
+    "|stikdebug|shadowrocket|sing-?box|hiddify|v2ray|quantumult", re.I)
 for one in (english, french, asked["en"], asked["fr"]):
     problems += [f"names another app or a VPN company: {key}" for key in one if company.search(one[key])]
+# The same for what never was in these files: words in the code, the names of the tests, what the
+# share sheet shows, and the newest news, which is also the text of the release. Comments may name them.
+top = ROOT.parent
+places = {path: re.sub(r"(?m)(^|\s)//.*$", "", path.read_text(encoding="utf-8")) for folder in ("App/Sources", "Shared", "Extension", "UITests") for path in (top / folder).glob("**/*.swift")}
+places[top / "project.yml"] = re.sub(r"(?m)#.*$", "", (top / "project.yml").read_text(encoding="utf-8"))
+places[top / "NEWS.md"] = (top / "NEWS.md").read_text(encoding="utf-8").split("\n## ")[1]
+problems += [f"names another app or a VPN company: {path.relative_to(top)}: {found[0]}" for path, text in places.items() if (found := company.search(text))]
+# A line must not begin with ":" or "»", and in Quebec nothing stands before "?".
+problems += [f"a space that can break, or one too many: {key}" for key in french if re.search(r" [:»?!;]|« ", french[key])]
 
 code = "\n".join(path.read_text(encoding="utf-8") for path in ROOT.glob("Sources/**/*.swift"))
 used, patterns = set(), []

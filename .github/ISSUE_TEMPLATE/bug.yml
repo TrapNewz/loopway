@@ -32,7 +32,7 @@ body:
     id: mode
     attributes:
       label: What Loopway does
-      options: [VPN and loopback, VPN only, Loopback only]
+      options: [VPN and loopback, VPN only, DNS and loopback, DNS only, Loopback only]
   - type: textarea
     id: log
     attributes:

@@ -42,6 +42,7 @@ if [ "$set" != more ]; then
   p home-connecting -state connecting
   p home-connected -state connected
   p home-loopback -state loopback
+  p home-dns -state dns
   p home-ask -state off -place unasked
   p home-denied -state off -place denied
   p home-dns-fails -state connected -dns quad9 -dnsstate fails
@@ -60,6 +61,10 @@ if [ "$set" != more ]; then
   p city -state connected -tab servers -page city:us-lax
   p settings -state connected -tab settings
   for page in mode location auto protection dns nextdns look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
+  p settings-mode-dns -state dns -tab settings -page mode
+  p settings-dns-only -state dns -tab settings -page dns
+  p settings-protection-dns -state dns -tab settings -page protection
+  p servers-dns -state dns -tab servers
   p files-empty -state off -tab settings -page files -servers none
   p files-wireguard -state off -tab settings -page files -servers mixed -open wireGuard
   p files-configuration -state off -tab settings -page files -servers mixed -open configuration
@@ -76,6 +81,8 @@ if [ "$set" != more ]; then
   p settings-nextdns-numbers -state connected -tab settings -page nextdns -dns nextdns -nextdns key
   p settings-nextdns-unclear -state connected -tab settings -page nextdns -dns nextdns -nextdns unclear
   p settings-nextdns-lists -state connected -tab settings -page nextdns -dns nextdns -nextdns key -end YES
+  p nextdns -state connected -tab nextdns -dns nextdns -nextdns key
+  p nextdns-log -state connected -tab nextdns -part log -dns nextdns -nextdns key
   p trouble-entitlement -state noEntitlement
   p trouble-extension -state noExtension
 else
@@ -84,6 +91,8 @@ picture color-mocha-servers 3 -language en -state connected -color mocha -tab se
 picture black 3 -language en -state off -black YES -tab settings
 xcrun simctl ui "$phone" content_size accessibility-large
 picture large-home 3 -language en -state connected
+picture large-home-dns 3 -language fr -state dns
+picture large-nextdns-log 3 -language fr -state connected -tab nextdns -part log -nextdns key
 picture large-servers 3 -language en -state connected -tab servers
 picture large-dns-fails 3 -language fr -state connected -dns quad9 -dnsstate fails
 picture large-nextdns 3 -language fr -state connected -tab settings -page nextdns -nextdns key

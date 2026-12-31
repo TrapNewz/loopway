@@ -35,6 +35,7 @@ jobs:
           go vet ./...
           go test -race ./...
           go test -run '^$' -fuzz FuzzRead -fuzztime 15s ./loopback
+          go test -run '^$' -fuzz FuzzPackets -fuzztime 15s ./dns
 
   core:
     name: Swift tests
