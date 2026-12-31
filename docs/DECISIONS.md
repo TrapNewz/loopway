@@ -15,14 +15,22 @@ What was open, what was chosen, and why.
 | NextDNS | The user's own API key, only in the app | Their API is documented for this, and their terms allow a program that uses one's own account. |
 | Chart | Drawn with plain shapes | Developers report missing bars in Swift Charts on iOS 27. |
 | Address of the phone in *loopback only* | `10.7.0.0/32` | What other loopback apps use, as far as is known. With `/32` nothing else in `10.7.0.x` is touched. |
-| Address of the phone with VPN | Only Mullvad's | The swap works with any address. A second one could end up as the sender of normal traffic, which Mullvad would drop. |
+| Address of the phone with VPN | Only the one from the file | The swap works with any address. A second one could end up as the sender of normal traffic, which the server would drop. |
 | Packets from the VPN that claim to be `10.7.0.1` | Dropped | Wasn't asked for, but a server could otherwise reach services that trust the loopback. |
 | Keepalive | Every 25 seconds | Keeps the way back open in routers, so that notifications arrive. Costs a little battery. |
 | "Chosen networks" for connecting by itself | Typed names; there Loopway doesn't start, but isn't stopped either | Reading the name of the current Wi-Fi needs the location permission. |
 | Turning it off by hand | Also pauses connecting by itself until the next connect | Otherwise iOS would turn it on again at once. |
 | Deleting everything | Starts the extension for a moment if it isn't running | Only the extension can reach its own Keychain. |
 | A single server that is down | Its neighbours in the same city | Closest to what was chosen. The app says so. |
-| Files whose name isn't Mullvad's | Refused with an explanation | City and country come from the name. |
+| Files with any name | Taken. Country and city are read from the name where it says them, otherwise the place is unknown and the server is found by measuring | Every provider names its files in its own way. A wrong place would be worse than none. |
+| Where cities are | A table in the app, made from Natural Earth and OurAirports, both in the public domain | Asking someone would send out where one's servers are. |
+| Clash files | Only their WireGuard servers. Rules, groups and other kinds of servers are left out, and the app says so | The rest needs another engine. Nothing is skipped silently. |
+| What a file is | Read from what is in it, not from its name | Files are renamed on the way. |
+| No DNS in the file | Quad9, inside the VPN | Without one, no website would open. |
+| MTU | 1280, or less if the file says so | Small enough for every network. |
+| VPN without IPv6 | IPv6 ends in the tunnel | Otherwise it would go around the VPN. |
+| Servers with a name instead of an address | Looked up outside the tunnel, each time it connects | Inside, the lookup would wait for the connection that waits for it. |
+| "Block without VPN" with a server that only leads home | Off for that server | It carries no internet, so everything would be blocked. |
 | Zip and deflate | Written here | iOS can't read zips by itself, and a hostile file shouldn't meet a big library. About 250 lines, tested with broken files. |
 | File picker | Apple's `UIDocumentPickerViewController`, asked for a copy | SwiftUI's own one opens files where they lie. Apps that were signed again often may not do that, and then nothing happens. The copy is deleted once it was read. |
 | When the VPN part doesn't start | Show what iOS said, and write into the live log how the app was signed | Signing is the most likely reason, and only the phone knows. |

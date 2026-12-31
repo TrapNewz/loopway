@@ -184,7 +184,93 @@ final class LoopwayUITests: XCTestCase {
         tap("Delete everything")
         tap("Yes, delete everything")
         XCTAssertTrue(button("import").waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(button("justLoopback").waitForExistence(timeout: 10))
+        // Once more from the beginning: the wrong way first, and it ends at home, not in Settings.
+        tap("justLoopback")
+        tap("back")
+        tap("import")
+        tap("allow")
+        tap("later")
+        waitFor(headline: "Not connected")
+    }
+
+    private var result: XCUIElement { app.descendants(matching: .any)["result"].firstMatch }
+
+    /// Each kind has its own steps and button. What was left out stays on the page.
+    func testFilesByKind() {
+        launch("-state", "off", "-tab", "settings", "-page", "files")
+        tap("kind.openVPN")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'yet'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(button("choose.openVPN").exists)
+        tap("kind.clash")
+        waitFor(button("kind.clash"), "value == 'Open'")
+        waitFor(button("kind.openVPN"), "value == 'Closed'")
+        tap("choose.clash")
+        waitFor(result, "label CONTAINS '16 servers imported'")
+        for words in ["Left out", "3 vmess", "312 rules", "6 groups"] { XCTAssertTrue(result.label.contains(words), result.label) }
+        // Longer than any bar stays.
+        Thread.sleep(forTimeInterval: 11)
+        XCTAssertTrue(result.exists)
+        // Asked once, and "Cancel" keeps it.
+        tap("remove:home.yaml")
+        tap("Cancel")
+        XCTAssertTrue(button("remove:home.yaml").waitForExistence(timeout: 5))
+        tap("remove:home.yaml")
+        tap("Remove")
+        XCTAssertTrue(button("remove:home.yaml").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(button("remove:servers.zip").exists)
+        XCTAssertFalse(result.exists)
+    }
+
+    func testTheLastFileStartsAgain() {
+        launch("-state", "connected", "-tab", "settings", "-page", "files", "-servers", "old")
+        tap("remove:Earlier import")
+        tap("Remove")
+        XCTAssertTrue(button("import").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(button("justLoopback").exists)
+    }
+
+    func testAFileThatFailsInTheFirstLaunch() {
+        launch("-state", "welcome", "-import", "damaged")
+        waitFor(result, "label CONTAINS 'damaged'")
+        tap("import")
+        XCTAssertTrue(button("allow").waitForExistence(timeout: 10))
+        // The result lies on top, so the button can be tapped at once.
+        XCTAssertTrue(button("allow").isHittable)
+        tap("allow")
+        XCTAssertTrue(button("later").waitForExistence(timeout: 10))
+    }
+
+    func testServersWithoutAPlace() {
+        launch("-state", "off", "-tab", "servers", "-servers", "many", "-search", "relay 07")
+        tap("server:relay-07")
+        waitFor(button("server:relay-07"), "selected == true")
+        tap("tab.home")
+        XCTAssertTrue(button("place").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("place").label.contains("Relay 07"), button("place").label)
+        tap("connect")
+        waitFor(headline: "Connected")
+        XCTAssertTrue(button("place").label.contains("Relay 07"), button("place").label)
+    }
+
+    func testHundredsOfServersScroll() {
+        launch("-state", "off", "-tab", "servers", "-servers", "many", "-area", "all")
+        XCTAssertTrue(button("tab.servers").waitForExistence(timeout: 10))
+        for _ in 0..<12 { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'server:relay-'")).firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'XXX'")).firstMatch.exists)
+    }
+
+    /// The VPN was chosen, but no file is there: every screen says where to go.
+    func testWithoutAFile() {
+        launch("-state", "off", "-servers", "none")
+        XCTAssertTrue(button("connect").waitForExistence(timeout: 10))
+        XCTAssertFalse(button("connect").isEnabled)
+        tap("place")
+        XCTAssertTrue(button("kind.wireGuard").waitForExistence(timeout: 10), app.debugDescription)
+        tap("close")
+        tap("tab.servers")
+        tap("openFiles")
+        XCTAssertTrue(button("kind.wireGuard").waitForExistence(timeout: 10))
     }
 
     /// For the film of tools/film.sh: opens and closes pages with pauses in between.
@@ -223,6 +309,9 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "noEntitlement"],
             ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "clash"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "later"],
+            ["-state", "off", "-tab", "servers", "-servers", "mixed", "-search", "relay"], ["-state", "welcome", "-import", "damaged"], ["-state", "off", "-servers", "none"],
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]
         for mode in ["light", "dark"] {

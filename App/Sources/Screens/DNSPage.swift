@@ -14,7 +14,12 @@ struct DNSPage: View {
             )
             .accessibilityIdentifier("dns.override")
             .padding(.top, 9)
-            if model.settings.dns.isOverriding { DNSServers() } else { Filters() }
+            if model.settings.dns.isOverriding {
+                DNSServers()
+            } else if model.imported?.identities.contains(where: \.hasFilters) ?? true {
+                // Only some providers have a DNS that filters. Elsewhere these would do nothing.
+                Filters()
+            }
         }
         .disabled(!hasVPN)
         .opacity(hasVPN ? 1 : 0.45)

@@ -6,8 +6,8 @@ Loopway has no server, no account, no analytics and no ads. Nobody who works on 
 
 | What | Where |
 |---|---|
-| Your private key and your address in the tunnel | In the Keychain of the app, and in the Keychain of its VPN extension. Never in a backup, a log or an export. |
-| The list of servers from your file | In the app and in the extension's Keychain |
+| Your private keys and your addresses in the tunnel | In the Keychain of the app, and in the Keychain of its VPN extension. Never in a backup, a log or an export. |
+| The list of servers from your files, and the names of these files | In the app and in the extension's Keychain |
 | Settings, favourites, names of Wi-Fi networks you typed | In the app |
 | Roughly where you are, if you allow it: rounded to about 10 km, with the time | In the app, and in the extension's Keychain so that the VPN can choose well when iOS starts it. Never in a backup or a log. |
 | Your NextDNS API key, if you enter one | Only in the Keychain of the app. The extension never gets it. |
@@ -17,15 +17,17 @@ Loopway has no server, no account, no analytics and no ads. Nobody who works on 
 
 ## What leaves your iPhone
 
-1. **Your traffic**, encrypted, to the Mullvad server you are connected to. Mullvad's [privacy policy](https://mullvad.net/en/help/privacy-policy) applies there.
-2. **Pings** to one Mullvad server in up to eight nearby cities, a few more on the Servers screen, to find the quickest one. Where a ping gets no answer, an empty connection to port 443. They go outside the tunnel, so your internet provider can see that your iPhone reached these addresses, as it can see the VPN itself.
-3. **One request** to `api.mullvad.net` for the public list of servers, at most twice a day. It says nothing about you. As with every request, the receiver sees your IP address, or the VPN's if you are connected. Without an answer Loopway works from your file alone.
+1. **Your traffic**, encrypted, to the server you are connected to. The privacy policy of your VPN provider applies there.
+2. **Pings** to one of your servers in up to eight nearby cities, and to up to 24 whose place Loopway doesn't know, to find the quickest one. A few more on the Servers screen. Where a ping gets no answer, an empty connection to port 443. They go outside the tunnel, so your internet provider can see that your iPhone reached these addresses, as it can see the VPN itself.
+3. **One request** to `api.mullvad.net` for the public list of servers, at most twice a day, and only if you imported servers of that provider. It says nothing about you. As with every request, the receiver sees your IP address, or the VPN's if you are connected. Without an answer Loopway works from your file alone.
 
-With *Loopback only*, none of these three happens.
+4. **The names of your servers,** if your file has names instead of addresses. Then the DNS of the network you are in is asked for the address, outside the tunnel.
+
+With *Loopback only*, none of these four happens.
 
 ## If you choose another DNS
 
-Without a change, your VPN provider's DNS answers. If you turn on *Override the VPN's DNS*, the names your iPhone looks up go to the service you picked instead, through the tunnel. NextDNS, Cloudflare, Quad9, AdGuard and Google get them encrypted, and their own privacy policies apply. A DNS server in your home network is asked directly.
+Without a change, the DNS server in your file answers. If your file has none, Quad9 does, through the tunnel. If you turn on *Override the VPN's DNS*, the names your iPhone looks up go to the service you picked instead, through the tunnel. NextDNS, Cloudflare, Quad9, AdGuard and Google get them encrypted, and their own privacy policies apply. A DNS server in your home network is asked directly.
 
 While you are connected, Loopway checks now and then whether names are found, by looking up a random name below `github.io` or `wordpress.com`. No page is opened.
 

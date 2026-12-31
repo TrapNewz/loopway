@@ -4,8 +4,6 @@ import Foundation
 public enum ConfReader {
     public enum Problem: Error, Equatable, Sendable {
         case notText, noKey, badKey, noAddress, badAddress, noServer, badServer
-        /// Before 0.3.0, a file had to be called like `ca-mtr-wg-301.conf`.
-        case unknownName
         /// More than one, each for a part of the traffic. Leaving one out would change what the file is for.
         case severalServers
         /// Made for a changed WireGuard that hides itself. Its server doesn't answer the real one.

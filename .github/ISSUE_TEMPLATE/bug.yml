@@ -20,7 +20,7 @@ body:
     id: versions
     attributes:
       label: Loopway, iOS and iPhone
-      placeholder: "0.2.1, iOS 27.2, iPhone 17 Pro Max"
+      placeholder: "0.3.0, iOS 27.2, iPhone 17 Pro Max"
     validations:
       required: true
   - type: input

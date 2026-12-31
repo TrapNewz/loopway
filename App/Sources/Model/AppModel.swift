@@ -18,8 +18,11 @@ final class AppModel {
     private(set) var imported: Import?
     private(set) var facts: [String: ServerFacts] = [:]
     private var factsDate: Date?
-    /// The same servers, sorted into cities once instead of at every look.
+    /// The same servers, sorted into cities once instead of at every look. Without `unplaced`.
     private(set) var cities: [City] = []
+    /// Servers whose place nobody knows, by name. There can be hundreds.
+    private(set) var unplaced: [City] = []
+    private var byID: [String: Server] = [:]
 
     private(set) var phase = Phase.off { didSet { if phase != oldValue { checkNames() } } }
     private(set) var status: Status?
@@ -32,10 +35,13 @@ final class AppModel {
     private(set) var log: [LogLine] = []
 
     var trouble: Trouble?
-    /// The result of an import, good or bad.
+    /// The result of an import, good or bad. This one goes away by itself.
     var notice: Notice?
-    /// Counts up when something was imported, so that the start can go on.
-    private(set) var imports = 0
+    /// The same, for the page with the files. It stays until that page was closed.
+    var result: Notice?
+    /// Counts up with every result. The same file can fail twice for the same reason.
+    private(set) var told = 0
+    private(set) var isReading = false
 
     var hasStarted: Bool { didSet { shelf.save(hasStarted, "started") } }
     private(set) var choice: Choice
@@ -49,10 +55,13 @@ final class AppModel {
         var id: String
         var country: String
         var servers: [Server]
+
+        var isUnplaced: Bool { country == Server.unknownPlace }
     }
 
     enum Notice: Equatable {
-        case imported(servers: Int, left: [Import.Left])
+        /// `other` is what the file was, if another kind was asked for.
+        case imported(servers: Int, left: [Import.Left], other: Import.Kind?)
         case failed(Import.Problem)
         case unreadable
     }
@@ -88,7 +97,7 @@ final class AppModel {
             return resolver.profile
         }
         dns.tunnelWorks = { [weak self] in
-            guard let self, case .works = await VPNCheck.run(settings, identityInUse) else { return false }
+            guard let self, case .works = await VPNCheck.run(settings, identityInUse, among: imported?.identities ?? []) else { return false }
             return true
         }
         tunnel.changed = { [weak self] in self?.tunnelChanged() }
@@ -147,7 +156,7 @@ final class AppModel {
             await tryVPN()
             // That took a while.
             state = tunnel.state
-        } else { (loopback, hasTried, vpn, vpnReason, vpnTried) = (nil, false, nil, "", .distantPast) }
+        } else { (loopback, loopbackReason, loopbackTried, vpn, vpnReason, vpnTried) = (nil, "", .distantPast, nil, "", .distantPast) }
         let new: Phase
         switch state {
         case .off, .stopping: new = phase == .connecting && (isBusy || isExpected) ? .connecting : .off
@@ -215,18 +224,21 @@ final class AppModel {
 
     /// Milliseconds, if the app reached itself through the loopback.
     private var loopback: Int?
-    private var hasTried = false
+    private var loopbackReason = ""
+    private var loopbackTried = Date.distantPast
 
-    /// Once for each connection, when the VPN part says nothing.
+    /// When the VPN part says nothing: until it works, because the first try may be too early.
     private func tryLoopback() async {
-        guard !hasTried, settings.mode.hasLoopback else { return }
-        hasTried = true
+        guard loopback == nil, settings.mode.hasLoopback, Date.now.timeIntervalSince(loopbackTried) > 3 else { return }
         switch await LoopbackCheck.run() {
         case .works(let milliseconds):
             loopback = milliseconds
             tunnel.note("Tried the loopback myself: it works, \(milliseconds) ms", isError: false)
-        case .failed(let why): tunnel.note("Tried the loopback myself: \(why)", isError: true)
+        case .failed(let why):
+            if why != loopbackReason { tunnel.note("Tried the loopback myself: \(why)", isError: true) }
+            loopbackReason = why
         }
+        loopbackTried = .now
     }
 
     private var hasToldNobody = false
@@ -238,7 +250,7 @@ final class AppModel {
     private func tryVPN() async {
         guard settings.mode.hasVPN, Date.now.timeIntervalSince(vpnTried) > (vpn == nil ? 3 : 15) else { return }
         let old = (vpn == nil, vpnReason)
-        switch await VPNCheck.run(settings, identityInUse) {
+        switch await VPNCheck.run(settings, identityInUse, among: imported?.identities ?? []) {
         case .works(let milliseconds): (vpn, vpnReason) = (milliseconds, "it works, \(milliseconds) ms")
         case .failed(let why): (vpn, vpnReason) = (nil, why)
         }
@@ -259,7 +271,7 @@ final class AppModel {
 
     /// The one that belongs to the server the VPN part named last.
     private var identityInUse: Identity? {
-        let server = imported?.servers.first { $0.id == status?.server }
+        let server = status?.server.flatMap { server($0) }
         return server.flatMap { imported?.identity(of: $0) } ?? imported?.identities.first
     }
 
@@ -313,9 +325,11 @@ final class AppModel {
     }
 
     func choose(_ new: Choice) {
+        let old = payload.cutsOff
         withAnimation(Motion.spatial) { choice = new }
         shelf.save(new.text, "choice")
-        pass()
+        // iOS only looks at this when it starts the VPN.
+        if phase != .off, payload.cutsOff != old { Task { await restart() } } else { pass() }
     }
 
     func change(_ work: (inout TunnelSettings) -> Void) {
@@ -646,48 +660,58 @@ final class AppModel {
         shelf.save(favourites, "favourites")
     }
 
+    func server(_ id: String) -> Server? { byID[id] }
+
     private func take(_ what: Import, _ facts: [String: ServerFacts], _ date: Date?) {
         (imported, self.facts, factsDate) = (what, facts, date)
-        cities = Dictionary(grouping: what.servers, by: \.city)
+        byID = Dictionary(what.servers.map { ($0.id, $0) }) { $1 }
+        let all = Dictionary(grouping: what.servers, by: \.city)
             .map { City(id: $0.key, country: $0.value[0].country, servers: $0.value) }
-            .sorted { $0.id < $1.id }
+        cities = all.filter { !$0.isUnplaced }.sorted { $0.id < $1.id }
+        // Sorted once here: "Relay 2" comes before "Relay 10".
+        unplaced = all.filter(\.isUnplaced).map { ($0, Names.server($0.servers[0])) }
+            .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }.map(\.0)
     }
 
-    func add(_ urls: [URL]) async {
+    /// `wanted` is what the button asked for. What is in the file decides, whatever that was.
+    func add(_ urls: [URL], as wanted: Import.Kind? = nil) async {
+        withAnimation(Motion.color) { isReading = true }
+        defer { withAnimation(Motion.color) { isReading = false } }
         // Read and unpacked away from the screen.
         let result = await Task.detached { () -> Result<Import, Import.Problem>? in
+            // The picker and the share sheet leave copies with us. They hold keys, so all of them
+            // go, also when one can't be read. Files that lie elsewhere are never touched.
+            defer { for url in urls where AppModel.isCopy(url) { try? FileManager.default.removeItem(at: url) } }
             var files: [(name: String, data: Data)] = []
             for url in urls.prefix(1000) {
                 let isOpen = url.startAccessingSecurityScopedResource()
                 defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
-                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32 << 20,
-                    let data = try? Data(contentsOf: url)
-                else { return nil }
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+                guard size <= 32 << 20 else { return .failure(.tooLarge) }
+                guard let data = try? Data(contentsOf: url) else { return nil }
                 files.append((url.lastPathComponent, data))
-                // The picker and the share sheet leave a copy with us. It holds the key, so it
-                // goes at once. Files that lie elsewhere are never touched.
-                if url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/") { try? FileManager.default.removeItem(at: url) }
             }
             do throws(Import.Problem) { return .success(try Import.read(files)) } catch { return .failure(error) }
         }.value
         switch result {
-        case nil: notice = .unreadable
-        case .failure(let problem): notice = .failed(problem)
-        case .success(let new): keep(new)
+        case nil: tell(.unreadable)
+        case .failure(let problem): tell(.failed(problem))
+        case .success(let new): keep(new, other: wanted == nil || new.kind == wanted ? nil : new.kind)
         }
     }
 
-    private func keep(_ new: Import) {
-        let all = new.added(to: imported)
-        do { try shelf.save(all, facts: facts, date: factsDate) } catch {
-            trouble = error as? Trouble ?? .other(error.localizedDescription)
-            return
-        }
-        withAnimation(Motion.spatial) { take(all, facts, factsDate) }
-        tellPlace()
-        dropLostChoice()
-        notice = .imported(servers: new.servers.count, left: new.left)
-        imports += 1
+    nonisolated private static func isCopy(_ url: URL) -> Bool {
+        url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/")
+    }
+
+    private func tell(_ new: Notice) {
+        told += 1
+        withAnimation(Motion.spatial) { (notice, result) = (new, new) }
+    }
+
+    private func keep(_ new: Import, other: Import.Kind? = nil) {
+        guard store(new.added(to: imported)) else { return }
+        tell(.imported(servers: new.servers.count, left: new.left, other: other))
         pass()
         Task {
             await refreshFacts()
@@ -699,6 +723,64 @@ final class AppModel {
     /// A choice whose servers are gone would never connect.
     private func dropLostChoice() {
         if let imported, Selection(servers: imported.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
+    }
+
+    /// Saves it and shows it. False if it couldn't be saved: then all stays as it was.
+    private func store(_ all: Import) -> Bool {
+        do { try shelf.save(all, facts: facts, date: factsDate) } catch {
+            trouble = error as? Trouble ?? .other(error.localizedDescription)
+            return false
+        }
+        withAnimation(Motion.spatial) { take(all, facts, factsDate) }
+        tellPlace()
+        dropLostChoice()
+        return true
+    }
+
+    /// Takes out the servers of one file. If the VPN runs, it goes on with what is left.
+    func remove(file: String?) async {
+        guard let imported, !isDeleting else { return }
+        guard let rest = imported.without(file: file) else { return await removeLast() }
+        guard store(rest) else { return }
+        withAnimation(Motion.spatial) { result = nil }
+        pass()
+    }
+
+    /// Without servers there is no VPN, so it is as after the first start. Settings and
+    /// favourites stay for the next file. Whoever only uses the loopback notices nothing.
+    private func removeLast() async {
+        isDeleting = true
+        let wasBusy = isBusy
+        isBusy = true
+        defer { (isDeleting, isBusy) = (false, wasBusy) }
+        let goesOn = !settings.mode.hasVPN && phase != .off
+        do {
+            // This also deletes the copy of the keys in the VPN part. A loopback that runs
+            // gets a new copy without them instead.
+            if !goesOn {
+                wasWanted = false
+                try await tunnel.remove()
+            }
+            try shelf.deleteServers()
+        } catch {
+            trouble = error as? Trouble ?? .other(error.localizedDescription)
+            return
+        }
+        era += 1
+        withAnimation(Motion.slow) {
+            dropServers()
+            choice = .smart
+            if !goesOn { (status, phase, owes) = (nil, .off, false) }
+            if settings.mode.hasVPN { hasStarted = false }
+        }
+        shelf.save(choice.text, "choice")
+        tellPlace()
+        if goesOn { pass() }
+    }
+
+    private func dropServers() {
+        (imported, facts, factsDate, cities, unplaced, byID) = (nil, [:], nil, [], [], [:])
+        (latencies, measured, notice, result) = ([:], .distantPast, nil, nil)
     }
 
     /// Times for the cities people are likely to want. While connected, the tunnel measures
@@ -773,10 +855,15 @@ final class AppModel {
         Words.use(new)
     }
 
+    /// It takes seconds, and a second tap would get in the way of the first.
+    private(set) var isDeleting = false
+
     func deleteAll() async {
+        guard !isDeleting else { return }
+        isDeleting = true
         wasWanted = false
         isBusy = true
-        defer { isBusy = false }
+        defer { (isDeleting, isBusy) = (false, false) }
         do {
             try await tunnel.remove()
             try nextDNS.forget()
@@ -789,10 +876,10 @@ final class AppModel {
             return
         }
         withAnimation(Motion.slow) {
-            (imported, facts, factsDate, cities, latencies, log) = (nil, [:], nil, [], [:], [])
-            tunnelLog = []
+            dropServers()
+            (log, tunnelLog) = ([], [])
             (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
-            (measured, hasStarted) = (.distantPast, false)
+            hasStarted = false
             (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
         }
         era += 1
@@ -808,7 +895,7 @@ final class AppModel {
             if let language = wanted.string(forKey: "language").flatMap(Words.Language.init) { speak(language) }
             look.isBlack = wanted.bool(forKey: "black")
             guard let state = wanted.string(forKey: "state"), let demo = tunnel as? DemoTunnel else { return }
-            (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:us-lax-wg-002"], AutoConnect())
+            (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:gone-wg-001", "server:us-lax-wg-002"], AutoConnect())
             pose(place: wanted.string(forKey: "place") ?? (state == "welcome" ? "unasked" : "near"))
             if let server = Self.server(wanted.string(forKey: "dns")) { settings.dns = DNSChoice(overrides: true, server: server) }
             isNamesPosed = wanted.string(forKey: "dnsstate") != nil
@@ -819,10 +906,14 @@ final class AppModel {
             default: break
             }
             if state == "welcome" {
-                (imported, cities, hasStarted) = (nil, [], false)
+                dropServers()
+                hasStarted = false
+                pose(result: wanted.string(forKey: "import"))
                 return
             }
-            take(Demo.made, Demo.facts, .now)
+            if let all = Demo.servers(wanted.string(forKey: "servers")) { take(all, Demo.facts, .now) } else { dropServers() }
+            if let chosen = wanted.string(forKey: "chosen").flatMap(Choice.init) { choice = chosen }
+            pose(result: wanted.string(forKey: "import"))
             tellPlace()
             hasStarted = state != "step2" && state != "step3"
             (latencies, measured) = (Demo.latencies, .now)
@@ -864,7 +955,20 @@ final class AppModel {
             }
         }
 
+        /// `-import left`, `good`, `later`, `nothing`, `damaged` or `file`: what came of one.
+        private func pose(result name: String?) {
+            switch name {
+            case "good": result = .imported(servers: 1, left: [], other: nil)
+            case "left": result = .imported(servers: Demo.clash.servers.count, left: Demo.clash.left, other: .clash)
+            case "later": result = .failed(.notYet(.openVPN))
+            case "nothing": result = .failed(.nothingUsable([Import.Left(.servers("vmess"), count: 12), Import.Left(.downloads)]))
+            case "damaged": result = .failed(.damaged)
+            case "file": result = .failed(.unreadable("notes.conf", .noKey))
+            default: break
+            }
+        }
+
         /// What a file picker would bring, for trying the start in the simulator.
-        func addDemo() { keep(Demo.made) }
+        func addDemo(_ kind: Import.Kind?) { keep(kind == .clash ? Demo.clash : Demo.made) }
     #endif
 }

@@ -223,6 +223,6 @@ extension String {
         #expect(throws: Import.Problem.nothingFound) { try Import.read([]) }
         #expect(throws: Import.Problem.nothingFound) { try Import.read([("a.zip", Made.zip([("readme.txt", Data())]))]) }
         #expect(throws: Import.Problem.notAZip) { try Import.read([("a.zip", Data("hello".utf8))]) }
-        #expect(throws: Import.Problem.unreadable("home.conf", .unknownName)) { try Import.read([("home.conf", Data(Made.conf().utf8))]) }
+        #expect(throws: Import.Problem.unreadable("home.conf", .noKey)) { try Import.read([("home.conf", Data("nonsense".utf8))]) }
     }
 }

@@ -109,9 +109,10 @@ private struct SettingsHeader: View {
 struct SettingsPageView: View {
     var page: SettingsPage
     var stage: Stage
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        ExpandedPage(stage: stage) {
+        ExpandedPage(stage: stage, news: page == .files ? model.told : 0) {
             SettingsHeader(page: page)
         } content: {
             VStack(alignment: .leading, spacing: 3) {
@@ -253,25 +254,6 @@ private struct LookPage: View {
         .buttonStyle(Soft(scale: 0.94))
         .sensoryFeedback(.selection, trigger: isOn)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-private struct FilesPage: View {
-    var stage: Stage
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ImportButton(words: t(model.imported == nil ? "import.choose" : "import.more"))
-        Note(t("files.note"))
-        HowTo()
-        Heading(words: t("files.delete"))
-        Note(t("files.delete.note"))
-        AskedTwice(words: t("files.delete"), question: t("files.delete.sure"), yes: t("files.delete.yes")) {
-            Task {
-                await model.deleteAll()
-                if model.trouble == nil { stage.close() }
-            }
-        }
     }
 }
 

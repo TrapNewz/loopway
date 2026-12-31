@@ -13,7 +13,7 @@ enum Probe {
         var host: String
     }
 
-    private static let atOnce = 4
+    private static let atOnce = 8
 
     /// Milliseconds for each city that answered.
     static func measure(_ targets: [Target], over interface: NWInterface?) async -> [String: Double] {

@@ -83,6 +83,8 @@ extension EnvironmentValues {
 struct ExpandedPage<Header: View, Content: View>: View {
     var stage: Stage
     var tone = Tone.surfaceContainer
+    /// Counts up when there is something new at the top to look at.
+    var news = 0
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
     @Environment(\.palette) private var palette
@@ -123,13 +125,17 @@ struct ExpandedPage<Header: View, Content: View>: View {
                         .onEnded { stage.letGo($0.translation.height, speed: $0.velocity.height) }
                 )
                 .accessibilityFocused($isFocused)
-                ScrollView {
-                    content
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, insets.bottom + 24)
+                ScrollViewReader { reader in
+                    ScrollView {
+                        content
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, insets.bottom + 24)
+                            .id("top")
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .defaultScrollAnchor(Self.startsAt)
+                    .onChange(of: news) { withAnimation(Motion.spatial) { reader.scrollTo("top", anchor: .top) } }
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .defaultScrollAnchor(Self.startsAt)
                 // As wide as in the end from the start. Breaking all lines anew in every
                 // picture would make the movement stutter.
                 .frame(width: area.size.width)

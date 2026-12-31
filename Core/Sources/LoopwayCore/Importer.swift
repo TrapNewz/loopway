@@ -18,9 +18,11 @@ public struct Import: Equatable, Sendable {
     public var servers: [Server]
     /// What was found and couldn't be used. The user is told all of it.
     public var left: [Left]
+    /// What the files were, if all that could be used came from one kind.
+    public var kind: Kind?
 
-    public init(identities: [Identity], servers: [Server], left: [Left] = []) {
-        (self.identities, self.servers, self.left) = (identities, servers, left)
+    public init(identities: [Identity], servers: [Server], left: [Left] = [], kind: Kind? = nil) {
+        (self.identities, self.servers, self.left, self.kind) = (identities, servers, left, kind)
     }
 
     public func identity(of server: Server) -> Identity? {
@@ -150,6 +152,8 @@ private struct Basket {
     /// The first zip or profile that couldn't be read at all.
     private var problem: Import.Problem?
     private var kinds: Set<Import.Kind> = []
+    /// The kinds that servers came from.
+    private var useful: Set<Import.Kind> = []
 
     /// A zip is read by names first: what else is in there is mostly text for people.
     mutating func unpack(_ file: (name: String, data: Data)) {
@@ -190,6 +194,7 @@ private struct Basket {
             do {
                 let found = try ClashReader.read(text)
                 kinds.insert(.clash)
+                if !found.servers.isEmpty { useful.insert(.clash) }
                 for (server, identity) in found.servers { take(server, identity, from: file) }
                 found.left.forEach { add($0) }
             } catch .tooLarge { skip(name, .tooLarge) } catch { leave(name, .notText) }
@@ -205,6 +210,7 @@ private struct Basket {
             do {
                 let found = try ConfReader.read(name: name, data: Data(text.utf8))
                 take(found.server, found.identity, from: file)
+                useful.insert(.wireGuard)
             } catch { leave(name, error as? ConfReader.Problem ?? .notText) }
         }
     }
@@ -246,7 +252,7 @@ private struct Basket {
 
     func result() throws(Import.Problem) -> Import {
         guard identities.isEmpty else {
-            return Import(identities: identities, servers: servers.values.sorted { $0.id < $1.id }, left: left)
+            return Import(identities: identities, servers: servers.values.sorted { $0.id < $1.id }, left: left, kind: useful.count == 1 ? useful.first : nil)
         }
         if kinds == [.openVPN], left.count == 1 { throw .notYet(.openVPN) }
         // Something was read, and what is in it is known.

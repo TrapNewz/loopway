@@ -185,24 +185,48 @@ struct RefreshButton: View {
     }
 }
 
+/// The second look before something goes. While it goes, nothing can be tapped twice.
+struct Question: View {
+    var words: String
+    var yes: String
+    var cancel: () -> Void
+    var action: @MainActor () async -> Void
+    @State private var isWorking = false
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(words).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            Button {
+                guard !isWorking else { return }
+                isWorking = true
+                Task {
+                    await action()
+                    isWorking = false
+                }
+            } label: {
+                Text(yes).opacity(isWorking ? 0 : 1).overlay { if isWorking { ProgressView().tint(palette[.onErrorContainer]) } }
+            }
+            .buttonStyle(MaterialButton(kind: .danger, isWide: true))
+            Button(t("cancel"), action: cancel).buttonStyle(MaterialButton(kind: .text, isWide: true)).disabled(isWorking)
+        }
+    }
+}
+
 /// A button for something that can't be undone. It asks once more in its own place.
 struct AskedTwice: View {
     var words: String
     var question: String
     var yes: String
-    var action: () -> Void
+    var action: @MainActor () async -> Void
     @State private var isAsking = false
 
     var body: some View {
         if isAsking {
-            VStack(spacing: 10) {
-                Text(question).font(.title2).frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                Button(yes, action: action).buttonStyle(MaterialButton(kind: .danger, isWide: true))
-                Button(t("cancel")) { ask(false) }.buttonStyle(MaterialButton(kind: .text, isWide: true))
-            }
-            .padding(12)
-            .card()
-            .transition(.opacity)
+            Question(words: question, yes: yes, cancel: { ask(false) }, action: action)
+                .padding(12)
+                .card()
+                .transition(.opacity)
         } else {
             Button(words) { ask(true) }.buttonStyle(MaterialButton(kind: .danger, isWide: true))
         }

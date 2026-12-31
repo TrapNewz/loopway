@@ -1,5 +1,16 @@
 # News
 
+## 0.3.0
+More files work now, and importing is sorted by kind of file. Tested automatically with made-up files, but not yet on an iPhone.
+
+- Clash files: Loopway takes their WireGuard servers and tells you what it left out.
+- WireGuard files of more providers, and of your own server at home. The names no longer matter.
+- You see every file you imported and can take out a single one.
+- OpenVPN files don't work yet, and Loopway says so.
+- Many fixes: switching to a server with another key could lock up, IPv6 could go around the VPN, filters and DNS with other files, wrong "not working" messages, and more.
+
+Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.
+
 ## 0.2.1
 Fixed: the NextDNS page said "NextDNS can't be reached" on an iPhone that was using it. Loopway got NextDNS's web page instead of the plain answer, because it asked in the wrong way. Now it asks like NextDNS's own test tool.
 
