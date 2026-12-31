@@ -35,7 +35,7 @@
 "place.near" = "Nearest server: %@";
 "place.found" = "Location found";
 "place.off" = "Using your time zone";
-"place.unasked" = "Location not asked yet";
+"place.unasked" = "Using your time zone";
 "place.unknown" = "Location not known";
 "place.searching" = "Looking for nearby servers";
 "place.failed" = "Location not found right now";
@@ -233,7 +233,7 @@
 "dns.fails" = "Names aren’t found through %@";
 "dns.fails.text" = "Websites and apps can’t load like this.";
 "dns.fails.vpn" = "Websites and apps can’t load like this. Try another server, or choose another DNS in Settings.";
-"dns.fails.alone" = "Websites and apps can’t load like this. Choose another DNS in Settings, or disconnect.";
+"dns.fails.alone" = "Websites and apps can’t load like this. Either this server doesn’t answer, or this network has no internet. Choose another DNS in Settings, or disconnect.";
 "dns.back" = "Use the VPN’s DNS again";
 "dns.override" = "Override the VPN’s DNS";
 "dns.override.text" = "The service you choose finds the addresses of websites, instead of your VPN provider.";

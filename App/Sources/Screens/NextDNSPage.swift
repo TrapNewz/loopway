@@ -154,6 +154,7 @@ private struct KeyEntry: View {
 
 private struct Dashboard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scene
 
     var body: some View {
         let account = model.nextDNS
@@ -166,7 +167,8 @@ private struct Dashboard: View {
             // The old numbers stay until the new ones are here, but they look old.
             .opacity(isOld ? 0.5 : 1)
             .animation(Motion.color, value: isOld)
-        Loaded()
+        // Which websites were looked up is nobody's business in the overview of open apps.
+        Group { Loaded() }.opacity(scene == .background ? 0 : 1)
     }
 
     private var isOld: Bool {

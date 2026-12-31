@@ -74,6 +74,7 @@ if [ "$set" != more ]; then
   p files-unusable -state off -tab settings -page files -import nothing
   p files-many -state off -tab settings -page files -servers files
   p files-end -state off -tab settings -page files -end YES
+  p settings-location-once -state off -tab settings -page location -place once
   p settings-location-off -state off -tab settings -page location -place off
   p settings-dns-on -state connected -tab settings -page dns -dns nextdns -nextdns key
   p settings-dns-own -state connected -tab settings -page dns -dns cloudflare -open own -end YES

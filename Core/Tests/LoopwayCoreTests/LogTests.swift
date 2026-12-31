@@ -62,6 +62,7 @@ import Testing
         ("write udp6 [::]:51234->[2001:db8::1]:51820: no route", "write udp6 [::]:51234->[server]:51820: no route"),
         // What has to stay readable.
         ("10.7.0.1 and 10.7.0.0, version 10.2.1, 127.0.0.1:20001", "10.7.0.1 and 10.7.0.0, version 10.2.1, 127.0.0.1:20001"),
+        ("DNS at 10.7.0.53, not 10.7.0.5", "DNS at 10.7.0.53, not [address]"),
         ("profile fits its ID: yes, own profile no", "profile fits its ID: yes, own profile no"),
         ("https://api.nextdns.io said 403, test.nextdns.io said ok", "https://api.nextdns.io said 403, test.nextdns.io said ok"),
         ("face:b00c is no address of ours", "face:b00c is no address of ours"),

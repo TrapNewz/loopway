@@ -34,7 +34,7 @@
 "place.near" = "Serveur le plus proche : %@";
 "place.found" = "Position trouvée";
 "place.off" = "Selon votre fuseau horaire";
-"place.unasked" = "Position pas encore demandée";
+"place.unasked" = "Selon votre fuseau horaire";
 "place.unknown" = "Position inconnue";
 "place.searching" = "Recherche des serveurs proches";
 "place.failed" = "Position introuvable pour le moment";
@@ -227,7 +227,7 @@
 "dns.fails" = "Aucun nom trouvé avec %@";
 "dns.fails.text" = "Les sites et les apps ne peuvent pas charger ainsi.";
 "dns.fails.vpn" = "Les sites et les apps ne peuvent pas charger ainsi. Essayez un autre serveur, ou choisissez un autre DNS dans Réglages.";
-"dns.fails.alone" = "Les sites et les apps ne peuvent pas charger ainsi. Choisissez un autre DNS dans Réglages, ou déconnectez-vous.";
+"dns.fails.alone" = "Les sites et les apps ne peuvent pas charger ainsi. Soit ce serveur ne répond pas, soit ce réseau n’a pas d’internet. Choisissez un autre DNS dans Réglages, ou déconnectez-vous.";
 "dns.back" = "Revenir au DNS du VPN";
 "dns.override" = "Remplacer le DNS du VPN";
 "dns.override.text" = "Le service choisi trouve les adresses des sites à la place de votre fournisseur VPN.";

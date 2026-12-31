@@ -37,6 +37,9 @@ public enum ConfReader {
         // Outside of that, it is a mistake, and iOS would refuse the whole tunnel.
         identity.mtu = file["interface", "mtu"].first.flatMap { Int($0) }.flatMap { (576...1500).contains($0) ? $0 : nil }
         identity.allowed = try networks(file["peer", "allowedips"])
+        // Another app on this iPhone answers, as sideloading apps do for their loopback. That only
+        // makes sense for a few networks: the internet isn't in there.
+        guard !Server.isHere(host) || !identity.takesInternet else { throw Problem.badServer }
 
         if let id = serverName(in: name.split(separator: "/").last.map(String.init) ?? ""), Places.country(String(id.prefix(2))) != nil {
             return Result(identity: identity, server: Server(id: id, publicKey: normal, host: host, port: port))
@@ -198,7 +201,7 @@ public enum ConfReader {
             return nil
         }
         guard !host.contains("/") else { return nil }
-        if let range = IPRange(host) { return range.isNobody ? nil : (host, port) }
+        if let range = IPRange(host) { return range.isNobody && !Server.isHere(host) ? nil : (host, port) }
         return Self.host(host).map { ($0, port) }
     }
 

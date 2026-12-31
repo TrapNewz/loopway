@@ -610,7 +610,7 @@ actor Engine {
         isAsked = false
         let targets = cities.compactMap { city -> Probe.Target? in
             let server = current?.server.city == city ? current?.server : selection.probe(for: city)
-            return server.map { Probe.Target(city: city, host: $0.host) }
+            return server.flatMap { $0.isHere ? nil : Probe.Target(city: city, host: $0.host) }
         }
         let before = network
         var way = interface

@@ -90,7 +90,7 @@ import Testing
         try ConfReader.read(name: name, data: Data(text.utf8))
     }
 
-    @Test func readsAMullvadFile() throws {
+    @Test func readsAFileWithAPlaceInItsName() throws {
         let result = try read(Made.conf())
         #expect(result.server == Server(id: "ca-mtr-wg-301", publicKey: Made.key("s"), host: "192.0.2.1", port: 51820))
         #expect(result.server.country == "ca" && result.server.city == "ca-mtr" && result.server.number == "301")
@@ -107,7 +107,7 @@ import Testing
 
     @Test(arguments: [
         ("ca-mtr-wg-301.conf", "ca-mtr-wg-301"), ("ca-mtr-wg-301 (1).conf", "ca-mtr-wg-301"), ("US-LAX-WG-002.CONF", "us-lax-wg-002"),
-        ("mullvad_se-sto-wg-1.conf", "se-sto-wg-1"),
+        ("any_se-sto-wg-1.conf", "se-sto-wg-1"),
     ])
     func findsTheName(_ file: String, _ id: String) { #expect(ConfReader.serverName(in: file) == id) }
 
@@ -164,10 +164,10 @@ extension String {
     @Test func aWholeZip() throws {
         // As many as in a real one.
         let files = (1...524).map { file("ca-mtr-wg-\($0)") }
-        let result = try Import.read([(name: "mullvad.zip", data: Made.zip(files + [("readme.txt", Data("hi".utf8))]))])
+        let result = try Import.read([(name: "servers.zip", data: Made.zip(files + [("readme.txt", Data("hi".utf8))]))])
         #expect(result.servers.count == 524 && result.left.isEmpty)
         #expect(result.identities.map(\.key.base64) == [Made.key("p")])
-        #expect(Set(result.servers.map(\.file)) == ["mullvad.zip"])
+        #expect(Set(result.servers.map(\.file)) == ["servers.zip"])
     }
 
     @Test func singleFilesAddUp() throws {

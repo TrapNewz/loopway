@@ -1054,15 +1054,15 @@ final class AppModel {
             }
         }
 
-        /// `-place near`, `unasked`, `searching`, `failed`, `denied` or `off`, and `-refreshing YES`.
+        /// `-place near`, `unasked`, `once`, `searching`, `failed`, `denied` or `off`, and `-refreshing YES`.
         private func pose(place: String) {
             guard let demo = locator as? DemoLocator else { return }
-            (usesLocation, hasAskedPlace, hasFailedPlace) = (place != "off", false, place == "failed")
-            demo.permission = place == "unasked" ? .unasked : place == "denied" ? .denied : .allowed
+            (usesLocation, hasAskedPlace, hasFailedPlace) = (place != "off", place == "once", place == "failed")
+            demo.permission = ["unasked", "once"].contains(place) ? .unasked : place == "denied" ? .denied : .allowed
             demo.findsNothing = place == "failed"
             // Longer than anyone looks at a picture.
             demo.pace = place == "searching" ? 1000 : 1
-            position = place == "near" ? DemoLocator.made : nil
+            position = ["near", "once"].contains(place) ? DemoLocator.made : nil
             isRefreshing = UserDefaults.standard.bool(forKey: "refreshing")
             tellPlace()
         }

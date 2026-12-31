@@ -130,6 +130,26 @@ import Testing
         #expect(try read(conf("", "AllowedIPs = \(text)")).identity.allowed == networks)
     }
 
+    /// A sideloading app on the same iPhone answers. No place, nothing to measure, and Smart stays away.
+    @Test(arguments: ["127.0.0.1:51820", "[::1]:51820"]) func anAppOnThisIPhoneAnswers(_ endpoint: String) throws {
+        let text = conf("", "AllowedIPs = 10.7.0.1/32", endpoint: endpoint).replacingOccurrences(of: "10.2.0.2/32", with: "10.7.0.0/24")
+        let bundle = try Import.read([(name: "loopback.conf", data: Data(text.utf8))])
+        let here = try #require(bundle.servers.first)
+        #expect(bundle.servers.count == 1 && here.isHere && here.place == Server.unknownPlace && here.name == "loopback")
+        #expect(bundle.identities.first?.allowed == ["10.7.0.1/32"] && bundle.identities.first?.takesInternet == false)
+        #expect(Selection(servers: [here]).probe(for: here.city) == nil)
+
+        let far = try read(conf("", "AllowedIPs = 0.0.0.0/0"), name: "US-CA-33.conf")
+        var payload = Payload(
+            identities: [try #require(bundle.identities.first), far.identity], servers: [here, far.server], settings: TunnelSettings(), choice: .smart)
+        payload.servers[1].identity = 1
+        #expect(payload.usable.map(\.name) == ["US-CA-33"])
+        payload.choice = .server(here.id)
+        #expect(payload.usable.map(\.name) == ["loopback"] && !payload.takesInternet)
+        // The whole internet isn't in an app on this iPhone.
+        #expect(throws: ConfReader.Problem.badServer) { try read(conf("", "AllowedIPs = 0.0.0.0/0", endpoint: endpoint)) }
+    }
+
     @Test func dnsWithSearchDomains() throws {
         let text = conf().replacingOccurrences(of: "DNS = 10.2.0.1", with: "DNS = 10.2.0.1, corp.example, 2001:db8::53, 10.2.0.1, 0.0.0.0, 127.0.0.1")
         #expect(try read(text).identity.dns == ["10.2.0.1", "2001:db8::53"])

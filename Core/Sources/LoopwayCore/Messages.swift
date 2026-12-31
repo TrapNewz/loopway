@@ -223,7 +223,7 @@ public struct LogBook: Sendable {
             .replacing(#/[A-Fa-f0-9]{24,}/#, with: "[hidden]")
             .replacing(#/\b[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}\b/#, with: "[hidden]")
             // Those inside networks. The loopback's own are the same on every phone.
-            .replacing(#/\b(?!10\.7\.0\.[01]\b)(?:10|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)(?:\.[0-9]{1,3}){2,3}\b/#) {
+            .replacing(#/\b(?!10\.7\.0\.(?:[01]|53)\b)(?:10|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)(?:\.[0-9]{1,3}){2,3}\b/#) {
                 $0.0.split(separator: ".").count == 4 ? "[address]" : String($0.0)
             }
             .replacing(#/\b[Ff][CcDd][0-9A-Fa-f]{2}:[0-9A-Fa-f:]+/#, with: "[address]")

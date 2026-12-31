@@ -119,7 +119,7 @@ public struct Selection: Sendable {
     }
 
     /// Who answers a measurement for a city.
-    public func probe(for city: String) -> Server? { servers(in: city).first }
+    public func probe(for city: String) -> Server? { servers(in: city).first { !$0.isHere } }
 
     /// The servers to try, best first. `latencies` holds milliseconds for the cities that answered.
     public func queue(for choice: Choice, latencies: [String: Double], seed: UInt64 = 0) -> [Candidate] {

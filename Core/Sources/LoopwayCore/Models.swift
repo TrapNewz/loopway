@@ -106,6 +106,11 @@ public struct Server: Hashable, Sendable, Codable, Identifiable {
     }
     /// `301`, or its name
     public var number: String { name ?? id.split(separator: "-").last.map(String.init) ?? id }
+
+    /// Whether an app on this iPhone answers, and not a server. There is nothing to measure.
+    public var isHere: Bool { Self.isHere(host) }
+
+    static func isHere(_ host: String) -> Bool { ["127.0.0.0/8", "::1/128"].contains { IPRange($0)?.contains(host) == true } }
 }
 
 /// What Mullvad's public list says about a server.

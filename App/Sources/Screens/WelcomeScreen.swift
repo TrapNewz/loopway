@@ -88,8 +88,7 @@ struct WelcomeScreen: View {
         case .loopback: return t("welcome.connect.loopback")
         }
         // Said before iOS asks, so that the question doesn't come out of nowhere.
-        let asks = model.usesLocation && model.whereabouts == .unasked && !model.isAllowedOnce
-        return t("welcome.connect.text") + (asks ? " " + t("welcome.connect.location") : "")
+        return t("welcome.connect.text") + (model.asksForPlace ? " " + t("welcome.connect.location") : "")
     }
 
     private var name: String {
