@@ -207,7 +207,7 @@
 "location.searching" = "Cela prend quelques secondes.";
 "location.failed" = "Loopway continue avec ce qu’il savait avant.";
 "location.zone" = "Votre fuseau horaire décide quels serveurs sont proches.";
-"location.once" = "Vous avez choisi « Autoriser une fois ». Votre iPhone l’oublie quand vous quittez Loopway, et demande donc à nouveau chaque fois que vous touchez la flèche. Choisissez « Lorsque l’app est active » dans Réglages, et il ne demandera plus.";
+"location.once" = "Vous avez choisi « Autoriser une fois ». Votre iPhone l’oublie quand vous quittez Loopway, et demande donc à nouveau chaque fois que vous vérifiez votre position. Choisissez « Lorsque l’app est active » dans Réglages, et il ne demandera plus.";
 "location.once.place" = "En attendant, Loopway garde la dernière position trouvée.";
 "location.vpn" = "Un VPN change votre adresse Internet, pas la position de votre iPhone. Les apps que vous avez autorisées la voient toujours.";
 

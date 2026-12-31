@@ -213,7 +213,7 @@
 "location.searching" = "This takes a few seconds.";
 "location.failed" = "Loopway goes on with what it knew before.";
 "location.zone" = "Your time zone decides which servers are near.";
-"location.once" = "You chose “Allow Once”. Your iPhone forgets that when you leave Loopway, so it asks again each time you tap the arrow. Choose “While Using the App” in Settings, and it stops asking.";
+"location.once" = "You chose “Allow Once”. Your iPhone forgets that when you leave Loopway, so it asks again each time you check your location. Choose “While Using the App” in Settings, and it stops asking.";
 "location.once.place" = "Until then, Loopway goes on with the last place it found.";
 "location.vpn" = "A VPN changes your internet address, not the location of your iPhone. Apps you allowed to see it still do.";
 

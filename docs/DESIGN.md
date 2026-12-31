@@ -19,7 +19,7 @@ flowchart LR
 | Folder | What |
 |---|---|
 | `Core/` | Everything that can be decided without a phone: reading files, choosing servers, when to switch, routes, settings. Tested on Linux. |
-| `Tunnel/` | Go: the bridge to wireguard-go, and the loopback in `loopback/`. |
+| `Tunnel/` | Go: the bridge to wireguard-go, the loopback in `loopback/`, and the DNS without a VPN in `dns/`. |
 | `Vendor/WireGuardKit/` | WireGuard's Swift code with a few [changes](../Vendor/WireGuardKit/CHANGES.md). |
 | `Extension/` | What iOS runs as the VPN. `Engine` connects the decisions of `Core` with the tunnel. |
 | `App/` | The screens. |

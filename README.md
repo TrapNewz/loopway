@@ -9,7 +9,7 @@ An iPhone runs only one VPN at a time. If you use a VPN and also refresh sideloa
 - **Your choice of DNS.** Keep the one of your VPN, or override it with NextDNS, Cloudflare, Quad9, AdGuard, Google or your own, encrypted. With a NextDNS API key you also see what was asked and blocked, and the log as it happens.
 - **Only a DNS, if that is all you want.** No VPN and no file needed. Your IP address isn't hidden then, and the app says so.
 
-Free and open source. No ads, no tracking, no server of its own. You bring your own VPN subscription.
+Free and open source. No ads, no tracking, no server of its own. For a VPN, you bring your own subscription or server.
 
 > [!IMPORTANT]
 > Loopway isn't made by or connected to any VPN provider.
@@ -33,7 +33,7 @@ You need an iPhone with iOS 26 or newer, and a certificate that allows **Network
    https://raw.githubusercontent.com/TrapNewz/Loopway/main/feather.json
    ```
 2. Get Loopway from there, sign it with your certificate, and install it. Leave options that remove extensions or PlugIns off: the VPN is one.
-3. Open Loopway. It leads you through three steps: import, allow the VPN, connect.
+3. Open Loopway. It leads you through three steps: import, allow the VPN, connect. If you only want the loopback or a DNS, tap that instead of importing.
 
 **To update,** open Feather. Once the source is added, it shows new versions of Loopway by itself. Sign and install them over the old one, with the same certificate, and your settings stay.
 
@@ -67,7 +67,7 @@ Turn **Loopback** on in Loopway, connect, and use the tool as usual. Turn other 
 - **How does it choose?** With a ping to one server in up to eight nearby cities, outside the tunnel. Servers whose place nobody knows are measured too, up to 24 at a time. Which cities are near it knows from your approximate location, if you allow it, and otherwise from your time zone. While connected it measures again now and then, and changes the city only when another one is clearly quicker several times in a row. The lowest time counts, also if that server is farther away. The live log names both times. The round arrow on Home looks again at once.
 - **Does it block everything when the VPN drops?** If you turn that on, iOS blocks traffic while Loopway is on, with a few exceptions Apple makes. The app says which.
 - **What does it send?** See [PRIVACY.md](PRIVACY.md). Short: your traffic to your VPN server, and for some providers one request for a public list of servers. Your location stays on your iPhone. If you choose another DNS, your lookups go there.
-- **Which DNS is in use?** *Settings › DNS and blocking* says it, and whether it answers. Siri may not work with encrypted DNS, which is a known problem of iOS.
+- **Which DNS is in use?** *Settings › DNS and blocking* says it, and whether it answers. With a VPN, Siri may not work while the DNS is encrypted, which is a known problem of iOS.
 - **Blocked names still show up on iOS 27?** Developers report that iOS's *Connectivity Assist* can ask again over mobile data, around any VPN. Loopway can't prevent that. Turning Connectivity Assist off in the iPhone's settings may help.
 
 ## Build it yourself
