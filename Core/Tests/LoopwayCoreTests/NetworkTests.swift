@@ -111,6 +111,22 @@ import Testing
         #expect(texts(plan.included) == ["0.0.0.0/0", "::/0", "10.66.66.0/24", "10.66.66.1/32", "10.7.0.1/32"])
     }
 
+    /// The server filters names itself, and the user typed its address. The networks at home are
+    /// left out in the file, but this one isn't one of them.
+    @Test func dnsTypedAtTheServer() {
+        let list = ["0.0.0.0/5", "8.0.0.0/7", "11.0.0.0/8", "12.0.0.0/6", "16.0.0.0/4", "32.0.0.0/3", "64.0.0.0/2", "128.0.0.0/1"]
+        let plan = plan(made(["10.66.66.2/24"], dns: ["9.9.9.9"], allowed: list), dns: DNSChoice(custom: ["10.66.66.1"]))
+        #expect(plan.dns == ["10.66.66.1"] && isCarried(plan, "10.66.66.1") && !isInside(plan, "10.0.0.7"))
+    }
+
+    /// One network at home and all of IPv6: its own network looks like one at home, and isn't.
+    @Test func allOfIPv6AndOneNetwork() {
+        let identity = made(["10.8.0.2/24", "fd00:8::2/64"], dns: ["fd00:8::1"], allowed: ["10.8.0.0/24", "::/0"])
+        let plan = plan(identity)
+        #expect(!identity.takesInternet && plan.dns == ["fd00:8::1"] && isCarried(plan, "fd00:8::1") && isCarried(plan, "fd00:8::7"))
+        #expect(isCarried(plan, "2001:db8::1") && !isInside(plan, "fd00:9::1") && !isInside(plan, "203.0.113.9"))
+    }
+
     @Test func theLoopbackHasTheirAddress() {
         // Common in guides for servers at home. The loopback keeps the one address.
         let shared = plan(made(["10.7.0.2/24"], dns: ["10.7.0.1", "9.9.9.9"], allowed: ["0.0.0.0/0"]))

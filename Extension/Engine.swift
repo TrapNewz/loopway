@@ -10,6 +10,9 @@ actor Engine {
     private let log: Log
 
     private var payload: Payload?
+    /// What `queue` and `current` were chosen from. While a new choice is measured, the files may
+    /// have changed already, and a server's place in the list of keys is somebody else's then.
+    private var source: Payload?
     private var queue: [Selection.Candidate] = []
     private var current: Selection.Candidate?
     private var phase = Status.Phase.choosing
@@ -244,14 +247,15 @@ actor Engine {
         }
     }
 
+    /// Nothing as long as no server was chosen for the VPN: whoever chooses one brings it.
     private var wish: Wish? {
-        payload.map {
-            let server = $0.settings.mode.hasVPN ? current?.server : nil
-            let identity = $0.identity(for: server)
-            return Wish(
-                plan: NetworkPlan(settings: $0.settings, identity: identity), hasLoopback: $0.settings.mode.hasLoopback,
-                identity: identity, server: server, tries: tries, network: server.map { Names.isName($0.host) } == true ? networks : 0)
-        }
+        guard let settings = payload?.settings else { return nil }
+        let server = settings.mode.hasVPN ? current?.server : nil
+        guard server != nil || !settings.mode.hasVPN else { return nil }
+        let identity = server.flatMap { source?.identity(for: $0) }
+        return Wish(
+            plan: NetworkPlan(settings: settings, identity: identity), hasLoopback: settings.mode.hasLoopback,
+            identity: identity, server: server, tries: tries, network: server.map { Names.isName($0.host) } == true ? networks : 0)
     }
 
     /// Lets the adapter run what is wished for. One change at a time, and each takes the wish
@@ -296,9 +300,9 @@ actor Engine {
         let isAgain = done == nil
         done = nil
         if isRunning {
-            try await backend.update(payload, server: wish.server, address: new)
+            try await backend.update(payload.settings, wish.identity, server: wish.server, address: new)
         } else {
-            try await backend.start(payload, server: wish.server, address: new)
+            try await backend.start(payload.settings, wish.identity, server: wish.server, address: new)
             isRunning = true
         }
         (done, address, isLost) = (wish, new, wish.server != nil && new == nil)
@@ -338,8 +342,10 @@ actor Engine {
         Selection(servers: payload?.usable ?? [], facts: payload?.facts ?? [:], position: payload?.position)
     }
 
-    private func take(_ candidates: [Selection.Candidate]) async throws {
+    /// `isRest`: those that were left the last time, and not chosen from what is there now.
+    private func take(_ candidates: [Selection.Candidate], isRest: Bool = false) async throws {
         guard let first = candidates.first else { throw Backend.Problem.badConfiguration }
+        if !isRest { source = payload }
         attempt += 1
         tries += 1
         let mine = attempt
@@ -352,7 +358,7 @@ actor Engine {
         // A name that is being looked up for somebody else would only hold this up.
         finding?.cancel()
         log.add(selection.note(for: first))
-        if let identity = payload?.identity(for: first.server), payload?.settings.mode.hasVPN == true {
+        if let identity = source?.identity(for: first.server), payload?.settings.mode.hasVPN == true {
             if !identity.takesInternet {
                 log.add("Its file names some networks. Everything else goes around the VPN")
             } else if identity.dns.isEmpty, !identity.hasFilters, payload?.settings.dns.isOverriding != true {
@@ -384,7 +390,7 @@ actor Engine {
         do {
             if !queue.isEmpty {
                 let next = queue.map { Selection.Candidate(server: $0.server, reason: .instead(of: old.server.id)) }
-                try await take(next)
+                try await take(next, isRest: true)
             } else {
                 // Everyone was tried. Look at the world again, and don't hurry.
                 phase = .choosing
@@ -464,9 +470,11 @@ actor Engine {
         {
         case .waiting: break
         case .healthy:
+            // WireGuard was started again, for example after airplane mode, and nobody answered it yet.
+            if phase == .connected, statistics.handshake == 0 { phase = .connecting }
             if phase != .connected, isOnline, statistics.handshake > 0 {
                 phase = .connected
-                since = now
+                since = since ?? now
                 unanswered = 0
                 silent[current.server.host] = nil
                 log.add("Connected to \(current.server.id)")
@@ -485,7 +493,7 @@ actor Engine {
         do {
             try await settle()
             log.add("The change worked now")
-        } catch is CancellationError {} catch is Backend.Problem { await moveOn() } catch {
+        } catch is CancellationError {} catch is Backend.Problem where phase != .choosing { await moveOn() } catch {
             log.add("The change still doesn't work: \(error)", isError: true)
         }
         return .seconds(1)
