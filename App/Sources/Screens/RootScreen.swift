@@ -67,7 +67,7 @@ struct RootScreen: View {
         return switch model.phase {
         case .off: palette[.surface]
         case .connecting, .waiting: palette[.surfaceHigh]
-        case .connected: palette[.primaryContainer]
+        case .connected: palette[.secondaryContainer]
         }
     }
 
@@ -126,6 +126,8 @@ private struct BottomBar: View {
                     .padding(.vertical, 10)
                 }
                 .buttonStyle(Soft(scale: 0.92))
+                // For very large text: holding a finger on it shows it big, as in Apple's bars.
+                .accessibilityShowsLargeContentViewer { Label(t("tab.\(one.rawValue)"), systemImage: one.icon) }
                 .accessibilityAddTraits(tab == one ? .isSelected : [])
                 .accessibilityIdentifier("tab.\(one.rawValue)")
             }

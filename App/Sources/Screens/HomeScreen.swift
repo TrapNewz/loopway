@@ -40,8 +40,8 @@ struct HomeScreen: View {
 
     private func size(_ area: CGSize) -> Double { min(area.width * 0.66, area.height * 0.34, 300) }
 
-    private var ink: Color { model.phase == .connected ? palette[.onPrimaryContainer] : palette[.onSurface] }
-    private var quiet: Color { model.phase == .connected ? palette[.onPrimaryContainer] : palette[.onSurfaceVariant] }
+    private var ink: Color { model.phase == .connected ? palette[.onSecondaryContainer] : palette[.onSurface] }
+    private var quiet: Color { model.phase == .connected ? palette[.onSecondaryContainer] : palette[.onSurfaceVariant] }
 
     private var headline: String {
         switch model.phase {
@@ -251,7 +251,9 @@ private struct LoopbackSwitch: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        if model.settings.mode.hasVPN {
+        // Keeps its room, so that nothing else moves when the mode changes.
+        let isUseful = model.settings.mode.hasVPN
+        Group {
             Toggle(isOn: Binding { model.settings.mode.hasLoopback } set: { isOn in model.change { $0.mode = isOn ? .vpnAndLoopback : .vpnOnly } }) {
                 Text(t("home.switch")).font(.title2)
             }
@@ -263,6 +265,9 @@ private struct LoopbackSwitch: View {
             .frame(maxWidth: 420)
             .accessibilityIdentifier("loopback")
         }
+        .opacity(isUseful ? 1 : 0)
+        .disabled(!isUseful)
+        .accessibilityHidden(!isUseful)
     }
 }
 

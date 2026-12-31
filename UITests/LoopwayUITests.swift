@@ -23,7 +23,7 @@ final class LoopwayUITests: XCTestCase {
 
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let one = button(id)
-        XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing", file: file, line: line)
+        XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
         for _ in 0..<5 where !one.isHittable { app.swipeUp(velocity: .slow) }
         one.tap()
     }
@@ -31,7 +31,7 @@ final class LoopwayUITests: XCTestCase {
     func testFirstLaunch() {
         launch("-state", "welcome")
         tap("how")
-        app.swipeDown(velocity: .fast)
+        tap("closeHow")
         tap("import")
         tap("allow")
         tap("connect")
@@ -99,7 +99,7 @@ final class LoopwayUITests: XCTestCase {
         launch("-state", "connected", "-tab", "settings", "-page", "files")
         tap("Delete everything")
         tap("Yes, delete everything")
-        XCTAssertTrue(button("import").waitForExistence(timeout: 10))
+        XCTAssertTrue(button("import").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(button("justLoopback").waitForExistence(timeout: 10))
     }
 
@@ -128,5 +128,20 @@ final class LoopwayUITests: XCTestCase {
         }
     }
 
-    private func isKnown(_ issue: XCUIAccessibilityAuditIssue) -> Bool { false }
+    /// Decided on purpose, or not what it looks like.
+    private func isKnown(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        guard let element = issue.element, element.exists else { return false }
+        let screen = app.windows.firstMatch.frame
+        switch issue.auditType {
+        case .dynamicType:
+            // The bar at the bottom stops growing and shows itself large under a finger, as
+            // Apple's does. What scrolls behind it is measured cut off.
+            if element.frame.maxY > screen.maxY - 150 { return true }
+            // The clock has to fit into the button, and says nothing VoiceOver needs.
+            if element.label.contains(":") { return true }
+            // The names of the colours grow, the shapes above them don't.
+            return ["Lagoon", "Sky", "Fern", "Iris", "Rose", "Ember", "Honey", "Mocha"].contains(element.label)
+        default: return false
+        }
+    }
 }

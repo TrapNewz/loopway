@@ -39,10 +39,9 @@
 "choice.country" = "Quickest in %@";
 "choice.country.text" = "The quickest of %d";
 "servers.title" = "Servers";
-"servers.search" = "Search city or country";
+"servers.search" = "City or country";
 "servers.clear" = "Clear search";
 "servers.none" = "Import your Mullvad file first. You find that in Settings, under Your files.";
-"servers.now" = "Chosen: %@";
 "servers.favourites" = "Favourites";
 "servers.quick" = "Quick from here";
 "servers.cities" = "Cities";
@@ -161,6 +160,7 @@
 "color.fern" = "Fern";
 "color.iris" = "Iris";
 "color.rose" = "Rose";
+"color.ember" = "Ember";
 "color.honey" = "Honey";
 "color.mocha" = "Mocha";
 

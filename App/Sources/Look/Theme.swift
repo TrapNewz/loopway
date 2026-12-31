@@ -36,7 +36,7 @@ extension Color {
 }
 
 enum ColorChoice: String, CaseIterable, Identifiable {
-    case lagoon, sky, fern, iris, rose, honey, mocha
+    case lagoon, sky, fern, iris, rose, ember, honey, mocha
 
     var id: Self { self }
 }

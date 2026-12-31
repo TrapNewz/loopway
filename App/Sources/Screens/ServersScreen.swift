@@ -100,18 +100,14 @@ struct ServersScreen: View {
     }
 
     @ViewBuilder private var smart: some View {
-        let choices = [Choice.smart] + ["ca", "us"].filter { code in model.cities.contains { $0.country == code } }.map(Choice.country)
-        // Travels here from the home screen.
-        Text(t("servers.now", Sentences.choice(model.choice)))
-            .font(.label1)
-            .foregroundStyle(palette[.onSurfaceVariant])
-            .matchedGeometryEffect(id: "choice", in: shared, properties: .position)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
-        ForEach(choices.indexed, id: \.element) { place, choice in ChoiceRow(choice: choice, place: place, count: choices.count).enters(place) }
         let favourites = model.favourites.compactMap(Choice.init(text:)).filter(exists)
+        let usual = [Choice.smart] + ["ca", "us"].filter { code in model.cities.contains { $0.country == code } }.map(Choice.country)
+        // What is chosen is always in sight.
+        let choices = usual.contains(model.choice) || favourites.contains(model.choice) ? usual : usual + [model.choice]
+        Color.clear.frame(height: 14)
+        ForEach(choices.indexed, id: \.element) { place, choice in
+            ChoiceRow(choice: choice, place: place, count: choices.count, shared: shared).enters(place)
+        }
         if !favourites.isEmpty {
             Heading(words: t("servers.favourites"))
             ForEach(favourites.indexed, id: \.element) { place, choice in
@@ -198,6 +194,8 @@ struct ChoiceRow: View {
     var choice: Choice
     var place: Int
     var count: Int
+    /// The name of the chosen one travels here from the home screen.
+    var shared: Namespace.ID?
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
 
@@ -207,7 +205,11 @@ struct ChoiceRow: View {
             HStack(spacing: 14) {
                 Badge(icon: icon, isStrong: isOn)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.title2)
+                    if let shared, isOn {
+                        Text(title).font(.title2).matchedGeometryEffect(id: "choice", in: shared, properties: .position)
+                    } else {
+                        Text(title).font(.title2)
+                    }
                     if let text { Text(text).font(.label1).foregroundStyle(isOn ? palette[.onSecondaryContainer] : palette[.onSurfaceVariant]) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -244,7 +246,7 @@ struct ChoiceRow: View {
         case .smart: t("choice.smart.text")
         case .country(let code): t("choice.country.text", model.cities.filter { $0.country == code }.count)
         case .server(let id): id
-        case .city: nil
+        case .city(let code): Names.about(code)
         }
     }
 }
@@ -299,7 +301,7 @@ struct CityHeader: View {
 
     private var about: String {
         let count = city.servers.count == 1 ? t("servers.one") : t("servers.count", city.servers.count)
-        return [Names.region(city.id) ?? Names.country(city.country), count].joined(separator: ", ")
+        return [Names.about(city.id), count].joined(separator: ", ")
     }
 }
 

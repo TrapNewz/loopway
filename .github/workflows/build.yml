@@ -115,7 +115,7 @@ jobs:
           archive: false
 
   pictures:
-    name: Pictures (${{ matrix.mode }})
+    name: Pictures (${{ matrix.mode }}, ${{ matrix.set }})
     needs: app
     runs-on: xcode-27
     timeout-minutes: 30
@@ -123,6 +123,9 @@ jobs:
       fail-fast: false
       matrix:
         mode: [light, dark]
+        set: [en, fr]
+        include:
+          - {mode: dark, set: more}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,19 +140,23 @@ jobs:
       - name: Take pictures
         run: |
           tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
-          ./tools/pictures.sh build/app/Debug-iphonesimulator/Loopway.app build/pictures ${{ matrix.mode }}
+          ./tools/pictures.sh build/app/Debug-iphonesimulator/Loopway.app build/pictures ${{ matrix.mode }} ${{ matrix.set }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: pictures-${{ matrix.mode }}
+          name: pictures-${{ matrix.mode }}-${{ matrix.set }}
           path: build/pictures
           if-no-files-found: ignore
 
   taps:
-    name: Taps and accessibility
+    name: Try it (${{ matrix.what }})
     needs: app
     runs-on: xcode-27
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [taps, audit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,11 +171,11 @@ jobs:
       - name: Tap through the app
         run: |
           tar -xzf "$(find build/app -name 'Loopway-simulator.tar.gz' -type f)" -C build/app
-          ./tools/taps.sh build/app
+          ./tools/taps.sh build/app ${{ matrix.what }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: taps
+          name: ${{ matrix.what }}
           path: build/taps.xcresult
           if-no-files-found: ignore
 

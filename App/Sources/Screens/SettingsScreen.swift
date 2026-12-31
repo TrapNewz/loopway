@@ -63,7 +63,7 @@ private struct SettingsHeader: View {
             Badge(icon: page.icon)
             VStack(alignment: .leading, spacing: 2) {
                 Text(t("settings.\(page.rawValue)")).font(.title2).foregroundStyle(palette[.onSurface])
-                Text(state).font(.label1).foregroundStyle(palette[.onSurfaceVariant]).contentTransition(.opacity)
+                Text(state).font(.label1).foregroundStyle(palette[.onSurfaceVariant])
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -352,7 +352,7 @@ private struct LookPage: View {
         .padding(.bottom, 8)
         SwitchRow(title: t("look.black"), text: t("look.black.text"), isOn: $look.isBlack)
         Heading(words: t("look.color"))
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 10)], spacing: 10) {
             ForEach(ColorChoice.allCases) { color in swatch(color) }
         }
         Heading(words: t("look.language"))
@@ -432,7 +432,7 @@ private struct LogPage: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(model.log.reversed()) { line in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(line.date, format: .dateTime.hour().minute().second()).font(.small).foregroundStyle(palette[.onSurfaceVariant])
+                            Text(line.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second()).font(.small).foregroundStyle(palette[.onSurfaceVariant])
                             Text(line.text).font(.label1).foregroundStyle(line.isError ? palette[.error] : palette[.onSurface]).textSelection(.enabled)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

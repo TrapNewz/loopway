@@ -40,7 +40,6 @@
 "servers.search" = "Ville ou pays";
 "servers.clear" = "Effacer la recherche";
 "servers.none" = "Importez d’abord votre fichier Mullvad, dans Réglages, sous Vos fichiers.";
-"servers.now" = "Choix actuel : %@";
 "servers.favourites" = "Favoris";
 "servers.quick" = "Rapides depuis ici";
 "servers.cities" = "Villes";
@@ -156,6 +155,7 @@
 "color.fern" = "Fougère";
 "color.iris" = "Iris";
 "color.rose" = "Rose";
+"color.ember" = "Braise";
 "color.honey" = "Miel";
 "color.mocha" = "Mocha";
 

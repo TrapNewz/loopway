@@ -73,7 +73,7 @@ struct ExpandedPage<Header: View, Content: View>: View {
         GeometryReader { area in
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
-                    header.frame(maxWidth: .infinity, alignment: .leading)
+                    header.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
                     Button { stage.close() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold))

@@ -1,8 +1,9 @@
 #!/bin/bash
-# Takes pictures of every screen in a simulator: tools/pictures.sh <Loopway.app> <folder> <light|dark>
-# English in both, French in both. Everything on them is made up, see DemoTunnel.swift.
+# Takes pictures in a simulator: tools/pictures.sh <Loopway.app> <folder> <light|dark> <en|fr|more>
+# "en" and "fr" are every screen, "more" is other colours, large text and strong contrast.
+# Everything on them is made up, see DemoTunnel.swift.
 set -euo pipefail
-app=$1 out=$2 mode=$3
+app=$1 out=$2 mode=$3 set=$4
 id=com.trapnewz.loopway
 mkdir -p "$out"
 
@@ -22,12 +23,14 @@ picture() { # name, seconds, arguments
   xcrun simctl launch "$phone" $id -mode "$mode" "$@" > /dev/null
   sleep "$wait"
   xcrun simctl io "$phone" screenshot "$out/$name.png" 2> /dev/null
+  echo "$(date +%T) $name"
 }
 
 # The very first start takes long on a new simulator.
 picture warm-up 20 -state off
 rm "$out/warm-up.png"
-for language in en fr; do
+if [ "$set" != more ]; then
+  language=$set
   p() { local name=$1; shift; picture "$language-$name" 3 -language $language "$@"; }
   p welcome-1 -state welcome
   p welcome-2 -state step2
@@ -46,10 +49,8 @@ for language in en fr; do
   for page in mode blocking auto protection look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
   p trouble-entitlement -state noEntitlement
   p trouble-extension -state noExtension
-done
-
-# The other colours, black, large text and strong contrast.
-for color in sky fern iris rose honey mocha; do picture "color-$color" 3 -language en -state connected -color $color; done
+else
+for color in sky fern iris rose ember honey mocha; do picture "color-$color" 3 -language en -state connected -color $color; done
 picture color-mocha-servers 3 -language en -state connected -color mocha -tab servers
 picture black 3 -language en -state off -black YES -tab settings
 xcrun simctl ui "$phone" content_size accessibility-large
@@ -60,6 +61,7 @@ xcrun simctl ui "$phone" content_size large
 xcrun simctl ui "$phone" increase_contrast enabled
 picture contrast 3 -language en -state connected -tab servers
 xcrun simctl ui "$phone" increase_contrast disabled
+fi
 
 # A crash leaves a report behind.
 reports=$(find ~/Library/Logs/DiagnosticReports -name 'Loopway*' 2> /dev/null || true)

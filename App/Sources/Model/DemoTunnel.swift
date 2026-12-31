@@ -51,7 +51,8 @@
                 changed()
                 return
             }
-            let selection = Selection(servers: payload.servers, facts: payload.facts)
+            // Los Angeles, wherever the Mac is that takes the pictures.
+            let selection = Selection(servers: payload.servers, facts: payload.facts, zone: TimeZone(identifier: "America/Los_Angeles")!)
             let latencies = Demo.latencies.filter { selection.cities(for: payload.choice).contains($0.key) }
             guard let first = selection.queue(for: payload.choice, latencies: latencies).first else { return }
             var next = Status(phase: .choosing, mode: payload.settings.mode, latencies: latencies)

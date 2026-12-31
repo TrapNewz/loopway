@@ -5,7 +5,7 @@
 import {writeFileSync} from 'node:fs';
 import {Hct, SchemeTonalSpot, MaterialDynamicColors} from '@material/material-color-utilities';
 
-const colors = {lagoon: 0xff00838f, sky: 0xff3f7fe0, fern: 0xff3f8f52, iris: 0xff7a5fd0, rose: 0xffc7517a, honey: 0xffc98a1b};
+const colors = {lagoon: 0xff00838f, sky: 0xff3f7fe0, fern: 0xff3f8f52, iris: 0xff7a5fd0, rose: 0xffc7517a, ember: 0xffc4633f, honey: 0xffc98a1b};
 const roles = [
   'primary', 'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'secondaryContainer', 'onSecondaryContainer',
   'tertiary', 'tertiaryContainer', 'onTertiaryContainer', 'error', 'errorContainer', 'onErrorContainer',
@@ -25,19 +25,27 @@ function row(seed, dark, contrast) {
 
 // Catppuccin (MIT, https://github.com/catppuccin/catppuccin): Mocha in the dark, Latte in the light.
 const mocha = {
-  dark: ['cba6f7', '1e1e2e', '585074', 'f1e6ff', '45475a', 'cdd6f4', '94e2d5', '2f4f52', 'c9f5ee', 'f38ba8', '5c3344', 'ffdbe4',
+  dark: ['cba6f7', '1e1e2e', '585074', 'f1e6ff', '443d5c', 'e6dcf8', '94e2d5', '2f4f52', 'c9f5ee', 'f38ba8', '5c3344', 'ffdbe4',
     '1e1e2e', '232334', '29293b', '313244', '45475a', 'cdd6f4', 'a6adc8', '7f849c', '45475a'],
-  light: ['7c2fe3', 'ffffff', 'e3d3fb', '3b0f75', 'dce0e8', '4c4f69', '179299', 'c4e6e8', '0b4a4e', 'd20f39', 'f8d3da', '6e0a20',
+  light: ['7c2fe3', 'ffffff', 'e3d3fb', '3b0f75', 'e6dcf5', '43345f', '179299', 'c4e6e8', '0b4a4e', 'd20f39', 'f8d3da', '6e0a20',
     'eff1f5', 'e9ecf1', 'e3e6ed', 'dce0e8', 'ccd0da', '4c4f69', '5c5f77', '7c7f93', 'bcc0cc'],
 };
 const strong = (row, dark) => row.map((color, i) =>
-  ['onSurface', 'onSurfaceVariant', 'outline'].includes(roles[i]) ? (dark ? 0xf5f7ff : 0x1e1f2e) : color);
+  ['onSurface', 'onSurfaceVariant', 'onSecondaryContainer', 'outline'].includes(roles[i]) ? (dark ? 0xf5f7ff : 0x1e1f2e) : color);
 
 const lines = [];
 const write = (name, dark, contrast, values) =>
   lines.push(`    "${name}-${dark ? 'dark' : 'light'}${contrast ? '-strong' : ''}": [${values.map(hex).join(', ')}],`);
 for (const contrast of [0, 1]) for (const dark of [false, true]) {
-  for (const [name, seed] of Object.entries(colors)) write(name, dark, contrast, row(seed, dark, contrast));
+  for (const [name, seed] of Object.entries(colors)) {
+    const values = row(seed, dark, contrast);
+    // Material's older, softer reds. The new ones shout.
+    if (!contrast) {
+      values[roles.indexOf('errorContainer')] = dark ? 0x8c1d18 : 0xffdad6;
+      values[roles.indexOf('onErrorContainer')] = dark ? 0xffdad6 : 0x410002;
+    }
+    write(name, dark, contrast, values);
+  }
   const values = mocha[dark ? 'dark' : 'light'].map((text) => parseInt(text, 16));
   write('mocha', dark, contrast, contrast ? strong(values, dark) : values);
 }

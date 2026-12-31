@@ -50,6 +50,20 @@ enum Names {
         return Words.locale.localizedString(forRegionCode: region) ?? region
     }
 
-    /// "California" would be nicer than "CA", but that is what people there write.
-    static func region(_ city: String) -> String? { Places.place(city).flatMap { $0.region.isEmpty ? nil : $0.region } }
+    /// The state in full. "CA" could be California or Canada.
+    static func region(_ city: String) -> String? {
+        guard let short = Places.place(city)?.region, let names = states[short] else { return nil }
+        return Words.isFrench ? names.1 : names.0
+    }
+
+    /// Where a city is: its state in the USA, its country elsewhere.
+    static func about(_ city: String) -> String { region(city) ?? country(String(city.prefix(2))) }
+
+    private static let states = [
+        "AZ": ("Arizona", "Arizona"), "CA": ("California", "Californie"), "CO": ("Colorado", "Colorado"), "FL": ("Florida", "Floride"),
+        "GA": ("Georgia", "Géorgie"), "IL": ("Illinois", "Illinois"), "MA": ("Massachusetts", "Massachusetts"), "MI": ("Michigan", "Michigan"),
+        "MO": ("Missouri", "Missouri"), "NC": ("North Carolina", "Caroline du Nord"), "NJ": ("New Jersey", "New Jersey"),
+        "NY": ("New York", "New York"), "OK": ("Oklahoma", "Oklahoma"), "OR": ("Oregon", "Oregon"), "TX": ("Texas", "Texas"),
+        "UT": ("Utah", "Utah"), "VA": ("Virginia", "Virginie"), "WA": ("Washington", "Washington"),
+    ]
 }

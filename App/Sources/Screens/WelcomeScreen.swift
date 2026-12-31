@@ -29,7 +29,7 @@ struct WelcomeScreen: View {
                     .transition(Motion.isReduced ? .opacity : .asymmetric(insertion: .offset(x: 60).combined(with: .opacity), removal: .offset(x: -60).combined(with: .opacity)))
                     Spacer(minLength: 28)
                     buttons
-                    steps.padding(.top, 24)
+                    steps.padding(.top, 8)
                 }
                 .frame(maxWidth: 480)
                 .padding(.horizontal, 28)
@@ -50,7 +50,15 @@ struct WelcomeScreen: View {
         }
         .sheet(isPresented: $isShowingHow) {
             Themed(look: model.look) {
-                ScrollView { HowTo().padding(20).padding(.top, 12) }.background(HowTo.ground)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        HowTo()
+                        Button(t("close")) { isShowingHow = false }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("closeHow")
+                    }
+                    .padding(20)
+                    .padding(.top, 12)
+                }
+                .background(HowTo.ground)
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -71,7 +79,7 @@ struct WelcomeScreen: View {
         if step == .connect {
             ConnectButton().frame(width: size, height: size).transition(.opacity)
         } else {
-            MorphShape(square: step == .bring ? 0 : 0.6, wave: step == .bring ? 0.06 : 0.02)
+            MorphShape(square: 0, wave: step == .bring ? 0.06 : 0.03, turn: step == .bring ? 0 : 0.5 / 9)
                 .fill(palette[step == .bring ? .primaryContainer : .tertiaryContainer])
                 .frame(width: size, height: size)
                 .overlay {
@@ -98,7 +106,7 @@ struct WelcomeScreen: View {
                 Button(t("welcome.later")) { withAnimation(Motion.slow) { model.hasStarted = true } }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("later")
             }
         }
-        .frame(minHeight: 188, alignment: .top)
+        .frame(minHeight: 188, alignment: .bottom)
     }
 
     private var steps: some View {
@@ -107,6 +115,7 @@ struct WelcomeScreen: View {
                 Capsule().fill(one == step ? palette[.primary] : palette[.outlineVariant]).frame(width: one == step ? 28 : 8, height: 8)
             }
         }
+        .frame(minHeight: 44)
         .accessibilityElement()
         .accessibilityLabel(t("welcome.step", step.rawValue + 1))
     }
