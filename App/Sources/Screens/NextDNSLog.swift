@@ -15,15 +15,19 @@ struct LookupLog: View {
         var isLive: Bool
         var isSeen: Bool
         var round: Int
+        var visit: Int?
     }
     @State private var round = 0
+    @State private var visit: Int?
 
     var body: some View {
         let log = model.nextDNS.log
         LogState { round += 1 }
-        if model.nextDNS.profiles.count > 1 { ProfileChips() }
+        // Also a single one, if the chosen one is gone, as in the dashboard.
+        if model.nextDNS.profiles.count > 1 || (log.state == .failed(.noProfile) && !model.nextDNS.profiles.isEmpty) { ProfileChips() }
         Field(prompt: t("nextdns.log.search"), text: $typed, keyboard: .URL) {}
             .accessibilityIdentifier("nextdns.log.search")
+            .opacity(isCovered ? 0 : 1)
             .padding(.top, 9)
         Flow {
             ForEach([false, true], id: \.self) { isBlockedOnly in
@@ -36,8 +40,9 @@ struct LookupLog: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
         if log.hidesDomains { Note(t("nextdns.log.hidden")) }
-        // New rows only move the others while the first one is in sight.
-        Color.clear.frame(height: 1).onScrollVisibilityChange(threshold: 0.01) { log.isAtTop = $0 }
+        // New rows only move what someone reads if the first one is above the edge. With large text
+        // or many profiles it starts below the screen, and there it may move.
+        Color.clear.frame(height: 1).onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY >= 0 } action: { log.isAtTop = $0 }
         // One after the other, because there can be a thousand.
         LazyVStack(spacing: 3) {
             ForEach(log.lookups) { lookup in
@@ -47,24 +52,29 @@ struct LookupLog: View {
             }
             end
         }
-        // Not in the picture iOS keeps of the app for its overview.
-        .opacity(scene == .background ? 0 : 1)
+        .opacity(isCovered ? 0 : 1)
         .privacySensitive()
+        .onAppear { visit = log.enter(wanted) }
         .task(id: moment) {
-            guard moment.isSeen, let resolver = model.nextDNS.resolver else { return }
-            await log.run(resolver)
+            await log.run(model.nextDNS.resolver, for: visit, isSeen: moment.isSeen)
         }
         // Not for every letter: NextDNS counts the questions.
         .task(id: typed) {
             try? await Task.sleep(for: .milliseconds(600))
-            if !Task.isCancelled { log.filter.words = typed }
+            if !Task.isCancelled { log.filter.words = wanted }
         }
-        .onDisappear { log.clear() }
+        .onDisappear { log.leave(visit) }
     }
+
+    /// A space more at the end isn't another question.
+    private var wanted: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Nothing of it is in the picture iOS keeps of the app for its overview.
+    private var isCovered: Bool { scene == .background }
 
     private var moment: Moment {
         let log = model.nextDNS.log
-        return Moment(profile: model.nextDNS.resolver?.profile, filter: log.filter, isLive: log.isLive, isSeen: scene != .background, round: round)
+        return Moment(profile: model.nextDNS.resolver?.profile, filter: log.filter, isLive: log.isLive, isSeen: scene != .background, round: round, visit: visit)
     }
 
     /// Only the ends of the list have large corners.
@@ -97,6 +107,12 @@ private struct LogState: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
 
+    /// How this iPhone gets to the internet.
+    private struct Way: Equatable {
+        var phase: AppModel.Phase
+        var server: String?
+    }
+
     var body: some View {
         let log = model.nextDNS.log
         StateCard(icon: icon, isGood: log.state == .live, title: title, text: text) {
@@ -119,6 +135,9 @@ private struct LogState: View {
             }
         }
         .animation(Motion.color, value: log.state)
+        // A line through a server that isn't used anymore can stay silent for minutes before it
+        // ends. And without a way there was no log, but now there may be one.
+        .onChange(of: Way(phase: model.phase, server: model.status?.server)) { again() }
         if log.state == .notRecording, let profile = model.nextDNS.resolver?.profile, let page = URL(string: "https://my.nextdns.io/\(profile)/settings") {
             Link(destination: page) { Label(t("nextdns.log.open"), systemImage: "arrow.up.right") }
                 .buttonStyle(MaterialButton(kind: .tonal, isWide: true))

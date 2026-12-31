@@ -58,6 +58,32 @@ import Testing
         #expect(empty.lookups.isEmpty && empty.cursor == nil && empty.stream == nil)
     }
 
+    /// Whoever gets a device to look something up chooses the name.
+    @Test func strangeNames() throws {
+        let read = { (domain: String) throws -> String? in
+            let row = try JSONSerialization.data(withJSONObject: ["timestamp": "2026-11-30T10:15:24.068Z", "domain": domain, "device": ["name": domain]])
+            let one = NextDNS.lookup(NextDNS.Event(id: nil, data: row))
+            #expect(one?.device == one?.domain && one != nil)
+            return one?.domain
+        }
+        // Written backwards it would look like another website.
+        #expect(try read("\u{202E}moc.elpmaxe\u{202C}.example") == "moc.elpmaxe.example")
+        #expect(try read("a\u{0}b\u{1B}\u{2066}.example\u{200F}") == "ab.example")
+        #expect(try read(" \u{0}\n\u{202E} ") == nil)
+        #expect(try read("a\n\n b") == "a b")
+        // One letter with thousands of marks above it.
+        #expect(try read("a" + String(repeating: "\u{0301}", count: 20_000))?.unicodeScalars.count == 300)
+        for fine in ["é.example", "xn--e1afmkfd.example", "👨‍👩‍👧 iPhone", "_dmarc.example", "例え.example", "%@ %d %n"] { #expect(try read(fine) == fine) }
+    }
+
+    @Test func timesInAnyForm() throws {
+        let time = { (text: String) in NextDNS.lookup(NextDNS.Event(id: nil, data: Data(#"{"timestamp":"\#(text)"}"#.utf8)))?.date.timeIntervalSince1970 }
+        #expect(time("2026-11-30T10:15:24Z") == 1_796_033_724)
+        for text in ["2026-11-30T10:15:24.068Z", "2026-11-30T10:15:24.068123Z", "2026-11-30T10:15:24.068123456Z", "2026-11-30T05:15:24.068-05:00", "2026-11-30T10:15:24.068+00:00"] {
+            #expect(abs((time(text) ?? 0) - 1_796_033_724.068) < 0.001, "\(text)")
+        }
+    }
+
     @Test func refusals() {
         #expect(problem { try NextDNS.logPage(answer(#"{"errors":[{"code":"authRequired"}]}"#, 403)) } == .wrongKey)
         #expect(problem { try NextDNS.logPage(answer(#"{"errors":[{"code":"notFound"}]}"#, 404)) } == .noProfile)
