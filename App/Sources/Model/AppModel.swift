@@ -79,6 +79,7 @@ final class AppModel {
         owes = shelf.load("owes", false)
         shelf.save(seed, "seed")
         if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
+        dropLostChoice()
         if usesLocation { position = PlaceFile.load() } else { try? PlaceFile.delete() }
         tellPlace()
         nextDNS.note = { [weak self] in self?.tunnel.note($0, isError: false) }
@@ -322,6 +323,8 @@ final class AppModel {
         withAnimation(Motion.spatial) { work(&settings) }
         guard settings != old else { return }
         shelf.save(settings, "settings")
+        // Nobody looked while only the loopback was wanted.
+        if settings.mode.hasVPN, !old.mode.hasVPN { checkPlace() }
         if settings.dns != old.dns {
             #if targetEnvironment(simulator)
                 isNamesPosed = false
@@ -404,6 +407,8 @@ final class AppModel {
         case searching
         /// `city` is a code like `us-lax`: the nearest city with a server, not the user's own.
         case near(city: String, at: Date)
+        /// Found, but no file says in which city a server is.
+        case found(at: Date)
         /// iOS doesn't allow it. Only the iPhone's settings can change that.
         case denied
         case failed
@@ -446,7 +451,11 @@ final class AppModel {
         guard imported != nil, settings.mode.hasVPN else { return }
         // Numbers from another place would choose the wrong city.
         dropNumbers()
-        guard phase != .off else { return await measure(isRefresh: true) }
+        guard phase != .off else {
+            // For the next time iOS starts the VPN by itself.
+            pass()
+            return await measure(isRefresh: true)
+        }
         guard await tunnel.send(.refresh(payload)) != nil else { return pass() }
         // A look that was on its way still brought the old ones.
         dropNumbers()
@@ -519,14 +528,17 @@ final class AppModel {
             return tellPlace()
         }
         // Without a place yet, or when asked for one, it says that it is looking.
-        if asks || position == nil { withAnimation(Motion.color) { whereabouts = .searching } }
+        if asks || !hasPlace { withAnimation(Motion.color) { whereabouts = .searching } }
         let found = await locator.find()
         guard mine == placeWave else { return }
         // A quiet look that found nothing changes nothing: the place from before still counts.
-        hasFailedPlace = found == nil && (asks || position == nil)
+        hasFailedPlace = found == nil && (asks || !hasPlace)
         if let found { keepPlace(found) } else { tunnel.note("iOS didn't say where the phone is", isError: false) }
         tellPlace()
     }
+
+    /// One from before a journey is none.
+    private var hasPlace: Bool { position?.isUsable() == true }
 
     private func keepPlace(_ new: Position) {
         let isElsewhere = new.isFar(from: position)
@@ -552,8 +564,10 @@ final class AppModel {
     }
 
     private func tellPlace() {
-        let near = position.flatMap { place in
-            place.isUsable() ? Places.nearest(place, among: cities.map(\.id)).map { Whereabouts.near(city: $0, at: place.date) } : nil
+        let known = position.flatMap { place -> Whereabouts? in
+            guard place.isUsable() else { return nil }
+            let city = Places.nearest(place, among: cities.map(\.id))
+            return city.map { .near(city: $0, at: place.date) } ?? .found(at: place.date)
         }
         let new: Whereabouts
         switch locator.permission {
@@ -561,7 +575,7 @@ final class AppModel {
         case .denied: new = .denied
         // An old answer doesn't hide that the last look found nothing.
         case .allowed where hasFailedPlace: new = .failed
-        case .allowed, .unasked: new = near ?? .unasked
+        case .allowed, .unasked: new = known ?? .unasked
         }
         if new != whereabouts { withAnimation(Motion.color) { whereabouts = new } }
     }
@@ -671,15 +685,20 @@ final class AppModel {
         }
         withAnimation(Motion.spatial) { take(all, facts, factsDate) }
         tellPlace()
-        // A choice that no longer exists would never connect.
-        if Selection(servers: all.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
+        dropLostChoice()
         notice = .imported(servers: new.servers.count, left: new.left)
         imports += 1
         pass()
         Task {
             await refreshFacts()
-            await measure()
+            // There may be numbers from a moment ago, but none for the new cities.
+            await measure(isRefresh: phase == .off)
         }
+    }
+
+    /// A choice whose servers are gone would never connect.
+    private func dropLostChoice() {
+        if let imported, Selection(servers: imported.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
     }
 
     /// Times for the cities people are likely to want. While connected, the tunnel measures
@@ -722,9 +741,16 @@ final class AppModel {
         #endif
     }
 
-    /// Mullvad's public list, at most twice a day. Nothing about the user is in the request.
+    private var isAskingFacts = false
+
+    /// Mullvad's public list, at most twice a day, and only with their servers. Nothing about the
+    /// user is in the request.
     private func refreshFacts() async {
-        guard let imported, settings.mode.hasVPN, Date.now.timeIntervalSince(factsDate ?? .distantPast) > 43200 else { return }
+        guard let imported, ServerList.isNeeded(for: imported.servers), settings.mode.hasVPN, !isAskingFacts,
+            Date.now.timeIntervalSince(factsDate ?? .distantPast) > 43200
+        else { return }
+        isAskingFacts = true
+        defer { isAskingFacts = false }
         #if !targetEnvironment(simulator)
             let quiet = URLSessionConfiguration.ephemeral
             quiet.httpCookieStorage = nil
@@ -732,8 +758,10 @@ final class AppModel {
             guard let (data, response) = try? await URLSession(configuration: quiet).data(from: URL(string: ServerList.address)!),
                 (response as? HTTPURLResponse)?.statusCode == 200, let new = ServerList.read(data)
             else { return }
+            // Meanwhile another file may have come, or everything was deleted.
+            guard let now = self.imported else { return }
             (facts, factsDate) = (new, .now)
-            try? shelf.save(imported, facts: facts, date: factsDate)
+            try? shelf.save(now, facts: facts, date: factsDate)
         #endif
     }
 
