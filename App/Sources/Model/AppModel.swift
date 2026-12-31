@@ -81,6 +81,7 @@ final class AppModel {
         if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
         if usesLocation { position = PlaceFile.load() } else { try? PlaceFile.delete() }
         tellPlace()
+        nextDNS.note = { [weak self] in self?.tunnel.note($0, isError: false) }
         nextDNS.used = { [weak self] in
             guard let self, usesNextDNS, case .nextDNS(let resolver) = settings.dns.chosen else { return nil }
             return resolver.profile
@@ -778,7 +779,11 @@ final class AppModel {
             if let server = Self.server(wanted.string(forKey: "dns")) { settings.dns = DNSChoice(overrides: true, server: server) }
             isNamesPosed = wanted.string(forKey: "dnsstate") != nil
             if wanted.string(forKey: "dnsstate") == "fails" { dns.pose(.fails) }
-            if wanted.string(forKey: "nextdns") == "key" { nextDNS.pose() }
+            switch wanted.string(forKey: "nextdns") {
+            case "key": nextDNS.pose()
+            case "unclear": nextDNS.pose(isUnclear: true)
+            default: break
+            }
             if state == "welcome" {
                 (imported, cities, hasStarted) = (nil, [], false)
                 return

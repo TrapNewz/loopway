@@ -23,6 +23,9 @@ final class NextDNSModel {
     /// The profile this iPhone's lookups are sent to, or nothing if they don't go to NextDNS.
     @ObservationIgnored var used: @MainActor () -> String? = { nil }
 
+    /// For the live log. Never with anything of the account in it.
+    @ObservationIgnored var note: @MainActor (String) -> Void = { _ in }
+
     /// Only here and in the app's Keychain. The VPN part never gets it.
     @ObservationIgnored private var key: NextDNS.Key?
     @ObservationIgnored private let box = KeychainBox(name: "nextdns")
@@ -206,18 +209,37 @@ final class NextDNSModel {
         let mine = checks
         usage = .checking
         #if targetEnvironment(simulator)
-            let found = used() == nil ? NextDNS.Usage.inactive : .active(way: "DOH")
+            let found = isPosedUnclear ? NextDNS.Usage.unclear : used() == nil ? .inactive : .active(way: "DOH")
         #else
             // The answer names the profile in a way that only the list explains.
             if let key, profiles.isEmpty, case .success(let list) = await Self.findProfiles(key), self.key == key, profiles.isEmpty { profiles = list }
-            let found = switch await NextDNSClient.ask(NextDNS.testURL, key: nil) {
-            case .success(let answer) where answer.status == 200: NextDNS.usage(answer.data, profile: used() ?? profile, known: profiles)
-            default: NextDNS.Usage.offline
+            var found = await askUsage()
+            // One lost answer right after connecting is nothing to worry anyone with.
+            if found == .offline || found == .unclear, checks == mine, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                if checks == mine, !Task.isCancelled { found = await askUsage() }
             }
         #endif
         guard checks == mine else { return }
         usage = Task.isCancelled ? .unknown : found
     }
+
+    #if !targetEnvironment(simulator)
+        private func askUsage() async -> NextDNS.Usage {
+            switch await NextDNSClient.ask(NextDNS.testURL, key: nil) {
+            case .success(let answer):
+                let found = answer.status == 200 ? NextDNS.usage(answer.data, profile: used() ?? profile, known: profiles) : .unclear
+                if found == .unclear {
+                    let kind = answer.data.first == UInt8(ascii: "<") ? "a web page" : "\(answer.data.count) bytes"
+                    note("NextDNS doesn't say if this iPhone uses it: HTTP \(answer.status), \(kind)")
+                }
+                return found
+            case .failure(let why):
+                note("Couldn't ask NextDNS if this iPhone uses it: \(why)")
+                return .offline
+            }
+        }
+    #endif
 
     /// The usage is only true for the connection it was asked in.
     func connectionChanged() {
@@ -226,10 +248,13 @@ final class NextDNSModel {
     }
 
     #if targetEnvironment(simulator)
+        @ObservationIgnored private var isPosedUnclear = false
+
         /// For pictures: an account with numbers, without waiting.
-        func pose() {
+        func pose(isUnclear: Bool = false) {
+            isPosedUnclear = isUnclear
             (key, hasKey, profiles) = (NextDNS.Key("made-up-for-pictures"), true, NextDNSDemo.profiles)
-            (profile, range, usage) = (NextDNSDemo.profiles[0].id, .day, .active(way: "DOH"))
+            (profile, range, usage) = (NextDNSDemo.profiles[0].id, .day, isUnclear ? .unclear : .active(way: "DOH"))
             (dashboard, loadedAt, lastLoad) = (NextDNSDemo.dashboard(.day), .now, .now)
         }
     #endif

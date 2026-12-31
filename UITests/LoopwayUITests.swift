@@ -172,6 +172,13 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertFalse(button("nextdns.connect").isEnabled)
     }
 
+    /// A check that failed says so. It never says that NextDNS isn't used.
+    func testNextDNSThatCannotBeChecked() {
+        launch("-state", "connected", "-tab", "settings", "-page", "nextdns", "-dns", "nextdns", "-nextdns", "unclear")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t check'")).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'doesn’t use'")).firstMatch.exists)
+    }
+
     func testDeleteEverything() {
         launch("-state", "connected", "-tab", "settings", "-page", "files")
         tap("Delete everything")

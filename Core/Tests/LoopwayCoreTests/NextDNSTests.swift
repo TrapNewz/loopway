@@ -177,7 +177,14 @@ import Testing
         #expect(use(#"{"status":"ok","protocol":"UDP"}"#, "abc123", [home]) == .otherProfile, "no profile at all")
         #expect(use(#"{"status":"ok","profile":"abc123"}"#, "abc123", [home]) == .active(way: ""))
         #expect(use(#"{"status":"unconfigured","resolver":"192.0.2.1"}"#, "abc123", [home]) == .inactive)
-        #expect(use(#"{"status":"newkind"}"#, "abc123", [home]) == .inactive)
-        for bad in ["", "<html>", "[]", "{}", #"{"status":7}"#] { #expect(use(bad, "abc123", [home]) == .offline, "\(bad)") }
+    }
+
+    /// 0.2.0 said "can't be reached" on a phone that used NextDNS: the page for browsers came back.
+    @Test func usageThatNobodyKnowsIsNotANo() {
+        let home = NextDNS.Profile(id: "abc123", name: nil, fingerprint: "fp0123456789abcdef")
+        let page = "<!doctype html><html><head><title>NextDNS</title></head><body><script src=\"/app.js\"></script></body></html>"
+        for odd in [page, "", "[]", "{}", #"{"status":7}"#, #"{"status":"newkind"}"#, #"{"status":""}"#] {
+            #expect(NextDNS.usage(Data(odd.utf8), profile: "abc123", known: [home]) == .unclear, "\(odd)")
+        }
     }
 }

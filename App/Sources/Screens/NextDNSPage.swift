@@ -139,7 +139,7 @@ private struct UsageCard: View {
         case .otherProfile: "person.2.fill"
         case .inactive: "minus"
         case .unknown, .checking: "ellipsis"
-        case .offline: "wifi.slash"
+        case .offline, .unclear: "questionmark"
         }
     }
 
@@ -150,7 +150,8 @@ private struct UsageCard: View {
         case .inactive: t("nextdns.usage.inactive")
         case .unknown: t("nextdns.usage.unknown")
         case .checking: t("nextdns.usage.checking")
-        case .offline: t("nextdns.usage.offline")
+        // Not knowing is not a no.
+        case .offline, .unclear: t("nextdns.usage.unclear")
         }
     }
 
@@ -159,7 +160,10 @@ private struct UsageCard: View {
         case .active(let way): Self.name(of: way)
         case .otherProfile: t("nextdns.usage.other.text")
         case .inactive: t("nextdns.usage.inactive.text")
-        case .unknown, .checking, .offline: t("nextdns.usage.about")
+        case .unknown: t("nextdns.usage.unknown.text")
+        case .checking: t("nextdns.usage.checking.text")
+        case .offline: t("nextdns.usage.offline.text")
+        case .unclear: t("nextdns.usage.unclear.text")
         }
     }
 

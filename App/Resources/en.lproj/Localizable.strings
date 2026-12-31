@@ -200,9 +200,12 @@
 "nextdns.usage.inactive" = "This iPhone doesn’t use NextDNS";
 "nextdns.usage.inactive.text" = "What it does now isn’t in these numbers.";
 "nextdns.usage.unknown" = "Not checked yet";
+"nextdns.usage.unknown.text" = "The arrow asks if this iPhone uses NextDNS.";
 "nextdns.usage.checking" = "Checking";
-"nextdns.usage.offline" = "NextDNS can’t be reached";
-"nextdns.usage.about" = "Whether this iPhone uses NextDNS";
+"nextdns.usage.checking.text" = "Asking if this iPhone uses NextDNS.";
+"nextdns.usage.unclear" = "Couldn’t check";
+"nextdns.usage.offline.text" = "NextDNS didn’t answer, so it isn’t known if this iPhone uses it.";
+"nextdns.usage.unclear.text" = "NextDNS didn’t say if this iPhone uses it.";
 "nextdns.usage.check" = "Check again";
 "nextdns.use" = "Use NextDNS in the VPN";
 "nextdns.profile" = "Profile";

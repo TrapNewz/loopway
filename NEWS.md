@@ -1,5 +1,13 @@
 # News
 
+## 0.2.1
+Fixed: the NextDNS page said "NextDNS can't be reached" on an iPhone that was using it. Loopway got NextDNS's web page instead of the plain answer, because it asked in the wrong way. Now it asks like NextDNS's own test tool.
+
+- If a check fails, Loopway says "Couldn't check". It no longer looks as if you weren't connected.
+- The line under it is a full sentence now.
+
+The new way to ask is tested against the real NextDNS, but not yet on an iPhone. Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.
+
 ## 0.2.0
 Confirmed on a real iPhone: the VPN connects. New in this version, tested automatically but not yet on an iPhone:
 
