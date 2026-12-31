@@ -83,7 +83,7 @@ public struct ZipReader {
         String(bytes: name, encoding: .utf8) ?? String(name.map { $0 < 128 ? Character(Unicode.Scalar($0)) : dosLetters[Int($0) - 128] })
     }
 
-    /// The upper half of code page 850. Of 437, the American one, it has all letters of Western Europe at the same places.
+    /// The upper half of code page 850. 437, the American one, has nearly all of these letters at the same places.
     private static let dosLetters = Array(
         "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐"
             + "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u{AD}±‗¾¶§÷¸°¨·¹³²■\u{A0}")

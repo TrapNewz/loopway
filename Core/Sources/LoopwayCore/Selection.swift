@@ -231,6 +231,16 @@ public struct SwitchRule: Sendable, Equatable {
     public static let earlyRounds = 2
     public static let earlyPause: TimeInterval = 10
 
+    /// Seconds in which a city whose server didn't connect isn't gone back to. A server can answer
+    /// pings for years after the subscription ended. Each time it fails again, it is twice as long.
+    public static let distrust: TimeInterval = 3600
+    public static let longestDistrust: TimeInterval = 8 * 3600
+
+    private struct Failure: Equatable, Sendable {
+        var last: Date
+        var count: Int
+    }
+    private var failures: [String: Failure] = [:]
     private var challenger: String?
     private var streak = 0
     private var last: Date?
@@ -259,6 +269,20 @@ public struct SwitchRule: Sendable, Equatable {
         (challenger, streak, last, began) = (nil, 0, now, nil)
     }
 
+    /// The server of this city didn't answer, and another city is next.
+    public mutating func failed(_ city: String, at now: Date) {
+        switched(at: now)
+        failures[city] = Failure(last: now, count: (failures[city]?.count ?? 0) + 1)
+    }
+
+    /// Whether a good number for this city says that it would connect.
+    public func trusts(_ city: String, at now: Date) -> Bool {
+        guard let failure = failures[city] else { return true }
+        let pause = min(Self.longestDistrust, Self.distrust * pow(2, Double(failure.count - 1)))
+        // `abs`, because a clock can be put back.
+        return abs(now.timeIntervalSince(failure.last)) >= pause
+    }
+
     private func isEarly(at now: Date) -> Bool {
         guard let began else { return false }
         return now >= began && now.timeIntervalSince(began) < Self.early
@@ -275,7 +299,7 @@ public struct SwitchRule: Sendable, Equatable {
         // Without a number for the own city there is nothing to compare. If the server is
         // down, `HealthRule` notices.
         guard let own = latencies[current], own.isTime,
-            let best = latencies.filter({ $0.key != current && $0.value.isTime }).min(by: { ($0.value, $0.key) < ($1.value, $1.key) }),
+            let best = latencies.filter({ $0.key != current && $0.value.isTime && trusts($0.key, at: now) }).min(by: { ($0.value, $0.key) < ($1.value, $1.key) }),
             own - best.value >= max(gain, own * part),
             !isBusy || own - best.value >= Self.gainWhileBusy
         else {

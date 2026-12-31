@@ -185,6 +185,30 @@ import Testing
         #expect(queue[0].reason == .quickest(milliseconds: 20, of: 1) && queue.dropFirst().allSatisfy { $0.reason == .instead(of: "a") })
     }
 
+    /// The subscription of the nearest one is over, but it still answers pings, and always wins.
+    /// Going back would cut every connection for some seconds, all day long.
+    @Test func aServerThatFailedIsLeftAlone() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var rule = SwitchRule()
+        rule.connected(at: start)
+        rule.failed("ca-mtr", at: start)
+        var tries: [Int] = []
+        for minute in 1...(24 * 60) {
+            let now = start + Double(minute) * 60
+            guard let city = rule.round(current: "ca-tor", latencies: ["ca-mtr": 8, "ca-tor": 40], at: now) else { continue }
+            #expect(city == "ca-mtr" && rule.trusts(city, at: now))
+            tries.append(minute)
+            rule.failed(city, at: now)
+        }
+        #expect(tries.count <= 5 && tries.first ?? 0 >= 60, "\(tries)")
+        // Others are as welcome as ever, and whoever connects anew starts from zero.
+        rule.failed("ca-mtr", at: start + 100_000)
+        for second in [700.0, 800, 900] { _ = rule.round(current: "ca-tor", latencies: ["ca-mtr": 8, "us-nyc": 12, "ca-tor": 40], at: start + 100_000 + second) }
+        #expect(rule.round(current: "ca-tor", latencies: ["ca-mtr": 8, "us-nyc": 12, "ca-tor": 40], at: start + 101_000) == "us-nyc")
+        rule.connected(at: start + 101_000)
+        #expect(rule.trusts("ca-mtr", at: start + 101_000))
+    }
+
     /// Home and office are in the same city. If the office doesn't answer, home is no replacement.
     @Test func oneNetworkIsNoReplacementForAnother() {
         let identity = { (key: Character, network: String?) in Identity(key: SecretKey(base64: Made.key(key))!, addresses: ["10.2.0.2/32"], dns: [], allowed: network.map { [$0] }) }
