@@ -1,9 +1,9 @@
 import Foundation
 
-/// Turns a zip or single files into servers.
+/// Turns files of any kind, also in a zip, into servers.
 public struct Import: Equatable, Sendable {
     public enum Problem: Error, Equatable, Sendable {
-        /// Nothing in there looked like a Mullvad file.
+        /// Nothing in there looked like a file with servers.
         case nothingFound
         case notAZip, damaged, locked, tooLarge
         /// Known, but it needs another kind of VPN than the one in here.
@@ -43,6 +43,8 @@ public struct Import: Equatable, Sendable {
             case groups
             /// Lists the file wants to load from the internet.
             case downloads
+            /// The file's own DNS settings, or a part of them. DNS is chosen in Loopway.
+            case dns
         }
 
         public var kind: Kind
@@ -57,51 +59,45 @@ public struct Import: Equatable, Sendable {
     public enum Kind: String, CaseIterable, Sendable { case wireGuard, clash, openVPN }
 
     public static func read(_ files: [(name: String, data: Data)]) throws(Problem) -> Import {
-        var entries: [(name: String, data: Data, file: String)] = []
+        var basket = Basket()
         for file in files {
-            guard ZipReader.looksLikeZip(file.data) || file.name.lowercased().hasSuffix(".zip") else {
-                entries.append((file.name, file.data, file.name))
-                continue
-            }
-            do {
-                entries += try ZipReader.read(file.data) { $0.lowercased().hasSuffix(".conf") }.map { ($0.name, $0.data, file.name) }
-            } catch let problem as ZipReader.Problem {
-                switch problem {
-                case .notAZip: throw .notAZip
-                case .damaged: throw .damaged
-                case .locked: throw .locked
-                case .tooLarge: throw .tooLarge
-                }
-            } catch { throw .damaged }
+            if ZipReader.looksLikeZip(file.data) { basket.unpack(file) } else { basket.add(file.name, file.data, from: file.name) }
         }
-        guard !entries.isEmpty else { throw .nothingFound }
-
-        var servers: [String: Server] = [:]
-        var identities: [Identity] = []
-        var left: [Left] = []
-        for entry in entries {
-            do {
-                let result = try ConfReader.read(name: entry.name, data: entry.data)
-                let place = identities.firstIndex(of: result.identity) ?? identities.count
-                if place == identities.count { identities.append(result.identity) }
-                var server = result.server
-                (server.identity, server.file) = (place, entry.file)
-                servers[server.id] = server
-            } catch let problem as ConfReader.Problem {
-                left.append(Left(.file(problem), name: entry.name))
-            } catch { throw .damaged }
-        }
-        guard !identities.isEmpty else {
-            if case .file(let problem) = left.first?.kind { throw .unreadable(left[0].name ?? "", problem) }
-            throw .nothingFound
-        }
-        return Import(identities: identities, servers: servers.values.sorted { $0.id < $1.id }, left: left)
+        return try basket.result()
     }
 
     /// Adds to what is there. A server that comes back replaces the old one. If it comes back with
     /// another key, the user made a new one, and what is left of the old one can't connect anymore.
     public func added(to old: Import?) -> Import {
         guard let old else { return self }
+        return beside(old).joined(to: old)
+    }
+
+    /// Two providers may both call a server "US 1". Then the new one gets another ID, or it would
+    /// push the old one out. A name like `ca-mtr-wg-301` exists only once.
+    private func beside(_ old: Import) -> Import {
+        let theirs = Dictionary(old.servers.map { ($0.id, $0) }) { $1 }
+        var taken = Set(servers.map(\.id))
+        var numbers: [String: Int] = [:]
+        var new = self
+        for (place, server) in servers.enumerated() where server.place != nil {
+            let isFree = { (id: String) -> Bool in
+                guard let other = theirs[id] else { return true }
+                return other.isSame(as: server) || old.identity(of: other)?.key == identity(of: server)?.key
+            }
+            if isFree(server.id) { continue }
+            var id = server.id
+            repeat {
+                numbers[server.id, default: 1] += 1
+                id = "\(server.id)-\(numbers[server.id] ?? 0)"
+            } while taken.contains(id) || !isFree(id)
+            taken.insert(id)
+            new.servers[place].id = id
+        }
+        return new
+    }
+
+    private func joined(to old: Import) -> Import {
         let mine = Dictionary(servers.map { ($0.id, $0) }) { $1 }
         var renewed: Set<Int> = []
         for server in old.servers {
@@ -136,4 +132,132 @@ public struct Import: Equatable, Sendable {
         guard !servers.isEmpty else { return nil }
         return Import(identities: identities, servers: servers.sorted { $0.id < $1.id }, left: left)
     }
+}
+
+extension Server {
+    /// Whether both are one machine, whatever they are called.
+    fileprivate func isSame(as other: Server) -> Bool { publicKey == other.publicKey && host == other.host }
+}
+
+/// What was found so far, in all the files of one import. One that can't be used never stops the others.
+private struct Basket {
+    private var servers: [String: Server] = [:]
+    private var identities: [Identity] = []
+    private var places: [Identity: Int] = [:]
+    private var left: [Import.Left] = []
+    /// The number to try next for a name that several servers have.
+    private var numbers: [String: Int] = [:]
+    /// The first zip or profile that couldn't be read at all.
+    private var problem: Import.Problem?
+    private var kinds: Set<Import.Kind> = []
+
+    /// A zip is read by names first: what else is in there is mostly text for people.
+    mutating func unpack(_ file: (name: String, data: Data)) {
+        let isNamed = { (name: String, ends: [String]) in ends.contains { name.lowercased().hasSuffix($0) } }
+        // The limits for WireGuard files are small. A profile may be larger, but not without end.
+        var limits = ZipReader.Limits()
+        (limits.file, limits.total) = (ClashReader.mostBytes, 4 * ClashReader.mostBytes)
+        do {
+            var entries = try ZipReader.read(file.data) { isNamed($0, [".conf"]) }
+            entries += try ZipReader.read(file.data, limits: limits) { isNamed($0, [".yaml", ".yml", ".ovpn"]) }
+            for entry in entries { add(entry.name, entry.data, from: file.name) }
+            guard entries.isEmpty else { return }
+            // Maybe their names were changed on the way.
+            let others = (try? ZipReader.read(file.data, limits: limits) { !$0.contains(".") || isNamed($0, [".txt", ".json"]) }) ?? []
+            for entry in others {
+                guard let text = FileKind.text(of: entry.data), FileKind.of(text) != .unknown else { continue }
+                add(entry.name, entry.data, from: file.name)
+            }
+        } catch {
+            let why: Import.Problem = switch error as? ZipReader.Problem {
+            case .notAZip: .notAZip
+            case .locked: .locked
+            case .tooLarge: .tooLarge
+            case .damaged, nil: .damaged
+            }
+            skip(file.name, why)
+        }
+    }
+
+    mutating func add(_ name: String, _ data: Data, from file: String) {
+        guard data.count <= ClashReader.mostBytes else { return skip(name, .tooLarge) }
+        guard let text = FileKind.text(of: data) else {
+            return name.lowercased().hasSuffix(".zip") ? skip(name, .notAZip) : leave(name, .notText)
+        }
+        let kind = FileKind.of(text)
+        switch kind {
+        case .clash:
+            do {
+                let found = try ClashReader.read(text)
+                kinds.insert(.clash)
+                for (server, identity) in found.servers { take(server, identity, from: file) }
+                found.left.forEach { add($0) }
+            } catch .tooLarge { skip(name, .tooLarge) } catch { leave(name, .notText) }
+        case .openVPN:
+            kinds.insert(.openVPN)
+            add(Import.Left(.servers("openvpn"), name: name))
+        case .links(let links):
+            kinds.insert(.clash)
+            ClashReader.left(links).forEach { add($0) }
+        case .unknown where name.lowercased().hasSuffix(".zip"): skip(name, .notAZip)
+        case .unknown where [".yaml", ".yml"].contains { name.lowercased().hasSuffix($0) }: leave(name, .notText)
+        case .wireGuard, .unknown:
+            do {
+                let found = try ConfReader.read(name: name, data: Data(text.utf8))
+                take(found.server, found.identity, from: file)
+            } catch { leave(name, error as? ConfReader.Problem ?? .notText) }
+        }
+    }
+
+    private mutating func take(_ server: Server, _ identity: Identity, from file: String) {
+        var server = server
+        // The same names come back in every file of a provider, and the newest counts. Names that
+        // people made up can stand for several servers.
+        if let old = servers[server.id], server.place != nil || server.name != nil {
+            // Twice the very same one.
+            if old.isSame(as: server), old.port == server.port, identities[old.identity ?? 0] == identity { return }
+            let id = server.id
+            repeat {
+                numbers[id, default: 1] += 1
+                server.id = "\(id)-\(numbers[id] ?? 0)"
+            } while servers[server.id] != nil
+        }
+        let place = places[identity] ?? identities.count
+        if place == identities.count {
+            identities.append(identity)
+            places[identity] = place
+        }
+        (server.identity, server.file) = (place, file)
+        servers[server.id] = server
+    }
+
+    private mutating func leave(_ name: String, _ why: ConfReader.Problem) { left.append(Import.Left(.file(why), name: name)) }
+
+    /// A whole file that says nothing.
+    private mutating func skip(_ name: String, _ why: Import.Problem) {
+        problem = problem ?? why
+        leave(name, .notText)
+    }
+
+    /// The same kind of thing from several files is one line.
+    private mutating func add(_ more: Import.Left) {
+        if let place = left.firstIndex(where: { $0.kind == more.kind && $0.kind.isCounted }) { left[place].count += more.count } else { left.append(more) }
+    }
+
+    func result() throws(Import.Problem) -> Import {
+        guard identities.isEmpty else {
+            return Import(identities: identities, servers: servers.values.sorted { $0.id < $1.id }, left: left)
+        }
+        if kinds == [.openVPN], left.count == 1 { throw .notYet(.openVPN) }
+        // Something was read, and what is in it is known.
+        if !kinds.isEmpty { throw .nothingUsable(left) }
+        if let problem { throw problem }
+        if case .file(let why) = left.first?.kind { throw .unreadable(left[0].name ?? "", why) }
+        throw .nothingFound
+    }
+}
+
+extension Import.Left.Kind {
+    /// Files are told one by one.
+    fileprivate var isCounted: Bool { if case .file = self { false } else { true } }
 }
