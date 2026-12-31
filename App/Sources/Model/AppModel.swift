@@ -41,7 +41,9 @@ final class AppModel {
     var result: Notice?
     /// Counts up with every result. The same file can fail twice for the same reason.
     private(set) var told = 0
-    private(set) var isReading = false
+    /// How many imports run: a file may be shared from another app while one is read.
+    private var reading = 0
+    var isReading: Bool { reading > 0 }
 
     var hasStarted: Bool { didSet { shelf.save(hasStarted, "started") } }
     private(set) var choice: Choice
@@ -88,7 +90,7 @@ final class AppModel {
         owes = shelf.load("owes", false)
         shelf.save(seed, "seed")
         if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
-        dropLostChoice()
+        if dropLostChoice() { pass() }
         if usesLocation { position = PlaceFile.load() } else { try? PlaceFile.delete() }
         tellPlace()
         nextDNS.note = { [weak self] in self?.tunnel.note($0, isError: false) }
@@ -112,9 +114,13 @@ final class AppModel {
     func live() async {
         await tunnel.load()
         checkPlace()
-        // Not `phase`: right after the start of the app that is "off", even if the VPN runs.
-        if tunnel.state == .off { await measure() }
-        await refreshFacts()
+        // Beside the rest: both can take many seconds, and someone may connect meanwhile.
+        let quiet = Task {
+            // Not `phase`: right after the start of the app that is "off", even if the VPN runs.
+            if tunnel.state == .off { await measure() }
+            await refreshFacts()
+        }
+        defer { quiet.cancel() }
         while !Task.isCancelled {
             await look(atLog: false)
             try? await Task.sleep(for: .seconds(1))
@@ -135,8 +141,9 @@ final class AppModel {
     private var wantedAt = Date.distantPast
     private var isExpected: Bool { wasWanted && !hasBegun && Date.now.timeIntervalSince(wantedAt) < 5 }
     /// While the app starts or removes the VPN, iOS may still say "off" or report an end that
-    /// was wanted.
-    private var isBusy = false
+    /// was wanted. A number, because one of these can begin before another has ended.
+    private var busy = 0
+    private var isBusy: Bool { busy > 0 }
 
     /// Asks the tunnel how it is. iOS only knows whether the extension runs, which is not the
     /// same as being connected.
@@ -180,7 +187,8 @@ final class AppModel {
             if isElsewhere { checkNames() }
         }
         // Something changed that the VPN part hasn't heard of, maybe because iOS started it alone.
-        if answer != nil, owes, deliveries == 0, !isBusy { deliver(isAgain: true) }
+        // Without the servers there is nothing to tell: it has to go on with its own.
+        if answer != nil, owes, deliveries == 0, !isBusy, canConnect { deliver(isAgain: true) }
         // It runs, but says nothing. Turning forever would only hide that.
         if state == .on, answer == nil, new != .connected { silentSince = silentSince ?? .now } else { silentSince = nil }
         if let since = silentSince, Date.now.timeIntervalSince(since) > 15, trouble == nil {
@@ -288,15 +296,19 @@ final class AppModel {
     func toggle() {
         Task {
             if phase == .off { return await connect() }
+            // Also if it is only off for a moment, to start again.
+            restarts += 1
             wasWanted = false
             await tunnel.stop()
         }
     }
 
+    private var isStarting = false
+
     func connect() async {
-        guard canConnect else { return }
-        isBusy = true
-        defer { isBusy = false }
+        guard canConnect, !isDeleting, !isStarting else { return }
+        (isStarting, busy) = (true, busy + 1)
+        defer { (isStarting, busy) = (false, busy - 1) }
         (wasWanted, hasBegun, wantedAt) = (true, false, .now)
         withAnimation(Motion.slow) { phase = .connecting }
         // iOS asks about the VPN the first time. Its two questions shouldn't lie on each other.
@@ -312,13 +324,20 @@ final class AppModel {
             trouble = error as? Trouble ?? .other(error.localizedDescription)
             return
         }
+        // Turned off while iOS was still saving: then there was nothing to stop yet.
+        guard wasWanted else { return await tunnel.stop() }
         wantedAt = .now
         if mine == changes { owes = false }
         if asksLater { Task { await waitForPlace() } }
     }
 
-    /// The question iOS asks once.
+    private var isAsking = false
+
+    /// The question iOS asks once. A second tap would add a second VPN.
     func allow() async {
+        guard !isAsking, !isDeleting else { return }
+        isAsking = true
+        defer { isAsking = false }
         do { try await tunnel.install(settings, auto) } catch {
             trouble = error as? Trouble ?? .other(error.localizedDescription)
         }
@@ -328,8 +347,7 @@ final class AppModel {
         let old = payload.cutsOff
         withAnimation(Motion.spatial) { choice = new }
         shelf.save(new.text, "choice")
-        // iOS only looks at this when it starts the VPN.
-        if phase != .off, payload.cutsOff != old { Task { await restart() } } else { pass() }
+        pass(cutOff: old)
     }
 
     func change(_ work: (inout TunnelSettings) -> Void) {
@@ -347,7 +365,7 @@ final class AppModel {
         }
         // These belong to the VPN as iOS keeps it, not to the running tunnel.
         let isDeeper = old.blocksWithoutVPN != settings.blocksWithoutVPN || old.allowsLocalNetwork != settings.allowsLocalNetwork || old.mode.hasVPN != settings.mode.hasVPN
-        if isDeeper, isInstalled { Task { await restart() } } else { pass() }
+        if isDeeper, isInstalled { startAgain() } else { pass() }
     }
 
     // MARK: DNS
@@ -595,15 +613,39 @@ final class AppModel {
     }
 
     /// iOS only looks at some settings when it starts the VPN.
+    private func startAgain() {
+        // Until it has started with the newest, it is owed. If the VPN is off now, iOS may start
+        // it later with the old copy.
+        changes += 1
+        owes = true
+        Task { await restart() }
+    }
+
+    /// Counts up when an older restart must not go on: a newer one does, or it was turned off.
+    private var restarts = 0
+
     private func restart() async {
         guard phase != .off else { return saveVPN() }
-        guard canConnect else { return await tunnel.stop() }
-        isBusy = true
+        restarts += 1
+        let mine = restarts
+        busy += 1
+        defer { busy -= 1 }
+        // iOS would ignore a second start, and with it what is new.
+        while isStarting, mine == restarts { try? await Task.sleep(for: .milliseconds(50)) }
+        guard mine == restarts, phase != .off else { return }
         wasWanted = false
+        guard canConnect else { return await tunnel.stop() }
         withAnimation(Motion.slow) { phase = .connecting }
         await tunnel.stop()
-        for _ in 0..<60 where tunnel.state != .off { try? await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<60 where tunnel.state != .off && mine == restarts { try? await Task.sleep(for: .milliseconds(50)) }
+        guard mine == restarts else { return }
         await connect()
+    }
+
+    /// Before the VPN is removed: what was on its way would bring it back.
+    private func endStarts() async {
+        (wasWanted, restarts) = (false, restarts + 1)
+        for _ in 0..<200 where isStarting { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     func change(_ work: (inout AutoConnect) -> Void) {
@@ -615,6 +657,7 @@ final class AppModel {
     }
 
     private func saveVPN() {
+        guard !isDeleting else { return }
         Task { do { try await tunnel.install(settings, auto) } catch { trouble = error as? Trouble } }
     }
 
@@ -630,6 +673,12 @@ final class AppModel {
         changes += 1
         owes = true
         if phase != .off { deliver() }
+    }
+
+    /// The same after a change that may decide whether iOS lets something out around the VPN. iOS
+    /// only looks at that when it starts the VPN. `cutOff` is how it was before.
+    private func pass(cutOff: Bool) {
+        if phase != .off, payload.cutsOff != cutOff { startAgain() } else { pass() }
     }
 
     private func deliver(isAgain: Bool = false) {
@@ -675,24 +724,43 @@ final class AppModel {
 
     /// `wanted` is what the button asked for. What is in the file decides, whatever that was.
     func add(_ urls: [URL], as wanted: Import.Kind? = nil) async {
-        withAnimation(Motion.color) { isReading = true }
-        defer { withAnimation(Motion.color) { isReading = false } }
+        let mine = deletions
+        withAnimation(Motion.color) { reading += 1 }
+        defer { withAnimation(Motion.color) { reading -= 1 } }
         // Read and unpacked away from the screen.
         let result = await Task.detached { () -> Result<Import, Import.Problem>? in
             // The picker and the share sheet leave copies with us. They hold keys, so all of them
             // go, also when one can't be read. Files that lie elsewhere are never touched.
             defer { for url in urls where AppModel.isCopy(url) { try? FileManager.default.removeItem(at: url) } }
             var files: [(name: String, data: Data)] = []
-            for url in urls.prefix(1000) {
+            // One that can't be used doesn't stop the others, but it is told.
+            var skipped: [Import.Left] = []
+            var (total, isTooLarge) = (0, false)
+            for url in urls {
                 let isOpen = url.startAccessingSecurityScopedResource()
                 defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
-                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
-                guard size <= 32 << 20 else { return .failure(.tooLarge) }
-                guard let data = try? Data(contentsOf: url) else { return nil }
-                files.append((url.lastPathComponent, data))
+                let name = url.lastPathComponent
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                if let size, size > 32 << 20 || total + size > 128 << 20 {
+                    isTooLarge = true
+                } else if size != nil, let data = try? Data(contentsOf: url) {
+                    total += data.count
+                    files.append((name, data))
+                    continue
+                }
+                skipped.append(Import.Left(.file(.notText), name: name))
             }
-            do throws(Import.Problem) { return .success(try Import.read(files)) } catch { return .failure(error) }
+            guard !files.isEmpty else { return isTooLarge ? .failure(.tooLarge) : nil }
+            do throws(Import.Problem) {
+                var found = try Import.read(files)
+                found.left += skipped
+                return .success(found)
+            } catch { return .failure(error) }
         }.value
+        // Removing takes seconds. What was imported meanwhile would go with it.
+        while isDeleting { try? await Task.sleep(for: .milliseconds(50)) }
+        // "Delete everything" came after this file, so it counts for it too.
+        guard mine == deletions else { return }
         switch result {
         case nil: tell(.unreadable)
         case .failure(let problem): tell(.failed(problem))
@@ -712,7 +780,6 @@ final class AppModel {
     private func keep(_ new: Import, other: Import.Kind? = nil) {
         guard store(new.added(to: imported)) else { return }
         tell(.imported(servers: new.servers.count, left: new.left, other: other))
-        pass()
         Task {
             await refreshFacts()
             // There may be numbers from a moment ago, but none for the new cities.
@@ -720,20 +787,25 @@ final class AppModel {
         }
     }
 
-    /// A choice whose servers are gone would never connect.
-    private func dropLostChoice() {
-        if let imported, Selection(servers: imported.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
+    /// A choice whose servers are gone would never connect. True if it was one.
+    @discardableResult private func dropLostChoice() -> Bool {
+        guard let imported, Selection(servers: imported.servers).queue(for: choice, latencies: [:]).isEmpty else { return false }
+        withAnimation(Motion.spatial) { choice = .smart }
+        shelf.save(choice.text, "choice")
+        return true
     }
 
-    /// Saves it and shows it. False if it couldn't be saved: then all stays as it was.
+    /// Saves it, shows it and tells the VPN part. False if it couldn't be saved: then all stays as it was.
     private func store(_ all: Import) -> Bool {
         do { try shelf.save(all, facts: facts, date: factsDate) } catch {
             trouble = error as? Trouble ?? .other(error.localizedDescription)
             return false
         }
+        let old = payload.cutsOff
         withAnimation(Motion.spatial) { take(all, facts, factsDate) }
         tellPlace()
         dropLostChoice()
+        pass(cutOff: old)
         return true
     }
 
@@ -743,22 +815,19 @@ final class AppModel {
         guard let rest = imported.without(file: file) else { return await removeLast() }
         guard store(rest) else { return }
         withAnimation(Motion.spatial) { result = nil }
-        pass()
     }
 
     /// Without servers there is no VPN, so it is as after the first start. Settings and
     /// favourites stay for the next file. Whoever only uses the loopback notices nothing.
     private func removeLast() async {
-        isDeleting = true
-        let wasBusy = isBusy
-        isBusy = true
-        defer { (isDeleting, isBusy) = (false, wasBusy) }
+        (isDeleting, busy) = (true, busy + 1)
+        defer { (isDeleting, busy) = (false, busy - 1) }
         let goesOn = !settings.mode.hasVPN && phase != .off
         do {
             // This also deletes the copy of the keys in the VPN part. A loopback that runs
             // gets a new copy without them instead.
             if !goesOn {
-                wasWanted = false
+                await endStarts()
                 try await tunnel.remove()
             }
             try shelf.deleteServers()
@@ -857,13 +926,15 @@ final class AppModel {
 
     /// It takes seconds, and a second tap would get in the way of the first.
     private(set) var isDeleting = false
+    /// Counts up when everything is deleted.
+    private var deletions = 0
 
     func deleteAll() async {
         guard !isDeleting else { return }
-        isDeleting = true
-        wasWanted = false
-        isBusy = true
-        defer { (isDeleting, isBusy) = (false, false) }
+        (isDeleting, busy) = (true, busy + 1)
+        deletions += 1
+        defer { (isDeleting, busy) = (false, busy - 1) }
+        await endStarts()
         do {
             try await tunnel.remove()
             try nextDNS.forget()
@@ -871,6 +942,7 @@ final class AppModel {
             try PlaceFile.delete()
             try shelf.deleteAll()
         } catch {
+            deletions -= 1
             // Saying "deleted" when it isn't would be the worst answer.
             trouble = error as? Trouble ?? .other(error.localizedDescription)
             return
