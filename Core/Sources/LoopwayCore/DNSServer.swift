@@ -171,7 +171,7 @@ extension TypedDNS {
     }
 
     private static let nowhere = [
-        "0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3", "\(NetworkPlan.loopback)/32", "\(NetworkPlan.ownAddress)/32", "::/127", "ff00::/8", "fe80::/10",
+        "0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3", "\(NetworkPlan.loopback)/32", "\(NetworkPlan.ownDNS)/32", "\(NetworkPlan.ownAddress)/32", "::/127", "ff00::/8", "fe80::/10",
         // IPv4 written as IPv6. The second kind is made up by mobile networks and only works there.
         "::ffff:0:0/96", "64:ff9b::/96",
     ].compactMap(IPRange.init)

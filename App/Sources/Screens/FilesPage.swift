@@ -60,7 +60,7 @@ struct Report {
             self.init(left.isEmpty ? .good : .partly, title: servers == 1 ? t("import.one") : t("import.done", servers))
             var more: [String] = []
             if let other { more.append(t("import.other", t("kind.\(other.rawValue).title"))) }
-            if !model.settings.mode.hasVPN { more.append(t("import.loopback")) }
+            if !model.settings.mode.hasVPN { more.append(t("import.mode", t("mode.\(model.settings.mode.rawValue)"))) }
             fill(left, more)
         case .unreadable: self.init(.bad, title: t("import.unreadable"), text: t("import.unreadable.text"))
         case .failed(let problem):
@@ -256,7 +256,7 @@ private struct ImportedFiles: View {
 
     private func question(_ file: File, isLast: Bool) -> String {
         let title = t("files.remove.sure", name(file))
-        guard !isLast else { return "\(title) \(t(model.settings.mode.hasVPN ? "files.remove.last" : "files.remove.loopback"))" }
+        guard !isLast else { return "\(title) \(t("files.remove.last.\(model.settings.mode.way.rawValue)"))" }
         let used = model.phase == .off ? nil : model.status?.server.flatMap { model.server($0) }
         return "\(title) \(t(used != nil && used?.file == file.id ? "files.remove.used" : "files.remove.text"))"
     }

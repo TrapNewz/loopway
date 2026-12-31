@@ -25,5 +25,5 @@ reason "$app/Info.plist" || fail "the reason for the location is missing"
 for language in en fr; do
   reason "$app/$language.lproj/InfoPlist.strings" || fail "the reason for the location is missing in $language.lproj/InfoPlist.strings"
 done
-nm "$tunnel/LoopwayTunnel" 2> /dev/null | grep -q _wgLoopbackOn && echo "The loopback is inside." || echo "Symbols are stripped, the loopback can't be seen from outside."
+nm "$tunnel/LoopwayTunnel" 2> /dev/null | grep -q _wgAloneOn && echo "The loopback is inside." || echo "Symbols are stripped, the loopback can't be seen from outside."
 if [ -n "$(find "$folder" -name '*.mobileprovision' -o -name '*.conf' -o -name '*.p12')" ]; then fail "something private is inside"; fi

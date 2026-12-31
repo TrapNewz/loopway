@@ -86,6 +86,10 @@ struct LocationPage: View {
             StateCard(icon: icon, isGood: isNear, title: Sentences.whereabouts(model), text: text) { trailing }
                 .animation(Motion.color, value: model.whereabouts)
             action
+            if model.isAllowedOnce {
+                Note(t("location.once"))
+                Button(t("place.denied")) { openURL.settings() }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("location.once")
+            }
         }
         Note(t("location.vpn"))
     }

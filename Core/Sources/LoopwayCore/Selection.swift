@@ -235,10 +235,13 @@ public struct SwitchRule: Sendable, Equatable {
     /// pings for years after the subscription ended. Each time it fails again, it is twice as long.
     public static let distrust: TimeInterval = 3600
     public static let longestDistrust: TimeInterval = 8 * 3600
+    /// If it didn't answer pings either, a number for it means that something has changed.
+    public static let silentDistrust: TimeInterval = 600
 
     private struct Failure: Equatable, Sendable {
         var last: Date
         var count: Int
+        var isSilent: Bool
     }
     private var failures: [String: Failure] = [:]
     private var challenger: String?
@@ -269,16 +272,17 @@ public struct SwitchRule: Sendable, Equatable {
         (challenger, streak, last, began) = (nil, 0, now, nil)
     }
 
-    /// The server of this city didn't answer, and another city is next.
-    public mutating func failed(_ city: String, at now: Date) {
+    /// The server of this city didn't answer, and another city is next. `isSilent`: nobody there
+    /// answered a ping either.
+    public mutating func failed(_ city: String, isSilent: Bool = false, at now: Date) {
         switched(at: now)
-        failures[city] = Failure(last: now, count: (failures[city]?.count ?? 0) + 1)
+        failures[city] = Failure(last: now, count: (failures[city]?.count ?? 0) + 1, isSilent: isSilent)
     }
 
     /// Whether a good number for this city says that it would connect.
     public func trusts(_ city: String, at now: Date) -> Bool {
         guard let failure = failures[city] else { return true }
-        let pause = min(Self.longestDistrust, Self.distrust * pow(2, Double(failure.count - 1)))
+        let pause = min(Self.longestDistrust, (failure.isSilent ? Self.silentDistrust : Self.distrust) * pow(2, Double(failure.count - 1)))
         // `abs`, because a clock can be put back.
         return abs(now.timeIntervalSince(failure.last)) >= pause
     }

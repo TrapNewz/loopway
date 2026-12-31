@@ -305,6 +305,21 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         #expect(switches < 5)
     }
 
+    /// Whoever answered pings but let nobody in may do that for years. Whoever was gone is back.
+    @Test func aCityThatWasGoneCountsAgainSooner() {
+        var rule = SwitchRule()
+        rule.failed("us-lax", isSilent: true, at: start)
+        rule.failed("us-sjc", isSilent: false, at: start)
+        let soon = start.addingTimeInterval(SwitchRule.silentDistrust)
+        #expect(!rule.trusts("us-lax", at: soon.addingTimeInterval(-1)) && rule.trusts("us-lax", at: soon) && !rule.trusts("us-sjc", at: soon))
+        // It takes clear numbers all the same, and it is twice as long each time.
+        let numbers = ["us-sjc": 40.0, "us-lax": 15]
+        let rounds = (0..<3).map { rule.round(current: "us-sjc", latencies: numbers, at: soon.addingTimeInterval(Double($0) * 40)) }
+        #expect(rounds == [nil, nil, "us-lax"])
+        rule.failed("us-lax", isSilent: true, at: soon)
+        #expect(!rule.trusts("us-lax", at: soon.addingTimeInterval(1199)) && rule.trusts("us-lax", at: soon.addingTimeInterval(1200)))
+    }
+
     @Test func looksAgainInTime() {
         var rule = SwitchRule()
         #expect(rule.wait(at: start) == 600)

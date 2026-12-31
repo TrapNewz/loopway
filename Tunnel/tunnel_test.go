@@ -320,12 +320,15 @@ func TestAnEndIsNoticed(t *testing.T) {
 		t.Error("it took a server after its end")
 	}
 
-	alone := newMadeUp()
-	pump := loopbackOnly(alone, (&notes{}).logger())
+	only := newMadeUp()
+	pump, err := alone(only, true, "", (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := pump.statistics(); !ok {
 		t.Error("the loopback runs, but there are no numbers")
 	}
-	close(alone.broken)
+	close(only.broken)
 	eventually(t, "no numbers after the end of the loopback", func() bool { _, ok := pump.statistics(); return !ok })
 }
 
@@ -398,4 +401,57 @@ func TestChangesNeverLockUp(t *testing.T) {
 	}
 	servers[0].hears(t, phone, "a packet after all that")
 	inTime(t, "closing", 20*time.Second, tunnel.wireguard.Close)
+}
+
+// Without a VPN server: a lookup gets an answer, the loopback can be changed meanwhile, and the
+// end doesn't wait for anyone.
+func TestDNSAlone(t *testing.T) {
+	server, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
+	if err != nil {
+		t.Skip("this needs port 53")
+	}
+	defer server.Close()
+	go func() {
+		buffer := make([]byte, 1500)
+		for {
+			count, from, err := server.ReadFromUDP(buffer)
+			if err != nil {
+				return
+			}
+			buffer[2] |= 0x80
+			server.WriteToUDP(buffer[:count], from)
+		}
+	}()
+	if _, err := alone(newMadeUp(), true, "kind=other", (&notes{}).logger()); err == nil {
+		t.Error("nonsense was taken")
+	}
+	phone := newMadeUp()
+	tunnel, err := alone(phone, false, "kind=plain\naddress=127.0.0.1\n", (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From 10.7.0.0 to 10.7.0.53, for "a.example".
+	query := []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1}
+	packet := append([]byte{0x45, 0, 0, byte(28 + len(query)), 0, 0, 0, 0, 64, 17, 0, 0, 10, 7, 0, 0, 10, 7, 0, 53, 16, 0, 0, 53, 0, byte(8 + len(query)), 0, 0}, query...)
+	phone.in <- packet
+	eventually(t, "no answer", func() bool { return phone.arrived.Load() == 1 })
+	if err := tunnel.ask("kind=plain\naddress=127.0.0.1\n"); err != nil {
+		t.Error(err)
+	}
+	tunnel.names.Refresh()
+	phone.in <- packet
+	eventually(t, "no answer after a change", func() bool { return phone.arrived.Load() == 2 })
+	loop := tuntest.Ping(netip.MustParseAddr("10.7.0.1"), netip.MustParseAddr("10.7.0.0"))
+	phone.in <- loop
+	time.Sleep(50 * time.Millisecond)
+	if phone.arrived.Load() != 2 {
+		t.Error("the loopback was off")
+	}
+	tunnel.loop.SetOn(true)
+	phone.in <- loop
+	eventually(t, "the loopback doesn't turn packets around", func() bool { return phone.arrived.Load() == 3 })
+	inTime(t, "the end", 5*time.Second, tunnel.close)
+	if _, ok := tunnel.statistics(); ok {
+		t.Error("it still runs")
+	}
 }

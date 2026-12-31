@@ -4,10 +4,10 @@ What was open, what was chosen, and why.
 
 | Question | Choice | Why |
 |---|---|---|
-| Which WireGuardKit? | The original at its last commit, copied into this repository, with a new bridge and the newest wireguard-go | Forks were looked at in December 2026. Mullvad's is maintained but made for its own app, with multihop and post-quantum parts. Amnezia's brings Xray and about 50 more dependencies. The Swift part of the original still works; what gets old is wireguard-go, and that is a normal pinned dependency here. |
+| Which WireGuardKit? | The original at its last commit, copied into this repository, with a new bridge and the newest wireguard-go | Forks were looked at in December 2026. One of a VPN provider is maintained but made for its own app, with multihop and post-quantum parts. Amnezia's brings Xray and about 50 more dependencies. The Swift part of the original still works; what gets old is wireguard-go, and that is a normal pinned dependency here. |
 | Which Go? | Exactly 1.27.5 | WireGuard's patch for Go's clock has to fit. `Tunnel/build.sh` stops if it doesn't apply or the version is another. |
 | Which Xcode? | 27, with iOS 26 as the oldest system | GitHub's `xcode-27` Macs. |
-| How to measure? | Ping, then TCP to port 443 | Mullvad's servers answer both. Checked on 31 December 2026 from a Mac at GitHub with the app's own code (`tools/probe.sh`): 5 of 5 servers, the same times as the system's `ping`. A handshake would need the key and could disturb the running tunnel. |
+| How to measure? | Ping, then TCP to port 443 | The servers of one provider answered both. Checked on 31 December 2026 from a Mac at GitHub with the app's own code (`tools/probe.sh`): 5 of 5 servers, the same times as the system's `ping`. A handshake would need the key and could disturb the running tunnel. |
 | Where is the user? | The approximate location, if allowed, rounded to a tenth of a degree. Otherwise the time zone | The owner's wish for 0.2.0. A time zone is up to 2,000 km wide. The exact place would bring nothing more. The name shown is the nearest city with a server, because asking Apple for the real one would send the place out. |
 | When to ask for the location? | At the first connect that needs it, or with the round arrow | The question makes sense there. |
 | Which DNS services? | NextDNS, Cloudflare, Quad9, AdGuard, Google, or typed | Known, free to use, with addresses of their own for encrypted DNS. |

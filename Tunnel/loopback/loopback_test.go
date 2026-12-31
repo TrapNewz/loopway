@@ -374,7 +374,7 @@ func TestReadsAndWritesAtOnce(t *testing.T) {
 
 func TestPump(t *testing.T) {
 	inner := newFake(1, batch{packets: [][]byte{packet(phone, internet, 6, 5, "dropped")}}, batch{packets: [][]byte{packet(phone, loop, 6, 5, "x")}})
-	pump := Start(inner, func(err error) { t.Errorf("failed: %v", err) })
+	pump := Start(inner, true, nil, func(err error) { t.Errorf("failed: %v", err) })
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 		if turned, _, _ := pump.Counts(); turned == 1 {
 			break
@@ -387,7 +387,7 @@ func TestPump(t *testing.T) {
 	pump.Close()
 
 	failed := make(chan error, 1)
-	broken := Start(newFake(1, batch{err: errors.New("boom")}), func(err error) { failed <- err })
+	broken := Start(newFake(1, batch{err: errors.New("boom")}), true, nil, func(err error) { failed <- err })
 	select {
 	case <-failed:
 	case <-time.After(5 * time.Second):

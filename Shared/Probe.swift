@@ -96,8 +96,8 @@ enum Probe {
                     break
                 }
             }
-            // Someone who misses the first won't answer the others either.
-            if times.isEmpty { return nil }
+            // One can get lost. Someone who misses two won't answer the third either.
+            if times.isEmpty, sequence > 0 { return nil }
         }
         return Echo.typical(times)
     }

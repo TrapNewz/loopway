@@ -25,6 +25,9 @@
 "home.place.hint" = "Opens the list of servers";
 "home.loopback" = "Loopback only";
 "home.loopback.text" = "Your internet stays as it is";
+"home.dns" = "DNS only: %@";
+"home.dns.text" = "Your IP address isn’t hidden, and no VPN encrypts your traffic. Only the names of websites are looked up there.";
+"home.dns.hint" = "Opens the DNS settings";
 "home.switch" = "Loopback";
 "home.files" = "Tap here to add your VPN file";
 "home.files.hint" = "Opens your files";
@@ -88,7 +91,7 @@
 "import.left" = "Left out:";
 "import.partly" = "Some things were left out. “Your files” in Settings says what.";
 "import.other" = "It was of another kind (%@), which is fine too.";
-"import.loopback" = "Loopway is set to Loopback only. To use the servers, turn on the VPN under “What Loopway does”.";
+"import.mode" = "Loopway is set to “%@”. To use the servers, choose VPN under Connection in Settings.";
 "import.unreadable" = "This file couldn’t be opened";
 "import.unreadable.text" = "Save it in the Files app first, then try again.";
 "import.nothing" = "There are no servers in there";
@@ -159,19 +162,21 @@
 "welcome.bring.text" = "The servers come with a file from your VPN provider. Loopway belongs to no provider and sells nothing.";
 "welcome.how" = "Where do I get it?";
 "welcome.loopback" = "I only need the loopback";
+"welcome.dns" = "I only want to change my DNS";
 "welcome.allow.title" = "Allow the VPN";
-"welcome.allow.text" = "Your iPhone asks once if Loopway may add a VPN. It needs that for the loopback too.";
+"welcome.allow.text" = "Your iPhone asks once if Loopway may add a VPN. It needs that for the loopback and a DNS of your choice too.";
 "welcome.allow.button" = "Continue";
 "welcome.back" = "I have a VPN file after all";
 "welcome.connect.title" = "Ready to go";
 "welcome.connect.text" = "Tap the button. Loopway finds a quick server by itself.";
-"welcome.connect.location" = "Your iPhone then asks for your location, so that Loopway finds servers near you. You can say no.";
+"welcome.connect.location" = "Your iPhone then asks for your location, so that Loopway finds servers near you. With “Allow While Using App” it asks only once. You can say no.";
 "welcome.connect.loopback" = "Tap the button. Your internet stays as it is.";
+"welcome.connect.dns" = "Tap the button. %@ then looks up the names of websites, and you can choose another DNS in Settings. Without a VPN, your IP address isn’t hidden.";
 "welcome.later" = "Not now";
 
 /* Settings */
 "settings.title" = "Settings";
-"settings.mode" = "What Loopway does";
+"settings.mode" = "Connection";
 "settings.auto" = "Connect by itself";
 "settings.protection" = "Protection";
 "settings.location" = "Location";
@@ -183,11 +188,17 @@
 "settings.about" = "About Loopway";
 
 "mode.vpnAndLoopback" = "VPN and loopback";
-"mode.vpnAndLoopback.text" = "The VPN for everything, and sideloading tools keep working.";
+"way.vpn" = "VPN";
+"way.vpn.text" = "All your traffic goes through a server from your VPN file.";
+"way.dns" = "DNS only";
+"way.dns.text" = "Only the names of websites are looked up at the DNS you choose. It needs no VPN file. Your IP address isn’t hidden, and no VPN encrypts your traffic.";
+"way.loopback" = "Loopback only";
+"way.loopback.text" = "Just for sideloading tools. No VPN, and your internet stays as it is. Works offline.";
+"way.switch.text" = "Sideloading tools keep working while you are connected.";
 "mode.vpnOnly" = "VPN only";
-"mode.vpnOnly.text" = "Just the VPN.";
+"mode.dnsAndLoopback" = "DNS and loopback";
+"mode.dnsOnly" = "DNS only";
 "mode.loopbackOnly" = "Loopback only";
-"mode.loopbackOnly.text" = "Just for sideloading tools. No VPN, and your internet stays as it is. Works offline.";
 "mode.note" = "The loopback brings traffic for 10.7.0.1 back to this iPhone. Sideloading tools need it to install and refresh apps.";
 "location.use" = "Use my location";
 "location.use.text" = "Finds the servers nearest to you, also after a trip.";
@@ -196,6 +207,7 @@
 "location.searching" = "This takes a few seconds.";
 "location.failed" = "Loopway goes on with what it knew before.";
 "location.zone" = "Your time zone decides which servers are near.";
+"location.once" = "You chose “Allow Once”. Your iPhone forgets that when you leave Loopway, so it asks again each time you tap the arrow. Choose “While Using the App” in Settings, and it stops asking. Until then, Loopway goes on with the last place it found.";
 "location.vpn" = "A VPN changes your internet address, not the location of your iPhone. Apps you allowed to see it still do.";
 
 "blocking.ads" = "Ads";
@@ -203,8 +215,8 @@
 "blocking.malware" = "Malware";
 "blocking.note" = "Your provider’s DNS leaves out known addresses. Ads that come from the same address as the page itself still show up.";
 "blocking.title" = "Block";
-"dns.loopback" = "Only with the VPN";
-"dns.loopback.note" = "With Loopback only, your iPhone keeps its usual DNS. These settings count when the VPN is on.";
+"dns.loopback" = "Not with Loopback only";
+"dns.loopback.note" = "With Loopback only, your iPhone keeps its usual DNS. These settings count with the VPN, or with DNS only.";
 "dns.vpn" = "Your VPN’s DNS";
 "dns.vpn.inside" = "your VPN’s DNS";
 "dns.unknown" = "Connect to see if it works";
@@ -214,10 +226,12 @@
 "dns.fails" = "Names aren’t found through %@";
 "dns.fails.text" = "Websites and apps can’t load like this.";
 "dns.fails.vpn" = "Websites and apps can’t load like this. Try another server, or choose another DNS in Settings.";
+"dns.fails.alone" = "Websites and apps can’t load like this. Choose another DNS in Settings, or disconnect.";
 "dns.back" = "Use the VPN’s DNS again";
 "dns.override" = "Override the VPN’s DNS";
 "dns.override.text" = "The service you choose finds the addresses of websites, instead of your VPN provider.";
 "dns.choose" = "Use instead";
+"dns.choose.alone" = "Who answers";
 "dns.nextdns.text" = "Blocks what you set in your own account.";
 "dns.cloudflare.text" = "Blocks nothing. Deletes its logs within 25 hours.";
 "dns.quad9.text" = "Blocks websites known for malware.";
@@ -301,6 +315,7 @@
 
 "auto.wifi" = "On Wi-Fi";
 "auto.mobile" = "On mobile data";
+"auto.both" = "On Wi-Fi and mobile data";
 "auto.note" = "iOS starts Loopway when something needs the internet. If you turn Loopway off yourself, it stays off until you connect again.";
 "auto.except" = "Not on these networks";
 "auto.prompt" = "Name of the Wi-Fi";
@@ -310,6 +325,8 @@
 
 "protection.on" = "Blocks traffic without VPN";
 "protection.off" = "Normal";
+"protection.without" = "Only with the VPN";
+"protection.vpn" = "These settings count when the VPN is on.";
 "protection.block" = "Block traffic when the VPN drops";
 "protection.block.text" = "While Loopway is on, iOS lets nothing out except through the VPN.";
 "protection.block.note" = "iOS still makes exceptions, for example for calls and for signing in to a hotel’s Wi-Fi. Turn this off before you update Loopway, or your iPhone may have no internet until you restart it.";
@@ -321,6 +338,9 @@
 "look.system" = "Like the iPhone";
 "look.light" = "Light";
 "look.dark" = "Dark";
+"look.system.inside" = "like the iPhone";
+"look.light.inside" = "light";
+"look.dark.inside" = "dark";
 "look.black" = "Black background";
 "look.black.text" = "In dark mode. Saves some battery.";
 "look.color" = "Colour";
@@ -347,8 +367,9 @@
 "files.remove.sure" = "Remove %@?";
 "files.remove.text" = "Its servers go with it.";
 "files.remove.used" = "You are connected through one of its servers. Loopway goes on with another one.";
-"files.remove.last" = "Then no servers are left. The VPN turns off, and Loopway starts from the beginning.";
-"files.remove.loopback" = "Then no servers are left. The loopback doesn’t need any.";
+"files.remove.last.vpn" = "Then no servers are left. The VPN turns off, and Loopway starts from the beginning.";
+"files.remove.last.dns" = "Then no servers are left. The DNS doesn’t need any.";
+"files.remove.last.loopback" = "Then no servers are left. The loopback doesn’t need any.";
 "files.remove.yes" = "Remove";
 "files.delete" = "Delete everything";
 "files.delete.note" = "Your keys, the servers, all settings and the VPN in the iPhone’s settings. Do this before you delete the app, because iOS can keep keys of deleted apps.";

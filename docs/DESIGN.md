@@ -13,7 +13,7 @@ flowchart LR
   end
   model -- start options, messages --> engine
   go <--> tun[iOS tunnel]
-  go <--> net[Mullvad server]
+  go <--> net[VPN server]
 ```
 
 | Folder | What |
@@ -62,7 +62,7 @@ If the extension still doesn't answer, the app writes the reason into the live l
 ## Choosing and changing
 
 - **Measuring:** three pings each, four cities at a time, the middle value counts. The sockets are bound to Wi-Fi or mobile data, so they don't go through the tunnel. If ping gets no answer, the time a TCP connection to port 443 takes.
-- **In a city:** servers that are online first, then the highest speed in Mullvad's list, then spread at random by a number each installation makes once.
+- **In a city:** servers that are online first, then the highest speed, where a provider publishes a list of its servers, then spread at random by a number each installation makes once.
 - **Changing the city** breaks open connections. So `SwitchRule` wants at least 15 ms *and* 25 % less, three rounds in a row for the same city, 10 minutes after the last change, and 60 ms less while a lot is being loaded.
 - **A dead server:** `HealthRule` looks for data that gets no answer for 25 seconds, or keys older than 190 seconds. A quiet tunnel is not a dead one, because servers don't answer keepalives.
 - **In the beginning:** for 3 minutes after connecting, little is open yet, so one quicker change is allowed: 8 ms and 15 % less, twice in a row.
@@ -80,7 +80,7 @@ While the extension looks for another server, its routes stay. Traffic waits ins
 | VPN only | everything, plus the DNS servers | home networks, if allowed |
 | Loopback only | `10.7.0.1/32` | everything else |
 
-`10.7.0.1` and Mullvad's DNS lie in ranges that count as home networks. They have their own routes, and the most exact route wins.
+`10.7.0.1` and the DNS of many VPNs lie in ranges that count as home networks. They have their own routes, and the most exact route wins.
 
 ## DNS
 

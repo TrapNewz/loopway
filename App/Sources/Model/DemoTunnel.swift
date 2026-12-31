@@ -51,7 +51,7 @@
             guard let payload else { return }
             work?.cancel()
             guard payload.settings.mode.hasVPN else {
-                status = Status(phase: .connected, mode: .loopbackOnly, since: since, turned: 214)
+                status = Status(phase: .connected, mode: payload.settings.mode, since: since, turned: payload.settings.mode.hasLoopback ? 214 : 0)
                 changed()
                 return
             }
@@ -124,7 +124,7 @@
             case .apply(let new):
                 let old = payload
                 payload = new
-                if old?.choice != new.choice || old?.settings.mode.hasVPN != new.settings.mode.hasVPN {
+                if old?.choice != new.choice || old?.settings.mode.way != new.settings.mode.way {
                     connect(since: .now)
                 } else {
                     status?.mode = new.settings.mode

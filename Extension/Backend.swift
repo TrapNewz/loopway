@@ -65,8 +65,8 @@ final class Backend: @unchecked Sendable {
             configuration = TunnelConfiguration(name: nil, interface: InterfaceConfiguration(privateKey: key), peers: [peer])
         }
         return TunnelSetup(
-            wireGuard: configuration, isLoopbackOn: settings.mode.hasLoopback, networkSettings: networkSettings(plan),
-            networkKey: "\(plan)")
+            wireGuard: configuration, isLoopbackOn: settings.mode.hasLoopback, lookups: plan.lookups,
+            networkSettings: networkSettings(plan), networkKey: "\(plan)")
     }
 
     private static func networkSettings(_ plan: NetworkPlan) -> NEPacketTunnelNetworkSettings {

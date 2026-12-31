@@ -1,10 +1,36 @@
 import Foundation
 
 public enum Mode: String, Codable, Sendable, CaseIterable {
-    case vpnAndLoopback, vpnOnly, loopbackOnly
+    case vpnAndLoopback, vpnOnly, dnsAndLoopback, dnsOnly, loopbackOnly
 
-    public var hasVPN: Bool { self != .loopbackOnly }
-    public var hasLoopback: Bool { self != .vpnOnly }
+    /// What happens to the internet.
+    public enum Way: String, Sendable, CaseIterable {
+        /// It goes through a server.
+        case vpn
+        /// Only the lookups go to a DNS server of the user's choice. Everything else stays as it is.
+        case dns
+        /// Nothing at all.
+        case loopback
+    }
+
+    public init(_ way: Way, hasLoopback: Bool) {
+        self = switch way {
+        case .vpn: hasLoopback ? .vpnAndLoopback : .vpnOnly
+        case .dns: hasLoopback ? .dnsAndLoopback : .dnsOnly
+        case .loopback: .loopbackOnly
+        }
+    }
+
+    public var way: Way {
+        switch self {
+        case .vpnAndLoopback, .vpnOnly: .vpn
+        case .dnsAndLoopback, .dnsOnly: .dns
+        case .loopbackOnly: .loopback
+        }
+    }
+
+    public var hasVPN: Bool { way == .vpn }
+    public var hasLoopback: Bool { self != .vpnOnly && self != .dnsOnly }
 }
 
 public struct DNSChoice: Hashable, Codable, Sendable {
@@ -48,6 +74,22 @@ public struct DNSChoice: Hashable, Codable, Sendable {
         let filter = (ads ? 1 : 0) + (trackers ? 2 : 0) + (malware ? 4 : 0)
         if filter > 0, hasFilters { return DNSPlan(addresses: ["100.64.0.\(filter)"]) }
         return DNSPlan(addresses: usual)
+    }
+
+    /// Without a VPN there is no other server to fall back to, so there always is one.
+    public var alone: DNSServer { chosen ?? .known(.quad9) }
+
+    /// The same for the tunnel, which asks by itself then: iOS can only be told addresses that don't
+    /// change with every network. What the text means is written down in `Tunnel/dns`.
+    var lookups: String {
+        var plan = alone.plan(way ?? .https)
+        if plan.addresses.isEmpty { plan = DNSServer.known(.quad9).plan(way ?? .https) }
+        let kind: [String] = switch plan.kind {
+        case .plain: ["kind=plain"]
+        case .https(let url): ["kind=https", "place=\(url.absoluteString)"]
+        case .tls(let host): ["kind=tls", "place=\(host)"]
+        }
+        return (kind + plan.addresses.map { "address=\($0)" }).joined(separator: "\n")
     }
 
     /// "1.1.1.1, 9.9.9.9" as addresses, or nothing if one of them is wrong.
@@ -119,6 +161,8 @@ public struct NetworkPlan: Equatable, Sendable {
     public var inside: String?
     /// The same with an IPv6 address, for a VPN that has no other.
     public var insideIPv6: String?
+    /// Whom to ask for what comes to `ownDNS`, and how. Nothing with a VPN or the loopback alone.
+    public var lookups: String?
     /// What WireGuard carries. Whatever else iOS sends into the tunnel ends there.
     public var carried: [IPRange] = []
     /// The least that IPv6 allows, and with WireGuard's own 80 bytes still small enough for every
@@ -128,6 +172,8 @@ public struct NetworkPlan: Equatable, Sendable {
 
     static let usualMTU = 1280
     public static let loopback = "10.7.0.1"
+    /// Who answers inside the tunnel when there is no VPN: Loopway itself. `Tunnel/dns` knows it too.
+    public static let ownDNS = "10.7.0.53"
     /// What the phone is called when only the loopback runs.
     public static let ownAddress = "10.7.0.0"
     /// The same for IPv6, when the VPN has none. A made-up network that nobody else has.
@@ -140,10 +186,14 @@ public struct NetworkPlan: Equatable, Sendable {
 
     public init(settings: TunnelSettings, identity: Identity?) {
         guard settings.mode.hasVPN, let identity else {
-            // Nothing but this one address goes into the tunnel. No DNS either, or lookups
-            // would end here.
+            // Nothing but these goes into the tunnel. For the loopback alone no DNS either, or
+            // lookups would end here.
             addresses = Self.ranges(["\(Self.ownAddress)/32"])
-            included = Self.ranges(["\(Self.loopback)/32"])
+            if settings.mode.way == .dns {
+                (dns, inside, lookups) = ([Self.ownDNS], Self.ownDNS, settings.dns.lookups)
+                included = Self.ranges(["\(Self.ownDNS)/32"])
+            }
+            if settings.mode.hasLoopback { included += Self.ranges(["\(Self.loopback)/32"]) }
             return
         }
         let hasLoopback = settings.mode.hasLoopback

@@ -29,17 +29,20 @@ public enum WireGuardAdapterError: Error {
 
 /// What runs in the tunnel.
 public struct TunnelSetup {
-    /// Nothing for the loopback alone.
+    /// Nothing for what works without a server: the loopback, and lookups.
     public var wireGuard: TunnelConfiguration?
     public var isLoopbackOn: Bool
+    /// Without WireGuard: whom to ask for names. Nothing if that stays as it is.
+    public var lookups: String?
     public var networkSettings: NEPacketTunnelNetworkSettings
     /// Two setups with the same text have the same network settings. Those are only handed
     /// to iOS again when they changed, because that interrupts everything for a moment.
     public var networkKey: String
 
-    public init(wireGuard: TunnelConfiguration?, isLoopbackOn: Bool, networkSettings: NEPacketTunnelNetworkSettings, networkKey: String) {
+    public init(wireGuard: TunnelConfiguration?, isLoopbackOn: Bool, lookups: String? = nil, networkSettings: NEPacketTunnelNetworkSettings, networkKey: String) {
         self.wireGuard = wireGuard
         self.isLoopbackOn = isLoopbackOn
+        self.lookups = lookups
         self.networkSettings = networkSettings
         self.networkKey = networkKey
     }
@@ -61,8 +64,8 @@ private enum State {
     /// WireGuard is up and running
     case started(_ handle: Int32, _ settingsGenerator: PacketTunnelSettingsGenerator)
 
-    /// The loopback runs without WireGuard
-    case loopback(_ handle: Int32)
+    /// The loopback, lookups or both run without WireGuard
+    case alone(_ handle: Int32)
 
     /// WireGuard is shut down because the device is offline. The loopback goes on if it is
     /// switched on, it needs no network.
@@ -185,7 +188,7 @@ public class WireGuardAdapter {
         workQueue.async {
             let handle: Int32
             switch self.state {
-            case .started(let running, _), .loopback(let running), .temporaryShutdown(_, .some(let running)): handle = running
+            case .started(let running, _), .alone(let running), .temporaryShutdown(_, .some(let running)): handle = running
             case .stopped:
                 self.startAgain()
                 completionHandler(nil)
@@ -302,11 +305,15 @@ public class WireGuardAdapter {
                     wgDisableSomeRoamingForBrokenMobileSemantics(handle)
                     self.state = .started(handle, settingsGenerator)
 
-                case (.loopback, .none):
-                    break
+                case (.alone(let handle), .none) where (setup.lookups == nil) == (before.lookups == nil):
+                    wgSetLoopback(handle, setup.isLoopbackOn ? 1 : 0)
+                    if let lookups = setup.lookups, lookups != before.lookups, wgSetLookups(handle, lookups) != 0 {
+                        self.turnOff()
+                        try self.turnOn(setup)
+                    }
 
                 default:
-                    // From VPN to loopback alone or back, while offline, or after a failure:
+                    // From VPN to something without it or back, while offline, or after a failure:
                     // begin again.
                     self.turnOff()
                     try self.turnOn(setup)
@@ -374,7 +381,7 @@ public class WireGuardAdapter {
     }
 
     private func loopbackWhileOffline() -> Int32? {
-        do { return try self.startLoopback() } catch {
+        do { return try self.startAlone(isLoopbackOn: true, lookups: nil) } catch {
             self.logHandler(.error, "The loopback didn't start while offline: \(error)")
             return nil
         }
@@ -401,7 +408,7 @@ public class WireGuardAdapter {
     /// Starts what the setup asks for. The network settings have to be set already.
     private func turnOn(_ setup: TunnelSetup) throws {
         guard let configuration = setup.wireGuard else {
-            self.state = .loopback(try self.startLoopback())
+            self.state = .alone(try self.startAlone(isLoopbackOn: setup.isLoopbackOn, lookups: setup.lookups))
             return
         }
         let settingsGenerator = try self.makeSettingsGenerator(with: configuration)
@@ -415,7 +422,7 @@ public class WireGuardAdapter {
 
     private func turnOff() {
         switch self.state {
-        case .started(let handle, _), .loopback(let handle), .temporaryShutdown(_, .some(let handle)):
+        case .started(let handle, _), .alone(let handle), .temporaryShutdown(_, .some(let handle)):
             wgTurnOff(handle)
         case .temporaryShutdown(_, .none), .stopped:
             break
@@ -423,11 +430,11 @@ public class WireGuardAdapter {
         self.state = .stopped
     }
 
-    private func startLoopback() throws -> Int32 {
+    private func startAlone(isLoopbackOn: Bool, lookups: String?) throws -> Int32 {
         guard let tunnelFileDescriptor = self.tunnelFileDescriptor else {
             throw WireGuardAdapterError.cannotLocateTunnelFileDescriptor
         }
-        let handle = wgLoopbackOn(tunnelFileDescriptor)
+        let handle = wgAloneOn(tunnelFileDescriptor, isLoopbackOn ? 1 : 0, lookups)
         if handle < 0 {
             throw WireGuardAdapterError.startWireGuardBackend(handle)
         }
@@ -546,8 +553,11 @@ public class WireGuardAdapter {
                 self.logHandler(.error, "Failed to restart: \(error)")
             }
 
-        case .loopback, .stopped:
-            // The loopback needs no network.
+        case .alone(let handle):
+            // The loopback needs no network. Whoever answers lookups is asked again from the new one.
+            if self.setup?.lookups != nil, path.status.isSatisfiable { wgBumpSockets(handle) }
+
+        case .stopped:
             break
         }
     }

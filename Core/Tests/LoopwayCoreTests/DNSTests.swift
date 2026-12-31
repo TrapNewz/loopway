@@ -173,7 +173,48 @@ import Testing
         settings.mode = .loopbackOnly
         settings.dns = choices[2]
         let alone = NetworkPlan(settings: settings, identity: identity)
-        #expect(alone.inside == nil && alone.dns.isEmpty && alone.dnsKind == .plain && alone.included == [IPRange("10.7.0.1/32")!])
+        #expect(alone.inside == nil && alone.dns.isEmpty && alone.dnsKind == .plain && alone.included == [IPRange("10.7.0.1/32")!] && alone.lookups == nil)
+    }
+
+    /// Without a VPN Loopway asks by itself, so iOS only hears of one address, whatever was chosen.
+    @Test func dnsAlone() {
+        var settings = TunnelSettings()
+        settings.mode = .dnsOnly
+        let ours = [IPRange("10.7.0.53/32")!]
+        func made(_ dns: DNSChoice, _ identity: Identity? = nil) -> NetworkPlan {
+            settings.dns = dns
+            return NetworkPlan(settings: settings, identity: identity)
+        }
+        for identity in [nil, identity] {
+            let plan = made(DNSChoice(overrides: true, server: .known(.google)), identity)
+            #expect(plan.dns == ["10.7.0.53"] && plan.dnsKind == .plain && plan.inside == "10.7.0.53" && plan.included == ours && plan.excluded.isEmpty)
+            #expect(plan.addresses == [IPRange("10.7.0.0/32")!] && plan.carried.isEmpty)
+        }
+        // Nothing of the internet goes into the tunnel, also with the loopback.
+        settings.mode = .dnsAndLoopback
+        #expect(made(DNSChoice()).included == ours + [IPRange("10.7.0.1/32")!])
+        // The switch for the VPN's DNS, its filters and its fallback don't matter here.
+        let nextDNS = DNSServer.nextDNS(NextDNS.Resolver(profile: "abc123")!)
+        let quad9 = "kind=https\nplace=https://dns.quad9.net/dns-query\naddress=9.9.9.9\naddress=149.112.112.112\naddress=2620:fe::fe\naddress=2620:fe::9"
+        #expect(made(DNSChoice(ads: true)).lookups == quad9)
+        #expect(made(DNSChoice(overrides: false, server: nextDNS)).lookups?.hasPrefix("kind=https\nplace=https://dns.nextdns.io/abc123") == true)
+        #expect(made(DNSChoice(overrides: false, server: nextDNS, way: .tls)).lookups?.contains("\nplace=") == true)
+        #expect(made(DNSChoice(custom: ["192.0.2.1", "2001:db8::1"])).lookups == "kind=plain\naddress=192.0.2.1\naddress=2001:db8::1")
+        #expect(made(DNSChoice(server: .typed(TypedDNS(kind: .tls(host: "dns.example"), addresses: ["192.0.2.1"])))).lookups == "kind=tls\nplace=dns.example\naddress=192.0.2.1")
+        // Saved without addresses, it would find nothing.
+        #expect(made(DNSChoice(server: .typed(TypedDNS(kind: .tls(host: "dns.example"), addresses: [])))).lookups == quad9)
+        // It would ask itself forever.
+        #expect(!TypedDNS.isUsable("10.7.0.53"))
+        // Every change reaches the tunnel.
+        #expect(made(DNSChoice(server: nextDNS)) != made(DNSChoice(server: nextDNS, way: .tls)))
+    }
+
+    @Test func modes() {
+        for mode in Mode.allCases {
+            #expect(Mode(mode.way, hasLoopback: mode.hasLoopback) == mode)
+            #expect(mode.hasVPN == (mode.way == .vpn))
+        }
+        #expect(Mode(.loopback, hasLoopback: false) == .loopbackOnly && Mode.allCases.filter(\.hasLoopback) == [.vpnAndLoopback, .dnsAndLoopback, .loopbackOnly])
     }
 
     /// The adapter compares the plans as texts, and only then tells iOS.

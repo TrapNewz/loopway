@@ -118,21 +118,42 @@ func wgTurnOn(settings *C.char, tunFd, loopbackOn int32) int32 {
 	return keep(t)
 }
 
-// wgLoopbackOn runs the loopback without any VPN.
+// wgAloneOn runs without a VPN server: the loopback, the phone's own DNS, or both. Without `lookups`
+// DNS stays as it is.
 //
-//export wgLoopbackOn
-func wgLoopbackOn(tunFd int32) int32 {
+//export wgAloneOn
+func wgAloneOn(tunFd, loopbackOn int32, lookups *C.char) int32 {
 	opened, err := open(tunFd)
 	if err != nil {
 		logger.Errorf("%v", err)
 		return -1
 	}
-	return keep(loopbackOnly(opened, logger))
+	t, err := alone(opened, loopbackOn != 0, C.GoString(lookups), logger)
+	if err != nil {
+		logger.Errorf("%v", err)
+		return -1
+	}
+	return keep(t)
+}
+
+// wgSetLookups changes who answers in a tunnel of wgAloneOn that has a DNS. The connection stays.
+//
+//export wgSetLookups
+func wgSetLookups(handle int32, lookups *C.char) int32 {
+	t, ok := find(handle)
+	if !ok || t.names == nil {
+		return -1
+	}
+	if err := t.ask(C.GoString(lookups)); err != nil {
+		logger.Errorf("%v", err)
+		return -1
+	}
+	return 0
 }
 
 //export wgSetLoopback
 func wgSetLoopback(handle, on int32) {
-	if t, ok := find(handle); ok && t.pump == nil {
+	if t, ok := find(handle); ok {
 		t.loop.SetOn(on != 0)
 	}
 }
@@ -143,12 +164,8 @@ func wgTurnOff(handle int32) {
 	t, ok := tunnels[handle]
 	delete(tunnels, handle)
 	tunnelsLock.Unlock()
-	switch {
-	case !ok:
-	case t.pump != nil:
-		t.pump.Close()
-	default:
-		t.wireguard.Close()
+	if ok {
+		t.close()
 	}
 }
 
@@ -191,10 +208,13 @@ func wgGetStats(handle int32, out *C.int64_t) int32 {
 //export wgBumpSockets
 func wgBumpSockets(handle int32) {
 	t, ok := find(handle)
-	if !ok || t.wireguard == nil {
-		return
+	switch {
+	case !ok:
+	case t.wireguard != nil:
+		go t.newSockets(logger)
+	case t.names != nil:
+		t.names.Refresh()
 	}
-	go t.newSockets(logger)
 }
 
 //export wgDisableSomeRoamingForBrokenMobileSemantics

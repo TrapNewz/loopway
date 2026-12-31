@@ -222,9 +222,14 @@ extension NextDNS {
     }
 
     /// One strange entry doesn't spoil the others.
-    private struct Maybe<Value: Decodable>: Decodable {
+    struct Maybe<Value: Decodable>: Decodable {
         var value: Value?
         init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
+    }
+
+    /// With or without parts of a second.
+    static func date(_ text: String) -> Date? {
+        (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(text, strategy: .iso8601))
     }
 
     private struct Body: Decodable {
@@ -248,7 +253,7 @@ extension NextDNS {
 
     /// `isTheirs`: NextDNS's own words. A filter or a Wi-Fi page on the way can refuse as well, and
     /// that says nothing about the key or the profile.
-    private static func problem(_ status: Int, _ codes: [String], isTheirs: Bool) -> Problem {
+    static func problem(_ status: Int, _ codes: [String], isTheirs: Bool) -> Problem {
         if codes.contains("authRequired") { return .wrongKey }
         if codes.contains("insufficientRole") || codes.contains("notFound") { return .noProfile }
         if codes.contains("rateLimit") { return .tooMany }
@@ -302,7 +307,7 @@ extension NextDNS.Dashboard {
             blocked = rows.reduce(0) { $0 + ($1.status == "blocked" ? $1.queries : 0) }
         case .slots:
             let found: [NextDNS.Slot] = answer.times.enumerated().compactMap { place, time in
-                guard let start = time.flatMap(Self.date) else { return nil }
+                guard let start = time.flatMap(NextDNS.date) else { return nil }
                 let sum = { (rows: [NextDNS.Row]) in rows.reduce(0) { $0 + ($1.series.indices.contains(place) ? $1.series[place] : 0) } }
                 return NextDNS.Slot(start: start, total: sum(rows), blocked: sum(rows.filter { $0.status == "blocked" }))
             }
@@ -347,11 +352,6 @@ extension NextDNS.Dashboard {
         var seen: Set<String> = []
         let all = rows.compactMap { row in names(row).map { NextDNS.Count(id: $0.id, name: $0.name, queries: row.queries) } }
         return Array(all.filter { seen.insert($0.id).inserted }.prefix(10))
-    }
-
-    /// With or without parts of a second.
-    private static func date(_ text: String) -> Date? {
-        (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(text, strategy: .iso8601))
     }
 }
 

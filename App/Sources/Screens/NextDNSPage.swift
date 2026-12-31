@@ -146,7 +146,7 @@ private struct UsageCard: View {
         await model.nextDNS.checkUsage()
     }
 
-    private var canUse: Bool { model.settings.mode.hasVPN && !model.usesNextDNS }
+    private var canUse: Bool { model.settings.mode.way != .loopback && !model.usesNextDNS }
 
     private var isActive: Bool { if case .active = model.nextDNS.usage { true } else { false } }
 

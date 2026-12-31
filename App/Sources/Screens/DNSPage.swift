@@ -5,24 +5,27 @@ struct DNSPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let hasVPN = model.settings.mode.hasVPN
-        if hasVPN { DNSState() } else { Note(t("dns.loopback.note")) }
+        let way = model.settings.mode.way
+        if way != .loopback { DNSState() } else { Note(t("dns.loopback.note")) }
         Group {
-            SwitchRow(
-                title: t("dns.override"), text: t("dns.override.text"),
-                isOn: Binding { model.settings.dns.isOverriding } set: { model.overrideDNS($0) }
-            )
-            .accessibilityIdentifier("dns.override")
-            .padding(.top, 9)
-            if model.settings.dns.isOverriding {
+            // Without a VPN there is no other DNS to go back to.
+            if way != .dns {
+                SwitchRow(
+                    title: t("dns.override"), text: t("dns.override.text"),
+                    isOn: Binding { model.settings.dns.isOverriding } set: { model.overrideDNS($0) }
+                )
+                .accessibilityIdentifier("dns.override")
+                .padding(.top, 9)
+            }
+            if way == .dns || model.settings.dns.isOverriding {
                 DNSServers()
             } else if model.imported?.identities.contains(where: \.hasFilters) ?? true {
                 // Only some providers have a DNS that filters. Elsewhere these would do nothing.
                 Filters()
             }
         }
-        .disabled(!hasVPN)
-        .opacity(hasVPN ? 1 : 0.45)
+        .disabled(way == .loopback)
+        .opacity(way == .loopback ? 0.45 : 1)
     }
 }
 
@@ -100,7 +103,7 @@ struct DNSProblem: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Label(t("dns.fails", name), systemImage: "exclamationmark.triangle.fill").font(.title2)
-                Text(t(canGoBack ? "dns.fails.text" : "dns.fails.vpn")).font(.label1).lineSpacing(2)
+                Text(t(canGoBack ? "dns.fails.text" : model.settings.mode.hasVPN ? "dns.fails.vpn" : "dns.fails.alone")).font(.label1).lineSpacing(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -119,20 +122,19 @@ struct DNSProblem: View {
     }
 
     /// With the override on but nothing chosen, it is the VPN's own already.
-    private var canGoBack: Bool { model.settings.dns.isOverriding && model.settings.dns.chosen != nil }
-    private var name: String { canGoBack ? Sentences.dns(model) : t("dns.vpn.inside") }
+    private var canGoBack: Bool { model.settings.mode.hasVPN && model.ownDNS != nil }
+    private var name: String { model.ownDNS == nil ? t("dns.vpn.inside") : Sentences.dns(model) }
 }
 
 extension AppModel {
-    /// Only while a VPN is on. Otherwise the iPhone's own DNS answers.
-    var dnsFails: Bool { settings.mode.hasVPN && phase == .connected && dns.state == .fails }
+    /// Not with the loopback alone: then the iPhone's own DNS answers.
+    var dnsFails: Bool { settings.mode.way != .loopback && phase == .connected && dns.state == .fails }
 }
 
 extension Sentences {
     /// Whose DNS is set right now.
     static func dns(_ model: AppModel) -> String {
-        guard model.settings.dns.isOverriding else { return t("dns.vpn") }
-        return switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case nil: t("dns.vpn")
         case .nextDNS: "NextDNS"
         case .known(let known): name(known)
@@ -185,7 +187,7 @@ private struct DNSServers: View {
     private enum Row: Hashable { case pick(Pick), detail(Pick) }
 
     var body: some View {
-        Heading(words: t("dns.choose"))
+        Heading(words: t(model.settings.mode.way == .dns ? "dns.choose.alone" : "dns.choose"))
             .onAppear {
                 #if targetEnvironment(simulator)
                     // For pictures of the fields: `-open own`.
@@ -215,7 +217,7 @@ private struct DNSServers: View {
     private var current: Pick? { opened ?? chosen }
 
     private var chosen: Pick? {
-        switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case nil: nil
         case .nextDNS: .nextDNS
         case .known(let known): .known(known)
@@ -231,7 +233,7 @@ private struct DNSServers: View {
     }
 
     private var isEncrypted: Bool {
-        switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case nil: false
         case .typed(let typed): typed.kind != .plain
         case .nextDNS, .known: true
@@ -315,7 +317,7 @@ private struct DNSWays: View {
     private var current: DNSWay { model.settings.dns.way ?? .https }
 
     private var canChoose: Bool {
-        switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case .nextDNS, .known: true
         case .typed, nil: false
         }

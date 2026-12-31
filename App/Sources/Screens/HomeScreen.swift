@@ -5,6 +5,7 @@ struct HomeScreen: View {
     var shared: Namespace.ID
     var openServers: () -> Void
     var openFiles: () -> Void
+    var openDNS: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
     @Environment(\.insets) private var insets
@@ -98,6 +99,21 @@ struct HomeScreen: View {
             .buttonStyle(Soft())
             .accessibilityHint(t(model.canConnect ? "home.place.hint" : "home.files.hint"))
             .accessibilityIdentifier("place")
+        } else if model.settings.mode.way == .dns {
+            Button(action: openDNS) {
+                VStack(spacing: 6) {
+                    Text(t("home.dns", Sentences.dns(model))).font(.title1).foregroundStyle(ink).contentTransition(.opacity)
+                    // Whoever sees "Connected" may take it for a VPN otherwise.
+                    Text(t("home.dns.text")).font(.label1).foregroundStyle(quiet).lineSpacing(2)
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(minHeight: 64)
+            }
+            .buttonStyle(Soft())
+            .accessibilityHint(t("home.dns.hint"))
+            .accessibilityIdentifier("dns")
         } else {
             VStack(spacing: 6) {
                 Text(t("home.loopback")).font(.title1).foregroundStyle(ink)
@@ -277,9 +293,9 @@ private struct LoopbackSwitch: View {
 
     var body: some View {
         // Keeps its room, so that nothing else moves when the mode changes.
-        let isUseful = model.settings.mode.hasVPN
+        let isUseful = model.settings.mode.way != .loopback
         Group {
-            Toggle(isOn: Binding { model.settings.mode.hasLoopback } set: { isOn in model.change { $0.mode = isOn ? .vpnAndLoopback : .vpnOnly } }) {
+            Toggle(isOn: Binding { model.settings.mode.hasLoopback } set: { isOn in model.change { $0.mode = Mode($0.mode.way, hasLoopback: isOn) } }) {
                 Text(t("home.switch")).font(.title2)
             }
             .toggleStyle(MaterialSwitch())

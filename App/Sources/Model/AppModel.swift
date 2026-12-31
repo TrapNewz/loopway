@@ -174,9 +174,9 @@ final class AppModel {
             case .connected: new = .connected
             case .offline: new = .waiting
             // Without an answer the loopback alone can still be judged: it was just tried.
-            case nil where !settings.mode.hasVPN && loopback != nil: new = .connected
-            // And so can the VPN.
-            case nil where settings.mode.hasVPN && vpn != nil: new = .connected
+            case nil where settings.mode.way == .loopback && loopback != nil: new = .connected
+            // And so can the VPN, and our own DNS.
+            case nil where settings.mode.way != .loopback && vpn != nil: new = .connected
             default: new = .connecting
             }
         }
@@ -259,13 +259,13 @@ final class AppModel {
 
     /// Again and again while the VPN part says nothing: it may connect later, or stop.
     private func tryVPN() async {
-        guard settings.mode.hasVPN, Date.now.timeIntervalSince(vpnTried) > (vpn == nil ? 3 : 15) else { return }
+        guard settings.mode.way != .loopback, Date.now.timeIntervalSince(vpnTried) > (vpn == nil ? 3 : 15) else { return }
         let old = (vpn == nil, vpnReason)
         switch await VPNCheck.run(settings, identityInUse, among: imported?.identities ?? []) {
         case .works(let milliseconds): (vpn, vpnReason) = (milliseconds, "it works, \(milliseconds) ms")
         case .failed(let why): (vpn, vpnReason) = (nil, why)
         }
-        if vpn == nil ? old.1 != vpnReason : old.0 { tunnel.note("Tried the VPN myself: \(vpnReason)", isError: vpn == nil) }
+        if vpn == nil ? old.1 != vpnReason : old.0 { tunnel.note("Tried the \(settings.mode.hasVPN ? "VPN" : "DNS") myself: \(vpnReason)", isError: vpn == nil) }
         vpnTried = .now
     }
 
@@ -361,7 +361,7 @@ final class AppModel {
         shelf.save(settings, "settings")
         // Nobody looked while only the loopback was wanted.
         if settings.mode.hasVPN, !old.mode.hasVPN { checkPlace() }
-        if settings.dns != old.dns {
+        if settings.dns != old.dns || settings.mode.way != old.mode.way {
             #if targetEnvironment(simulator)
                 isNamesPosed = false
             #endif
@@ -377,21 +377,28 @@ final class AppModel {
     /// The switch "override": off means that the DNS of the VPN file answers. The choice is kept.
     func overrideDNS(_ isOn: Bool) { change { $0.dns.overrides = isOn } }
 
-    /// Picks a server and turns the override on.
+    /// Picks a server and turns the override on. Without a VPN there is nothing to override, so
+    /// that only decides it if nobody did.
     func chooseDNS(_ server: DNSServer) {
         change {
             $0.dns.server = server
-            $0.dns.overrides = true
+            if $0.mode.way == .vpn || $0.dns.overrides == nil { $0.dns.overrides = true }
         }
     }
 
     func chooseDNSWay(_ way: DNSWay) { change { $0.dns.way = way } }
 
-    /// True while lookups are sent to NextDNS, whatever its answer is.
-    var usesNextDNS: Bool {
-        guard settings.mode.hasVPN, settings.dns.isOverriding, case .nextDNS = settings.dns.chosen else { return false }
-        return true
+    /// Who answers lookups, or nothing if that is left to the VPN or the iPhone.
+    var ownDNS: DNSServer? {
+        switch settings.mode.way {
+        case .vpn: settings.dns.isOverriding ? settings.dns.chosen : nil
+        case .dns: settings.dns.alone
+        case .loopback: nil
+        }
     }
+
+    /// True while lookups are sent to NextDNS, whatever its answer is.
+    var usesNextDNS: Bool { if case .nextDNS = ownDNS { true } else { false } }
 
     /// The profile whose numbers are shown. If NextDNS is in use, lookups go there as well.
     func chooseNextDNS(profile: String) {
@@ -421,7 +428,7 @@ final class AppModel {
         namesCheck = nil
         dns.reset()
         nextDNS.connectionChanged()
-        guard phase == .connected, settings.mode.hasVPN else { return }
+        guard phase == .connected, settings.mode.way != .loopback else { return }
         namesCheck = Task {
             // The VPN part waits half a second for more taps, and iOS needs a moment for a new DNS.
             try? await Task.sleep(for: .seconds(2))
@@ -483,7 +490,7 @@ final class AppModel {
         guard !isRefreshing else { return }
         withAnimation(Motion.color) { isRefreshing = true }
         defer { withAnimation(Motion.color) { isRefreshing = false } }
-        if usesLocation { await seekPlace(asks: true).value }
+        if usesLocation { await seekPlace(.tapped).value }
         guard imported != nil, settings.mode.hasVPN else { return }
         // Numbers from another place would choose the wrong city.
         dropNumbers()
@@ -519,7 +526,7 @@ final class AppModel {
         if locator.permission == .denied { forgetPlace() }
         tellPlace()
         guard usesLocation, settings.mode.hasVPN, locator.permission == .allowed, position?.isOld() ?? true else { return }
-        seekPlace(asks: false)
+        seekPlace(.other)
     }
 
     /// Before connecting, if the place helps to choose. It never takes long: without a place the
@@ -532,28 +539,32 @@ final class AppModel {
         }
         switch locator.permission {
         case .denied: return
-        case .unasked: if hasAskedPlace { return }
+        case .unasked: guard AskRule.asks(.connecting, hasAsked: hasAskedPlace, hasPlace: hasPlace) else { return }
         case .allowed: break
         }
-        seekPlace(asks: true)
+        seekPlace(.connecting)
         for _ in 0..<40 where seeking != nil && wasWanted { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
+    /// It was allowed once, and iOS has forgotten that. So every tap on the arrow brings its question
+    /// back, and only a choice in the iPhone's settings ends that.
+    var isAllowedOnce: Bool { usesLocation && hasAskedPlace && whereabouts != .off && locator.permission == .unasked }
+
     /// One search at a time. Whoever comes later waits for the same one.
-    @discardableResult private func seekPlace(asks: Bool) -> Task<Void, Never> {
+    @discardableResult private func seekPlace(_ reason: AskRule.Reason) -> Task<Void, Never> {
         if let seeking { return seeking }
         let mine = placeWave
         let task = Task {
-            await findPlace(asks: asks, mine)
+            await findPlace(reason, mine)
             if mine == placeWave { seeking = nil }
         }
         seeking = task
         return task
     }
 
-    private func findPlace(asks: Bool, _ mine: Int) async {
+    private func findPlace(_ reason: AskRule.Reason, _ mine: Int) async {
         var permission = locator.permission
-        if permission == .unasked, asks {
+        if permission == .unasked, AskRule.asks(reason, hasAsked: hasAskedPlace, hasPlace: hasPlace) {
             hasAskedPlace = true
             shelf.save(true, "asked")
             permission = await locator.ask()
@@ -564,11 +575,11 @@ final class AppModel {
             return tellPlace()
         }
         // Without a place yet, or when asked for one, it says that it is looking.
-        if asks || !hasPlace { withAnimation(Motion.color) { whereabouts = .searching } }
+        if reason != .other || !hasPlace { withAnimation(Motion.color) { whereabouts = .searching } }
         let found = await locator.find()
         guard mine == placeWave else { return }
         // A quiet look that found nothing changes nothing: the place from before still counts.
-        hasFailedPlace = found == nil && (asks || !hasPlace)
+        hasFailedPlace = found == nil && (reason != .other || !hasPlace)
         if let found { keepPlace(found) } else { tunnel.note("iOS didn't say where the phone is", isError: false) }
         tellPlace()
     }
@@ -1009,8 +1020,8 @@ final class AppModel {
                 demo.isStuck = true
                 demo.begin(payload, since: .now)
             case "connected": demo.begin(payload, since: .now.addingTimeInterval(-4322))
-            case "loopback":
-                settings.mode = .loopbackOnly
+            case "loopback", "dns":
+                settings.mode = state == "dns" ? .dnsAndLoopback : .loopbackOnly
                 demo.begin(payload, since: .now.addingTimeInterval(-752))
             case "noEntitlement": trouble = .noEntitlement
             case "noExtension": trouble = .noExtension

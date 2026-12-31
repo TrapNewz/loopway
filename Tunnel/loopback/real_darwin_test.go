@@ -26,7 +26,7 @@ func TestRealInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	name, _ := device.Name()
-	pump := Start(device, func(err error) { t.Errorf("failed: %v", err) })
+	pump := Start(device, true, nil, func(err error) { t.Errorf("failed: %v", err) })
 	defer pump.Close()
 	if out, err := exec.Command("ifconfig", name, "inet", "10.7.0.0", "10.7.0.1", "netmask", "255.255.255.255", "up").CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v", out, err)

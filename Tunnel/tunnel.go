@@ -15,14 +15,17 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/TrapNewz/loopway/tunnel/dns"
 	"github.com/TrapNewz/loopway/tunnel/loopback"
 )
 
-// A tunnel is WireGuard with the loopback in front, or the loopback alone.
+// A tunnel is WireGuard with the loopback in front, or what the phone does without a VPN server:
+// the loopback, its own DNS, or both.
 type tunnel struct {
 	wireguard *device.Device
 	loop      *loopback.Device
 	pump      *loopback.Pump
+	names     *dns.Server
 	// Held while WireGuard gets a new configuration or new sockets. Both at the same time
 	// can wait for each other forever inside wireguard-go.
 	changing *sync.Mutex
@@ -51,10 +54,55 @@ func onlySizes(all <-chan tun.Event) chan tun.Event {
 	return some
 }
 
-func loopbackOnly(inner tun.Device, log *device.Logger) tunnel {
-	pump := loopback.Start(inner, func(err error) { log.Errorf("The loopback stopped: %v", err) })
-	log.Verbosef("Loopback started")
-	return tunnel{loop: pump.Device, pump: pump}
+// alone runs without a VPN server. An empty `lookups` means that DNS stays as it is.
+func alone(inner tun.Device, isLoopbackOn bool, lookups string, log *device.Logger) (tunnel, error) {
+	failed := func(err error) { log.Errorf("The tunnel without a VPN stopped: %v", err) }
+	if lookups == "" {
+		pump := loopback.Start(inner, isLoopbackOn, nil, failed)
+		log.Verbosef("Loopback started")
+		return tunnel{loop: pump.Device, pump: pump}, nil
+	}
+	config, err := dns.Parse(lookups)
+	if err != nil {
+		inner.Close()
+		return tunnel{}, err
+	}
+	mtu, err := inner.MTU()
+	if err != nil {
+		mtu = 1280
+	}
+	// The first packet can come before Start has returned.
+	var pump *loopback.Pump
+	isReady := make(chan struct{})
+	names := dns.Serve(config, mtu, func(packet []byte) {
+		<-isReady
+		pump.Send(packet)
+	})
+	pump = loopback.Start(inner, isLoopbackOn, names.Take, failed)
+	close(isReady)
+	log.Verbosef("DNS alone started")
+	return tunnel{loop: pump.Device, pump: pump, names: names}, nil
+}
+
+// ask changes the DNS server of a tunnel that runs without a VPN.
+func (t tunnel) ask(lookups string) error {
+	config, err := dns.Parse(lookups)
+	if err != nil {
+		return err
+	}
+	t.names.Set(config)
+	return nil
+}
+
+func (t tunnel) close() {
+	if t.wireguard != nil {
+		t.wireguard.Close()
+		return
+	}
+	if t.names != nil {
+		t.names.Close()
+	}
+	t.pump.Close()
 }
 
 func start(inner tun.Device, settings string, isLoopbackOn bool, log *device.Logger) (tunnel, error) {

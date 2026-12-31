@@ -11,6 +11,17 @@ private func position(_ latitude: Double, _ longitude: Double, age: TimeInterval
 }
 
 @Suite struct PositionTests {
+    /// iOS forgets "Allow Once" when the app is left, and says "never asked" again. Loopway doesn't.
+    @Test func asksOnceByItself() {
+        for hasPlace in [false, true] {
+            for hasAsked in [false, true] {
+                #expect(AskRule.asks(.tapped, hasAsked: hasAsked, hasPlace: hasPlace))
+                #expect(!AskRule.asks(.other, hasAsked: hasAsked, hasPlace: hasPlace))
+                #expect(AskRule.asks(.connecting, hasAsked: hasAsked, hasPlace: hasPlace) == (!hasAsked && !hasPlace))
+            }
+        }
+    }
+
     @Test func isOnlyRough() {
         let one = position(33.74567, -117.86783)
         #expect(one.latitude == 33.7 && one.longitude == -117.9)
@@ -27,10 +38,10 @@ private func position(_ latitude: Double, _ longitude: Double, age: TimeInterval
     }
 
     @Test func getsOld() {
-        #expect(position(33.7, -117.9, age: 6 * 86_400).isUsable(at: now, zone: west))
-        #expect(!position(33.7, -117.9, age: 7 * 86_400).isUsable(at: now, zone: west))
+        #expect(position(33.7, -117.9, age: 89 * 86_400).isUsable(at: now, zone: west))
+        #expect(!position(33.7, -117.9, age: 90 * 86_400).isUsable(at: now, zone: west))
         // A clock that was put back must not keep it forever.
-        #expect(!position(33.7, -117.9, age: -8 * 86_400).isUsable(at: now, zone: west))
+        #expect(!position(33.7, -117.9, age: -91 * 86_400).isUsable(at: now, zone: west))
     }
 
     @Test func isFromBeforeAJourneyInAnotherTimeZone() {

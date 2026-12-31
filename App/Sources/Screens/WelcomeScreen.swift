@@ -1,3 +1,4 @@
+import LoopwayCore
 import SwiftUI
 
 /// Three short steps: import, allow the VPN, connect.
@@ -80,7 +81,11 @@ struct WelcomeScreen: View {
 
     private var text: String {
         guard step == .connect else { return t("welcome.\(name).text") }
-        guard model.settings.mode.hasVPN else { return t("welcome.connect.loopback") }
+        switch model.settings.mode.way {
+        case .vpn: break
+        case .dns: return t("welcome.connect.dns", Sentences.dns(model))
+        case .loopback: return t("welcome.connect.loopback")
+        }
         // Said before iOS asks, so that the question doesn't come out of nowhere.
         let asks = model.usesLocation && model.whereabouts == .unasked
         return t("welcome.connect.text") + (asks ? " " + t("welcome.connect.location") : "")
@@ -120,11 +125,10 @@ struct WelcomeScreen: View {
             case .bring:
                 ImportButton(words: t("import.choose"))
                 Button(t("welcome.how")) { isShowingHow = true }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("how")
-                Button(t("welcome.loopback")) {
-                    model.result = nil
-                    model.change { $0.mode = .loopbackOnly }
-                }
-                .buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justLoopback")
+                Button(t("welcome.dns")) { goWithout(.dns) }
+                    .buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justDNS")
+                Button(t("welcome.loopback")) { goWithout(.loopback) }
+                    .buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justLoopback")
             case .allow:
                 Button(t("welcome.allow.button")) { Task { await model.allow() } }.buttonStyle(MaterialButton(isWide: true)).accessibilityIdentifier("allow")
                 // Whoever took the other way by mistake can still turn around.
@@ -136,6 +140,12 @@ struct WelcomeScreen: View {
             }
         }
         .frame(minHeight: 188, alignment: .bottom)
+    }
+
+    /// Without a VPN no file is needed.
+    private func goWithout(_ way: Mode.Way) {
+        model.result = nil
+        model.change { $0.mode = Mode(way, hasLoopback: true) }
     }
 
     private var steps: some View {

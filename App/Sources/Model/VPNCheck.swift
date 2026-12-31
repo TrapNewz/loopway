@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import LoopwayCore
 
-/// Tries the VPN without the extension's help: asks the VPN's own DNS server inside the tunnel for
+/// Tries the VPN, or the DNS alone, without the extension's help: asks the VPN's own DNS server inside the tunnel for
 /// the root of all names. It can only answer if WireGuard has a connection. Which DNS the user
 /// picked doesn't matter here: others may be encrypted, or reached without the tunnel.
 enum VPNCheck {
@@ -17,6 +17,12 @@ enum VPNCheck {
     }
 
     private static func check(_ settings: TunnelSettings, _ identity: Identity?, _ others: [Identity]) -> Result {
+        guard settings.mode.hasVPN else {
+            // Loopway itself answers in there, and says so also when nobody answers it.
+            let plan = NetworkPlan(settings: settings, identity: nil)
+            guard let server = plan.inside else { return .failed("no DNS here") }
+            return ask(server, Set(plan.addresses.map(\.address)))
+        }
         let mine = addresses()
         let own = { (identity: Identity) in Set(identity.addresses.compactMap(IPRange.init).compactMap { normal($0.address) }) }
         // Several can have the same address: then the first one, which was named.
