@@ -942,15 +942,15 @@ final class AppModel {
 
     private var isAskingFacts = false
 
-    /// Mullvad's public list, at most twice a day, and only with their servers. Nothing about the
+    /// The public list of one provider, at most twice a day, and only with its servers. Nothing about the
     /// user is in the request.
     private func refreshFacts() async {
         guard let imported, ServerList.isNeeded(for: imported.servers), settings.mode.hasVPN, !isAskingFacts,
             Date.now.timeIntervalSince(factsDate ?? .distantPast) > 43200
         else { return }
-        isAskingFacts = true
-        defer { isAskingFacts = false }
         #if !targetEnvironment(simulator)
+            isAskingFacts = true
+            defer { isAskingFacts = false }
             let quiet = URLSessionConfiguration.ephemeral
             quiet.httpCookieStorage = nil
             quiet.timeoutIntervalForRequest = 15

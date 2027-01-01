@@ -1,5 +1,5 @@
-# Asks the real NextDNS with the app's own code, when that code changes. Not part of every build:
-# a release must not depend on somebody else's server.
+# Asks the real NextDNS and the other DNS services with the app's own code, when that code changes.
+# Not part of every build: a release must not depend on somebody else's server.
 name: NextDNS
 
 on:
@@ -7,6 +7,7 @@ on:
     paths:
       - App/Sources/Model/NextDNSClient.swift
       - Core/Sources/LoopwayCore/NextDNS.swift
+      - Tunnel/dns/**
       - tools/nextdns.sh
       - .github/workflows/nextdns.yml
   workflow_dispatch:
@@ -24,3 +25,18 @@ jobs:
         with:
           persist-credentials: false
       - run: ./tools/nextdns.sh
+
+  services:
+    name: Do the DNS services answer the tunnel?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Tunnel/go.mod
+          cache-dependency-path: Tunnel/go.sum
+      - working-directory: Tunnel
+        run: go test -tags real -run TestRealServices -v ./dns
