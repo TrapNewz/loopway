@@ -126,11 +126,7 @@ final class AppModel {
         tookInternet = shelf.load("internet", Bool?.none)
         tookVPN = shelf.load("vpn", Bool?.none)
         shelf.save(seed, "seed")
-        let saved = shelf.loadServers()
-        if let (library, facts, date) = saved { (self.library, self.facts, factsDate) = (library, facts, date) }
-        loadProfiles(isComplete: saved != nil)
-        showServers()
-        if dropLostChoice() { pass() }
+        if !loadServers() { loadProfiles(isComplete: false) }
         // The iPhone may speak another language than last time.
         if tellsNews, newsLanguage != Words.code { setNews(true) }
         if usesLocation { position = PlaceFile.load() } else { try? PlaceFile.delete() }
@@ -156,6 +152,7 @@ final class AppModel {
     /// Runs as long as the app is in front.
     func live() async {
         await tunnel.load()
+        loadAgain()
         checkPlace()
         await checkNews()
         // Beside the rest: both can take many seconds, and someone may connect meanwhile.
@@ -561,6 +558,22 @@ final class AppModel {
     /// What is in use, with the files it has and how it is used now.
     var profile: Profile { profiles.current }
 
+    /// Everything that was imported. False if there is nothing, or if it can't be read right now.
+    private func loadServers() -> Bool {
+        guard let (library, facts, date) = shelf.loadServers() else { return false }
+        (self.library, self.facts, factsDate) = (library, facts, date)
+        loadProfiles(isComplete: true)
+        showServers()
+        if dropLostChoice() { pass() }
+        return true
+    }
+
+    /// The Keychain may have been locked when the app started. Without a second look the next file
+    /// would take the place of all that is there.
+    private func loadAgain() {
+        if library.isEmpty, !isDeleting, loadServers() { tellPlace() }
+    }
+
     /// `isComplete` is false if there are no files, or if they can't be read right now.
     private func loadProfiles(isComplete: Bool) {
         let names = library.names
@@ -568,8 +581,9 @@ final class AppModel {
             profiles = saved
             // The app may have ended between the two. Files that nobody has wait on their page.
             if isComplete { profiles.keepOnly(names) }
-            if isComplete, profiles.current.isWaiting { profiles.current.files = names }
-            (settings.mode, settings.dns, choice) = (profile.mode, profile.dns, profile.choice)
+            // Both are the same, unless an older version was here meanwhile. It knows no profiles, and
+            // what was chosen there is the newest.
+            if profiles.active != saved.active { (settings.mode, settings.dns, choice) = (profile.mode, profile.dns, profile.choice) }
         } else {
             profiles = Profiles(files: names, mode: settings.mode, dns: settings.dns, choice: choice)
         }
@@ -1164,10 +1178,16 @@ final class AppModel {
     }
 
     private func keep(_ new: Import, other: Import.Kind? = nil) {
+        loadAgain()
         var (library, profiles) = (library, profiles)
         let names = library.add(new)
         // What is in use stays, unless it was waiting for a file.
-        let another = profiles.took(names, hasLoopback: new.asksForLoopback)
+        var another = profiles.took(names, hasLoopback: new.asksForLoopback)
+        // Or has none anymore, like after a backup came to a new iPhone.
+        if let new = another, settings.mode.hasVPN, library.content(of: profile.files) == nil {
+            profiles.use(new.id)
+            another = nil
+        }
         guard store(library, profiles) else { return }
         // It was in the file, so it was wanted. The result says so, and it can be turned off again.
         if another == nil, new.asksForLoopback, !settings.mode.hasLoopback { change { $0.mode = Mode($0.mode.way, hasLoopback: true) } }

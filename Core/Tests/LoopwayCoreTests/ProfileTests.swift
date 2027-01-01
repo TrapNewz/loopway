@@ -144,6 +144,73 @@ import Testing
         #expect(all.active == "2" && all.current.isWaiting)
     }
 
+    @Test func withoutAnotherProfileTheOtherFilesAreUsed() {
+        // The profile of "b" was deleted, its file wasn't.
+        var all = Profiles(Profile(id: "1", files: ["a"]))
+        all.keepOnly(["b"])
+        #expect(all.active == "1" && all.current.files == ["b"])
+        // A DNS alone stays one.
+        all = Profiles(Profile(id: "dns", mode: .dnsOnly))
+        all.keepOnly(["b"])
+        #expect(all.current.files.isEmpty)
+    }
+
+    @Test func oneThatWaitsGetsTheFirstFileAlsoIfAnotherIsInUse() {
+        var all = Profiles(Profile(id: "1", mode: .vpnOnly))
+        all.put(Profile(id: "dns", mode: .dnsOnly, dns: dns))
+        all.use("dns")
+        #expect(all.took(["a.zip"], hasLoopback: true)?.id == "1")
+        #expect(all.active == "dns" && all.all.count == 2 && all["1"]?.files == ["a.zip"] && all["1"]?.mode == .vpnAndLoopback)
+    }
+
+    /// Importing, removing and changing by chance. Whatever comes, no server gets the key of another
+    /// file, nothing in use changes because of a new file, and what is in use has its files.
+    @Test(arguments: 1...40) func byChance(_ seed: UInt64) throws {
+        var dice = Dice(state: seed &* 7919)
+        var library = Library()
+        var profiles = Profiles()
+        var keys: [String: Set<String>] = [:]
+        for _ in 0..<40 {
+            let was = (library, profiles)
+            switch Int.random(in: 0...6, using: &dice) {
+            case 0...2:
+                let key = Character(UnicodeScalar(UInt8.random(in: 97...106, using: &dice)))
+                // Few servers, so that several files have the same.
+                let files = (0..<Int.random(in: 1...3, using: &dice)).map { _ in
+                    let host = Int.random(in: 1...9, using: &dice)
+                    keys["192.0.2.\(host)", default: []].insert(Made.key(key))
+                    return ("ca-mtr-wg-30\(host).conf", Data(Made.conf(key: key, server: Character("\(host)"), endpoint: "192.0.2.\(host):51820").utf8))
+                }
+                let name = ["a", "b", "c"].randomElement(using: &dice)! + ".zip"
+                let names = library.add(try Import.read([(name, Made.zip(files))]))
+                _ = profiles.took(names, hasLoopback: false)
+                if Set(names).isDisjoint(with: was.0.names), !was.1.current.isWaiting {
+                    #expect(profiles.current == was.1.current)
+                    #expect(library.content(of: profiles.current.files) == was.0.content(of: was.1.current.files))
+                }
+            case 3:
+                library.remove(library.names.randomElement(using: &dice) ?? nil)
+                profiles.keepOnly(library.names)
+            case 4: profiles.remove(profiles.all.randomElement(using: &dice)!.id)
+            case 5: profiles.use(profiles.all.randomElement(using: &dice)!.id)
+            default:
+                var one = Bool.random(using: &dice) ? profiles.current : Profile()
+                one.files = library.names.filter { _ in Bool.random(using: &dice) }
+                one.mode = one.files.isEmpty ? .dnsOnly : .vpnOnly
+                profiles.put(one)
+            }
+            for file in library.files {
+                for server in file.content.servers {
+                    #expect(server.file == file.name && keys[server.host]?.contains(file.content.identity(of: server)?.key.base64 ?? "") == true)
+                }
+            }
+            #expect(Set(library.names).count == library.files.count)
+            #expect(profiles[profiles.active] != nil && profiles.all.allSatisfy { Set($0.files).isSubset(of: library.names) })
+            #expect(library.isEmpty || !profiles.all.contains(where: \.isWaiting))
+            if let all = library.all { #expect(Library(all).all.map { Set($0.identities) } == Set(all.identities)) } else { #expect(library.isEmpty) }
+        }
+    }
+
     @Test func removingProfiles() {
         var all = Profiles(Profile(id: "1"))
         all.remove("1")

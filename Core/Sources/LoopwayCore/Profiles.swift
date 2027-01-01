@@ -68,6 +68,12 @@ public struct Profiles: Hashable, Codable, Sendable {
     public mutating func profile(for files: [String?], hasLoopback: Bool? = nil) -> Profile {
         if current.isFor(files) { return current }
         if let known = all.first(where: { $0.isFor(files) }) { return known }
+        // The first one still waits if another was made before there was a file.
+        if let place = all.firstIndex(where: \.isWaiting) {
+            all[place].files = files
+            if let hasLoopback { all[place].mode = Mode(.vpn, hasLoopback: hasLoopback) }
+            return all[place]
+        }
         let new = Profile(files: files, mode: Mode(.vpn, hasLoopback: hasLoopback ?? current.mode.hasLoopback), dns: current.dns)
         all.append(new)
         return new
@@ -84,7 +90,8 @@ public struct Profiles: Hashable, Codable, Sendable {
     }
 
     /// After files were removed. A profile for a VPN goes with its last file. If that was the one in use,
-    /// another with servers takes its place, and only without any it stays and waits.
+    /// another with servers takes its place. Without one it goes on with the files nobody has, and only
+    /// without any it stays and waits.
     public mutating func keepOnly(_ files: [String?]) {
         let lost = { (profile: Profile) in !profile.files.isEmpty && profile.mode.hasVPN && !profile.files.contains(where: files.contains) }
         if lost(current), let next = all.first(where: { $0.mode.hasVPN && $0.files.contains(where: files.contains) }) { active = next.id }
@@ -93,6 +100,7 @@ public struct Profiles: Hashable, Codable, Sendable {
             profile.files = profile.files.filter(files.contains)
             return profile
         }
+        if current.isWaiting { current.files = files }
     }
 }
 
