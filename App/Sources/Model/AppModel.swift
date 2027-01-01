@@ -1402,7 +1402,8 @@ final class AppModel {
             look.isBlack = wanted.bool(forKey: "black")
             guard let state = wanted.string(forKey: "state"), let demo = tunnel as? DemoTunnel else { return }
             (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:gone-wg-001", "server:us-lax-wg-002"], AutoConnect())
-            // Not what an earlier test left behind.
+            // Not what an earlier test left behind. `loadAgain` would find its files.
+            try? shelf.deleteServers()
             newsLanguage = wanted.string(forKey: "news") == "on" ? Words.code : nil
             pose(place: wanted.string(forKey: "place") ?? (state == "welcome" ? "unasked" : "near"))
             if let server = Self.server(wanted.string(forKey: "dns")) { settings.dns = DNSChoice(overrides: true, server: server) }
@@ -1415,6 +1416,7 @@ final class AppModel {
             }
             if state == "welcome" {
                 dropServers()
+                profiles = Demo.profiles(nil, files: [], settings)
                 hasStarted = false
                 pose(result: wanted.string(forKey: "import"))
                 return

@@ -520,16 +520,24 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]
         for screen in screens {
-            app = XCUIApplication()
-            app.launchArguments = ["-language", "en", "-mode", mode] + screen
-            app.launch()
-            _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
-            Thread.sleep(forTimeInterval: 1.5)
-            try app.performAccessibilityAudit(for: types) { issue in
-                let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
-                print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
-                return self.isKnown(issue)
+            do { try audit(screen, mode, for: types) } catch let error as NSError where error.domain.hasSuffix("accessibilityAudit") {
+                // A busy Mac doesn't always finish in time, and then the other screens would never be looked at.
+                print("AUDIT \(mode) \(screen.joined(separator: " ")): again, \(error.localizedDescription)")
+                try audit(screen, mode, for: types)
             }
+        }
+    }
+
+    private func audit(_ screen: [String], _ mode: String, for types: XCUIAccessibilityAuditType) throws {
+        app = XCUIApplication()
+        app.launchArguments = ["-language", "en", "-mode", mode] + screen
+        app.launch()
+        _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
+        Thread.sleep(forTimeInterval: 1.5)
+        try app.performAccessibilityAudit(for: types) { issue in
+            let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
+            print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
+            return self.isKnown(issue)
         }
     }
 

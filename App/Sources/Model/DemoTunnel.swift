@@ -226,7 +226,8 @@
         /// `-profiles many` or `long`: more of them, or ones with long names.
         static func profiles(_ name: String?, files: [String?], _ settings: TunnelSettings) -> Profiles {
             var all = Profiles(files: files, mode: settings.mode, dns: settings.dns, choice: .smart)
-            guard let name, let first = files.first else { return all }
+            // What the app itself keeps has the same name, and would come here without the argument.
+            guard let name, ["many", "long"].contains(name), let first = files.first else { return all }
             let names = name == "long"
                 ? ["At the cabin by the lake, with only the servers in Montreal", "Work"]
                 : ["Home", "Work", "Travel", "Montreal", "Streaming", "School", "Cabin", "Tablet", "Parents", "Test"]
