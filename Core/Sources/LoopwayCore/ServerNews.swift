@@ -27,13 +27,13 @@ public struct NewsRule: Sendable {
     /// Seconds after one that lit up the screen in which the next ones don't.
     public static let calm: TimeInterval = 600
 
-    private var left: (stop: ServerNews.Stop, cause: ServerNews.Cause)?
+    private var left: (stop: ServerNews.Stop, cause: ServerNews.Cause?, goal: String?)?
     private var loud: Date?
 
     public init() {}
 
-    /// The VPN part goes away from a server that was connected.
-    public mutating func leaves(_ stop: ServerNews.Stop, _ cause: ServerNews.Cause) { left = left ?? (stop, cause) }
+    /// The VPN part goes away from a server that was connected. `goal`: the city that was faster.
+    public mutating func leaves(_ stop: ServerNews.Stop, _ cause: ServerNews.Cause?, to goal: String? = nil) { left = left ?? (stop, cause, goal) }
 
     /// The user chose or connected. Whoever did that looks at the app and knows.
     public mutating func forget() { left = nil }
@@ -43,9 +43,13 @@ public struct NewsRule: Sendable {
         defer { left = nil }
         // Back where it was, for example after a tunnel without reception.
         guard let left, left.stop.server.id != stop.server.id, isTold else { return nil }
-        var cause: ServerNews.Cause? = left.cause
-        // The quick one didn't connect, and this is the next best.
-        if cause == .faster, !((stop.milliseconds ?? .infinity) < (left.stop.milliseconds ?? 0)) { cause = nil }
+        var cause = left.cause
+        // The quick one didn't connect, and this is the next best. Or it isn't quicker anymore, by
+        // the numbers one can read.
+        if cause == .faster {
+            let times = (left.stop.milliseconds.map(Selection.shown), stop.milliseconds.map(Selection.shown))
+            if left.goal != stop.server.city || !((times.1 ?? .max) < (times.0 ?? 0)) { cause = nil }
+        }
         // `abs`, because a clock can be put back.
         let isQuiet = loud.map { abs(now.timeIntervalSince($0)) < Self.calm } ?? false
         if !isQuiet { loud = now }

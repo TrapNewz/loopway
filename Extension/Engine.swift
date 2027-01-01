@@ -395,14 +395,15 @@ actor Engine {
         nextMeasurement = .now + (isFresh && latencies[first.server.city] != nil ? 600 : 4)
     }
 
-    private func moveOn() async {
+    /// `cause` is what is told about it later.
+    private func moveOn(_ cause: ServerNews.Cause? = .silent) async {
         guard let old = current else { return }
         unanswered += 1
         if !isLost { log.add("\(old.server.id) doesn't answer", isError: true) }
         // An address that was looked up may be the wrong one of several, or an old one.
         if let address, done?.server == old.server, HostNames.isName(old.server.host) { silent[old.server.host] = address }
         // One that never connected is not a server the phone was on.
-        if since != nil { news.leaves(stop(old.server), .silent) }
+        if since != nil { news.leaves(stop(old.server), cause) }
         since = nil
         let mine = attempt
         var isFresh = false
@@ -502,7 +503,8 @@ actor Engine {
             if isOnline, payload?.settings.mode.hasVPN == true, phase != .choosing, missing >= 6 {
                 missing = 0
                 log.add("WireGuard isn't running, starting it again", isError: true)
-                await moveOn()
+                // That says nothing about the server.
+                await moveOn(nil)
             }
             return .seconds(2)
         }
@@ -535,7 +537,9 @@ actor Engine {
                 (unanswered, repeats) = (0, 0)
                 silent[current.server.host] = nil
                 log.add("Connected to \(current.server.id)")
-                if let told = news.arrives(at: stop(current.server), isTold: payload?.news != nil, now: now), let language = payload?.news {
+                // A time from the network before isn't its time here.
+                let here = isOutdated ? .init(current.server, nil) : stop(current.server)
+                if let told = news.arrives(at: here, isTold: payload?.news != nil, now: now), let language = payload?.news {
                     tell(told, language)
                 }
             }
@@ -573,7 +577,7 @@ actor Engine {
         nextMeasurement = .now + switching.wait(at: .now)
         guard let city else { return }
         log.add("Changing: \(compared(city, own)), several times in a row")
-        news.leaves(stop(current.server), .faster)
+        news.leaves(stop(current.server), .faster, to: city)
         switching.switched(at: .now)
         do {
             // Cities that answer pings but didn't connect come last.
