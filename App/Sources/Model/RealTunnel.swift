@@ -110,16 +110,17 @@ final class RealTunnel: Tunnel {
         return Self.best(of: try await NETunnelProviderManager.loadAllFromPreferences()) ?? NETunnelProviderManager()
     }
 
-    func install(_ settings: TunnelSettings, _ auto: AutoConnect) async throws { try await install(settings, auto, takesInternet: nil) }
+    func install(_ settings: TunnelSettings, _ auto: AutoConnect) async throws { try await install(settings, auto, for: nil) }
 
-    /// Without `takesInternet` it stays as it was at the last start.
-    private func install(_ settings: TunnelSettings, _ auto: AutoConnect, takesInternet: Bool?) async throws {
+    /// `start` is what the VPN part gets now. Without it, it keeps its copy from the last start, and iOS
+    /// may start it with that.
+    private func install(_ settings: TunnelSettings, _ auto: AutoConnect, for start: Payload?) async throws {
         try Self.checkSignature()
         let id = try Self.extensionID()
         do {
-            do { try await save(id, settings, auto, takesInternet) } catch let error as NSError where Self.isStale(error) {
+            do { try await save(id, settings, auto, start) } catch let error as NSError where Self.isStale(error) {
                 // Something else saved in the same moment.
-                try await save(id, settings, auto, takesInternet)
+                try await save(id, settings, auto, start)
             }
         } catch {
             log.add("iOS didn't save the VPN: \(Self.about(error))", isError: true)
@@ -132,23 +133,28 @@ final class RealTunnel: Tunnel {
         error.domain == NEVPNErrorDomain && error.code == NEVPNError.Code.configurationStale.rawValue
     }
 
-    private static let someNetworks = "someNetworks"
+    private static let someNetworks = "someNetworks", hasVPN = "hasVPN"
 
-    private func save(_ id: String, _ settings: TunnelSettings, _ auto: AutoConnect, _ takesInternet: Bool?) async throws {
+    private func save(_ id: String, _ settings: TunnelSettings, _ auto: AutoConnect, _ start: Payload?) async throws {
         let isWanted = state == .on || state == .starting
         let manager = try await newest()
         let old = (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
-        let isPartial = takesInternet.map { !$0 } ?? (old?[Self.someNetworks] as? Bool ?? false)
+        let isPartial = start.map { !$0.takesInternet } ?? (old?[Self.someNetworks] as? Bool ?? false)
+        // A DNS or the loopback alone would cut the phone off as well. So whether iOS blocks goes by what
+        // it would start, not by what was chosen since.
+        let started = start?.settings.mode.hasVPN ?? old?[Self.hasVPN] as? Bool
+        let hasVPN = started ?? settings.mode.hasVPN
         let about = NETunnelProviderProtocol()
         about.providerConfiguration = [Self.someNetworks: isPartial]
+        if let started { about.providerConfiguration?[Self.hasVPN] = started }
         about.providerBundleIdentifier = id
         about.serverAddress = "Loopway"
         // iOS then lets nothing out while the VPN is on but has no server. With the loopback
         // alone there is no way out, so it would cut the phone off. The same with a server that
         // only leads into some networks, see `Payload.cutsOff`.
-        about.includeAllNetworks = settings.mode.hasVPN && settings.blocksWithoutVPN && !isPartial
+        about.includeAllNetworks = hasVPN && settings.blocksWithoutVPN && !isPartial
         about.excludeLocalNetworks = settings.allowsLocalNetwork
-        about.enforceRoutes = settings.mode.hasVPN && !settings.allowsLocalNetwork
+        about.enforceRoutes = hasVPN && !settings.allowsLocalNetwork
         manager.protocolConfiguration = about
         manager.localizedDescription = "Loopway"
         manager.isEnabled = true
@@ -193,7 +199,7 @@ final class RealTunnel: Tunnel {
     }
 
     func start(_ payload: Payload, _ auto: AutoConnect) async throws {
-        try await install(payload.settings, auto, takesInternet: payload.takesInternet)
+        try await install(payload.settings, auto, for: payload)
         guard let manager, let session = manager.connection as? NETunnelProviderSession else { throw Trouble.noExtension }
         do {
             var payload = payload
