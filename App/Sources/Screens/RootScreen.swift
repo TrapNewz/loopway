@@ -47,6 +47,7 @@ struct RootScreen: View {
             .fullScreenCover(item: $model.trouble) { trouble in
                 Themed(look: model.look) { TroubleScreen(trouble: trouble) }.environment(model)
             }
+            .onChange(of: model.openedCity, initial: true) { _, city in if let city { open(city: city) } }
             .onOpenURL { url in Task { await model.add([url]) } }
             .task(id: scene == .active) { if scene == .active { await model.live() } }
             // Changing the language draws everything again.
@@ -120,6 +121,17 @@ struct RootScreen: View {
             try? await Task.sleep(for: .milliseconds(350))
             if tab == .settings, stage.open == nil { stage.show(page.rawValue) }
         }
+    }
+
+    /// From a notification. The city may be gone since, and then the list is the next best.
+    private func open(city: String) {
+        model.openedCity = nil
+        // If something went wrong it lies on top, and the city is there when that is closed.
+        guard model.hasStarted else { return }
+        stage.set(nil)
+        go(.servers)
+        guard model.cities.contains(where: { $0.id == city }) else { return }
+        withAnimation(Motion.spatial) { stage.set("city:\(city)") }
     }
 
     /// The page with the files says it in full, and so does the first step, if it went wrong.

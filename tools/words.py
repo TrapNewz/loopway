@@ -52,7 +52,7 @@ problems += [f"names another app or a VPN company: {path.relative_to(top)}: {fou
 # A line must not begin with ":" or "»", and in Quebec nothing stands before "?".
 problems += [f"a space that can break, or one too many: {key}" for key in french if re.search(r" [:»?!;]|« ", french[key])]
 
-code = "\n".join(path.read_text(encoding="utf-8") for path in ROOT.glob("Sources/**/*.swift"))
+code = "\n".join(path.read_text(encoding="utf-8") for folder in ("App/Sources", "Shared", "Extension") for path in (ROOT.parent / folder).glob("**/*.swift"))
 used, patterns = set(), []
 for key in re.findall(r'"((?:[a-z]+)(?:\.(?:[A-Za-z0-9]+|\\\([^"]*?\)))*)"', code):
     if "\\(" in key:
@@ -68,7 +68,7 @@ left = [key for key in english if key not in used and not any(p.match(key) for p
 problems += [f"never used: {key}" for key in left]
 # Keys put together from names have to exist for every name.
 for start, names, end in [
-    ("tab.", "home servers nextdns settings", ""), ("nextdns.part.", "dashboard log", ""), ("area.", "smart ca us all", ""), ("settings.", "mode location auto protection dns nextdns look files log about", ""),
+    ("tab.", "home servers nextdns settings", ""), ("nextdns.part.", "dashboard log", ""), ("area.", "smart ca us all", ""), ("settings.", "mode location auto protection news dns nextdns look files log about", ""),
     ("mode.", "vpnAndLoopback vpnOnly dnsAndLoopback dnsOnly loopbackOnly", ""), ("way.", "vpn dns loopback", ""), ("way.", "vpn dns loopback", ".text"), ("files.remove.last.", "vpn dns loopback", ""), ("color.", "lagoon sky fern iris rose ember honey mocha", ""),
     ("look.", "system light dark", ""), ("look.", "system light dark", ".inside"), ("language.", "system en fr", ""), ("welcome.", "bring allow connect", ".title"), ("welcome.", "bring allow connect", ".text"),
     ("trouble.", "entitlement extension denied keychain start silent nobody other", ".title"), ("trouble.", "entitlement extension denied keychain start silent nobody other", ".text"), ("kind.", "wireGuard configuration openVPN", ".title"), ("kind.", "wireGuard configuration openVPN", ".text"), ("kind.wireGuard.", "1 2 3", ""), ("kind.configuration.", "1 2 3", ""),

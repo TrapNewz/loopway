@@ -2,7 +2,7 @@ import LoopwayCore
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable {
-    case mode, location, auto, protection, dns, nextdns, look, files, log, about
+    case mode, location, auto, protection, news, dns, nextdns, look, files, log, about
 
     var icon: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsPage: String, CaseIterable {
         case .location: "location.fill"
         case .auto: "bolt.fill"
         case .protection: "lock.shield.fill"
+        case .news: "bell.fill"
         case .dns: "hand.raised.fill"
         case .nextdns: "chart.bar.fill"
         case .look: "paintpalette.fill"
@@ -25,7 +26,7 @@ struct SettingsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.insets) private var insets
 
-    private let groups: [[SettingsPage]] = [[.mode, .location, .auto, .protection], [.dns, .nextdns], [.look], [.files, .log, .about]]
+    private let groups: [[SettingsPage]] = [[.mode, .location, .auto, .protection, .news], [.dns, .nextdns], [.look], [.files, .log, .about]]
 
     var body: some View {
         ScrollView {
@@ -89,6 +90,7 @@ private struct SettingsHeader: View {
             if model.auto.onWiFi, model.auto.onMobileData { return t("auto.both") }
             return t(model.auto.onWiFi ? "auto.wifi" : model.auto.onMobileData ? "auto.mobile" : "off")
         case .protection: return t(!settings.mode.hasVPN ? "protection.without" : settings.blocksWithoutVPN ? "protection.on" : "protection.off")
+        case .news: return t(!settings.mode.hasVPN ? "protection.without" : !model.tellsNews ? "off" : model.mayPost ? "news.on" : "news.denied")
         case .look: return "\(t("color.\(model.look.color.rawValue)")), \(t("look.\(model.look.mode.rawValue).inside"))"
         case .files:
             let count = model.imported?.servers.count ?? 0
@@ -124,6 +126,7 @@ struct SettingsPageView: View {
                 case .location: LocationPage()
                 case .auto: AutoPage()
                 case .protection: ProtectionPage()
+                case .news: NewsPage()
                 case .dns: DNSPage()
                 case .nextdns: NextDNSPage()
                 case .look: LookPage()
@@ -207,6 +210,22 @@ private struct AutoPage: View {
         guard !name.isEmpty else { return }
         if !model.auto.except.contains(name) { model.change { (auto: inout AutoConnect) in auto.except.append(name) } }
         typed = ""
+    }
+}
+
+private struct NewsPage: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        SwitchRow(title: t("news.use"), text: t("news.use.text"), isOn: Binding { model.tellsNews } set: { isOn in Task { await model.tellNews(isOn) } })
+            .accessibilityIdentifier("news.use")
+        if !model.mayPost {
+            Note(t("news.denied.text"))
+            Button(t("news.allow")) { openURL.settings() }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("news.settings")
+        }
+        Note(t("news.note"))
+        if !model.settings.mode.hasVPN { Note(t("news.without")) }
     }
 }
 

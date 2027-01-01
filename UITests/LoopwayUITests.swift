@@ -90,6 +90,50 @@ final class LoopwayUITests: XCTestCase {
         waitFor(button("dns"), "label CONTAINS 'DNS only: Cloudflare'")
     }
 
+    func testNewsAboutTheServer() {
+        launch("-state", "connected", "-tab", "settings")
+        waitFor(button("settings.news"), "label CONTAINS 'Off'")
+        tap("settings.news")
+        flip("news.use")
+        waitFor(app.switches["news.use"].firstMatch, "value == '1'")
+        tap("close")
+        waitFor(button("settings.news"), "label CONTAINS 'When the server changes'")
+    }
+
+    func testNewsThatIsNotAllowed() {
+        launch("-state", "connected", "-tab", "settings", "-page", "news", "-news", "denied")
+        flip("news.use")
+        waitFor(app.switches["news.use"].firstMatch, "value == '0'")
+        waitFor(button("news.settings"), "label CONTAINS 'notifications'")
+    }
+
+    func testATappedNotificationOpensItsCity() {
+        launch("-state", "connected", "-opened", "us-lax")
+        openCity()
+    }
+
+    /// What went wrong lies on top, and the city is there below it.
+    func testATappedNotificationWithATroubleOnTop() {
+        launch("-state", "noEntitlement", "-opened", "us-lax")
+        tap("closeTrouble")
+        openCity()
+    }
+
+    func testATappedNotificationOfACityThatIsGone() {
+        launch("-state", "connected", "-opened", "zz-gone")
+        waitFor(button("tab.servers"), "selected == true")
+        XCTAssertFalse(button("choose").exists)
+    }
+
+    /// Los Angeles is open. The bar at the bottom can't be seen by anyone until it is closed.
+    private func openCity(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(button("choose").waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Los Angeles'")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        tap("close", file: file, line: line)
+        waitFor(button("tab.servers"), "selected == true", file: file, line: line)
+    }
+
     func testConnectionPage() {
         launch("-state", "off", "-tab", "settings")
         tap("settings.mode")
@@ -157,7 +201,7 @@ final class LoopwayUITests: XCTestCase {
 
     func testPagesCanBeInterrupted() {
         launch("-state", "off", "-tab", "settings")
-        for page in ["mode", "location", "auto", "protection", "dns", "nextdns", "look", "files", "log", "about"] {
+        for page in ["mode", "location", "auto", "protection", "news", "dns", "nextdns", "look", "files", "log", "about"] {
             tap("settings.\(page)")
             tap("close")
         }
@@ -374,7 +418,7 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "welcome"], ["-state", "off"], ["-state", "connected"], ["-state", "connected", "-tab", "servers"],
             ["-state", "connected", "-tab", "servers", "-page", "city:us-lax"], ["-state", "off", "-tab", "settings"],
             ["-state", "off", "-tab", "settings", "-page", "mode"], ["-state", "off", "-tab", "settings", "-page", "protection"],
-            ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "noEntitlement"],
+            ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "off", "-tab", "settings", "-page", "news", "-news", "denied"], ["-state", "noEntitlement"],
             ["-state", "dns"], ["-state", "connected", "-tab", "nextdns", "-nextdns", "key"],
             ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],

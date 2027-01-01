@@ -5,7 +5,7 @@ import NetworkExtension
 /// What iOS starts. The work is done by `Engine`.
 final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private let log = Log()
-    private lazy var engine = Engine(backend: Backend(provider: self, log: log), log: log)
+    private lazy var engine = Engine(backend: Backend(provider: self, log: log), log: log) { [log] in Herald.tell($0, in: $1, log) }
     private lazy var desk = Desk(log: log) { [weak self] in await self?.answer($0) }
 
     override init() {

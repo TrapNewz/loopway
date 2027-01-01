@@ -14,8 +14,8 @@ packages:
 
 settings:
   base:
-    MARKETING_VERSION: 0.3.0
-    CURRENT_PROJECT_VERSION: 7
+    MARKETING_VERSION: 0.4.0
+    CURRENT_PROJECT_VERSION: 8
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1"
     "ARCHS[sdk=iphonesimulator*]": arm64
@@ -93,6 +93,10 @@ targets:
       - path: Extension
       - path: Shared
         excludes: ["*.entitlements"]
+      # It writes notifications, in the language of the app.
+      - path: App/Sources/Look/Words.swift
+      - path: App/Resources
+        includes: ["**/Localizable.strings"]
     dependencies:
       - package: LoopwayCore
       - package: WireGuardKit
@@ -103,6 +107,8 @@ targets:
         CFBundleDisplayName: Loopway
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, fr]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider

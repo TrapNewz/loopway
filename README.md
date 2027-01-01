@@ -15,7 +15,7 @@ Free and open source. No ads, no tracking, no server of its own. For a VPN, you 
 > Loopway isn't made by or connected to any VPN provider.
 
 > [!WARNING]
-> **0.3.0 is a test version.** The VPN, the loopback and other DNS servers work on a real iPhone. Configuration files, files of more providers, *DNS only* and the NextDNS log are new, and so far only tested automatically. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
+> **0.4.0 is a test version.** The VPN, the loopback and other DNS servers work on a real iPhone. Configuration files, files of more providers, *DNS only*, the NextDNS log and the notification about a new server are new, and so far only tested automatically. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
 
 | Connected | Servers | A city | Settings |
 |---|---|---|---|
@@ -94,7 +94,7 @@ How it works is in [docs/DESIGN.md](docs/DESIGN.md), and why in [docs/DECISIONS.
 
 **Installer :** il faut iOS 26 et un certificat qui autorise *Network Extensions*, donc un compte développeur payant. Ajoutez la source ci-dessus dans Feather, signez l'app sans retirer ses extensions, puis suivez les trois étapes. Les mises à jour apparaissent ensuite dans Feather. L'app est entièrement en français.
 
-La version 0.3.0 est une version de test. Loopway n'est fait par aucun fournisseur VPN et n'a de lien avec aucun.
+La version 0.4.0 est une version de test. Loopway n'est fait par aucun fournisseur VPN et n'a de lien avec aucun.
 
 ## Licence
 

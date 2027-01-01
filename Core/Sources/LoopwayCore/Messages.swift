@@ -19,15 +19,17 @@ public struct Payload: Hashable, Codable, Sendable {
     public var line: Line?
     /// Where the phone is, if the user allowed it. The extension can't ask iOS itself.
     public var position: Position?
+    /// The language for telling about a new server, `en` or `fr`. Nothing if nobody wants to hear of it.
+    public var news: String?
 
     public init(
         identities: [Identity], servers: [Server], facts: [String: ServerFacts] = [:], settings: TunnelSettings,
         choice: Choice, latencies: [String: Double] = [:], seed: UInt64 = 0, line: Line? = nil,
-        position: Position? = nil
+        position: Position? = nil, news: String? = nil
     ) {
         (self.identity, self.identities) = (identities.first, identities)
         (self.servers, self.facts, self.settings) = (servers, facts, settings)
-        (self.choice, self.latencies, self.seed, self.line, self.position) = (choice, latencies, seed, line, position)
+        (self.choice, self.latencies, self.seed, self.line, self.position, self.news) = (choice, latencies, seed, line, position, news)
     }
 
     /// What to be for this server. Without one, the first.

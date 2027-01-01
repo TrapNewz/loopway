@@ -1,5 +1,15 @@
 # News
 
+## 0.4.0
+Loopway tells you when it changes the server by itself. Tested automatically, but not yet on an iPhone.
+
+- A notification with the new server and its ms, the one before and its ms, and why it changed. It comes while Loopway isn't open.
+- You turn it on in Settings, under Notifications. Until then nothing is asked and nothing comes.
+- No sound. If the server changes again within ten minutes, the same notification is updated and your screen stays dark.
+- A tap opens the city of the new server.
+
+Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.
+
 ## 0.3.0
 More files, only a DNS if you like, and NextDNS with its own place and a live log. Tested automatically, but not yet on an iPhone.
 
