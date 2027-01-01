@@ -72,8 +72,11 @@ final class AppModel {
         var isRefused = false
         /// The VPN was wanted, and goes on after the answer.
         var connects = false
+        /// Chosen once the answer is there, while the VPN still runs with another one.
+        var choice: Choice?
 
-        var id: String { "\(file ?? "") \(isRefused) \(connects)" }
+        /// The same question with more to do afterwards stays open, with what was typed.
+        var id: String { "\(file ?? "") \(isRefused)" }
     }
     /// The screen takes it from here.
     var asksLogin: LoginQuestion?
@@ -179,7 +182,7 @@ final class AppModel {
         guard !isLooking else { return }
         isLooking = true
         defer { isLooking = false }
-        let mine = era
+        let (mine, known) = (era, changes)
         var answer: Status?
         if tunnel.state != .off, case .status(let status) = await tunnel.send(.status) { answer = status }
         // Asked again, because it may have ended while the question was on its way.
@@ -226,21 +229,24 @@ final class AppModel {
         }
         // It runs, but says nothing. Turning forever would only hide that.
         if state == .on, answer == nil, new != .connected { silentSince = silentSince ?? .now } else { silentSince = nil }
-        if let since = silentSince, Date.now.timeIntervalSince(since) > 15, trouble == nil {
+        if let since = silentSince, Date.now.timeIntervalSince(since) > 15, isQuiet {
             silentSince = nil
             trouble = .silent
         }
         // Going from server to server forever would hide that something is wrong with all.
         if let answer {
-            if answer.unanswered < 3 { hasToldNobody = false } else if !hasToldNobody, trouble == nil, wasWanted {
+            if answer.unanswered < 3 { hasToldNobody = false } else if !hasToldNobody, isQuiet, wasWanted {
                 hasToldNobody = true
                 trouble = .nobody
             }
         }
-        // Before someone types something else nobody tries again.
-        if answer?.isRefused != true { if answer != nil { hasToldRefused = false } } else if !hasToldRefused, trouble == nil, wasWanted {
-            hasToldRefused = true
-            if let server = answer?.server.flatMap({ self.server($0) }) { askLogin(file: server.file, isRefused: true, connects: true) }
+        // Before someone types something else nobody tries again. Said also if iOS started it alone. Not
+        // while something newer is on its way to the VPN part: this is about what was there before.
+        if let answer {
+            if answer.isRefused != true { hasToldRefused = false } else if !hasToldRefused, isQuiet, !isBusy, !owes, deliveries == 0, known == changes {
+                hasToldRefused = true
+                askAgain()
+            }
         }
         // It was wanted, and ended by itself.
         if state == .off, wasWanted, !isBusy, !isExpected {
@@ -290,6 +296,8 @@ final class AppModel {
     }
 
     private var hasToldNobody = false
+    /// Nothing lies on the screen that would hide what comes next, or be pushed away by it.
+    private var isQuiet: Bool { trouble == nil && asksLogin == nil }
     private var vpn: Int?
     private var vpnReason = ""
     private var vpnTried = Date.distantPast
@@ -391,8 +399,8 @@ final class AppModel {
 
     func connect() async {
         guard canConnect, !isDeleting, !isStarting else { return }
-        if settings.mode.hasVPN, let file = fileWithoutLogin { return askLogin(file: file.name, connects: true) }
-        (isStarting, busy) = (true, busy + 1)
+        if let file = fileWithoutLogin() { return askLogin(file: file.name, connects: true) }
+        (isStarting, busy, hasToldRefused) = (true, busy + 1, false)
         defer { (isStarting, busy) = (false, busy - 1) }
         (wasWanted, hasBegun, wantedAt) = (true, false, .now)
         withAnimation(Motion.slow) { phase = .connecting }
@@ -419,25 +427,55 @@ final class AppModel {
 
     // MARK: What a file's servers want to know
 
-    /// The file of a server that would be taken now, if all of those still want a login. Nothing if
-    /// there is someone to connect to.
-    private var fileWithoutLogin: (name: String?, Void)? {
-        guard let imported, payload.usable.isEmpty || Selection(servers: payload.usable).queue(for: choice, latencies: [:]).isEmpty else { return nil }
-        let wanted = Selection(servers: imported.servers).queue(for: choice, latencies: [:]).first?.server
-        guard let wanted, imported.identity(of: wanted)?.openVPN?.needsLogin == true else { return nil }
-        return (wanted.file, ())
+    /// The file of a server that would be taken for this choice, if all of those still want a login.
+    /// Nothing if there is someone to connect to.
+    private func fileWithoutLogin(for new: Choice? = nil) -> (name: String?, Void)? {
+        guard let imported, settings.mode.hasVPN else { return nil }
+        var payload = payload
+        payload.choice = new ?? choice
+        guard Selection(servers: payload.usable).queue(for: payload.choice, latencies: [:]).isEmpty else { return nil }
+        let all = Selection(servers: imported.servers).queue(for: payload.choice, latencies: [:])
+        guard let wanted = all.first(where: { needsLogin($0.server) }) else { return nil }
+        return (wanted.server.file, ())
     }
 
-    func askLogin(file: String?, isRefused: Bool = false, connects: Bool = false) {
+    private func needsLogin(_ server: Server) -> Bool { imported?.identity(of: server)?.openVPN?.needsLogin == true }
+
+    /// Whether the VPN could go on without this file.
+    func goesOn(without file: String?) -> Bool { imported?.servers.contains { $0.file != file && !needsLogin($0) } == true }
+
+    func askLogin(file: String?, isRefused: Bool = false, connects: Bool = false, choice: Choice? = nil) {
         guard let about = imported?.openVPN(ofFile: file) else { return }
         asksLogin = LoginQuestion(
-            file: file, wantsLogin: about.wantsLogin, wantsKeyPassword: about.wantsKeyPassword, user: about.login?.user ?? "", isRefused: isRefused, connects: connects)
+            file: file, wantsLogin: about.wantsLogin, wantsKeyPassword: about.wantsKeyPassword, user: about.login?.user ?? "", isRefused: isRefused,
+            connects: connects, choice: choice)
+    }
+
+    /// True while the VPN is on, but no server takes what was typed.
+    var isRefused: Bool { phase != .off && status?.isRefused == true }
+
+    /// A server said no. Also from Home, for whoever closed the question.
+    func askAgain() {
+        let refusing = status?.server.flatMap { server($0) }
+        // Some files want nothing that could be typed again.
+        guard let refusing, let about = imported?.identity(of: refusing)?.openVPN, about.wantsLogin || about.wantsKeyPassword else { return trouble = .turnedAway }
+        askLogin(file: refusing.file, isRefused: true, connects: true)
     }
 
     func answer(_ question: LoginQuestion, with login: OpenVPN.Login) {
         // It may have been removed meanwhile.
-        guard let imported, !isDeleting, imported.openVPN(ofFile: question.file) != nil, store(imported.with(login, forFile: question.file)) else { return }
-        if question.connects, phase == .off { Task { await connect() } }
+        guard let old = imported, !isDeleting, old.openVPN(ofFile: question.file) != nil else { return }
+        let new = old.with(login, forFile: question.file)
+        guard store(new) else { return }
+        // Another no is told again.
+        hasToldRefused = false
+        if let choice = question.choice { choose(choice) }
+        guard question.connects else { return }
+        if phase == .off { Task { await connect() } } else if isRefused, new.identities == old.identities {
+            // The same once more, maybe because the account works again. That is nothing new to the VPN
+            // part, and it wouldn't try.
+            startAgain()
+        }
     }
 
     private var isAsking = false
@@ -453,6 +491,9 @@ final class AppModel {
     }
 
     func choose(_ new: Choice) {
+        // The VPN would leave a server that works for one that can't. So first the question, and
+        // without an answer all stays as it is.
+        if phase != .off, let file = fileWithoutLogin(for: new) { return askLogin(file: file.name, connects: true, choice: new) }
         let old = payload.cutsOff
         withAnimation(Motion.spatial) { choice = new }
         shelf.save(new.text, "choice")
@@ -838,6 +879,9 @@ final class AppModel {
                 if answer != nil, mine == changes, !hasOverlapped { owes = false }
                 hasOverlapped = false
             }
+            // Nobody is left who could be connected to without a login. The VPN part would look for
+            // someone forever, so it ends, and the question comes.
+            if phase != .off, mine == changes, fileWithoutLogin() != nil { return startAgain() }
             if !isAgain { await look(atLog: false) }
         }
     }
@@ -857,6 +901,8 @@ final class AppModel {
 
     private func take(_ what: Import, _ facts: [String: ServerFacts], _ date: Date?) {
         (imported, self.facts, factsDate) = (what, facts, date)
+        // Nobody can answer for a file that is gone.
+        if let asked = asksLogin, what.openVPN(ofFile: asked.file) == nil { asksLogin = nil }
         byID = Dictionary(what.servers.map { ($0.id, $0) }) { $1 }
         let all = Dictionary(grouping: what.servers, by: \.city)
             .map { City(id: $0.key, country: $0.value[0].country, servers: $0.value) }
@@ -927,7 +973,7 @@ final class AppModel {
         if new.asksForLoopback, !settings.mode.hasLoopback { change { $0.mode = Mode($0.mode.way, hasLoopback: true) } }
         tell(.imported(servers: new.servers.count, left: new.left, other: other, loopback: new.asksForLoopback))
         // While the file is still at hand. The picker has closed by now, see `ImportButton`.
-        if let file = Set(new.servers.map(\.file)).first(where: { imported?.openVPN(ofFile: $0)?.needsLogin == true }) { askLogin(file: file) }
+        if let server = new.servers.first(where: { imported?.openVPN(ofFile: $0.file)?.needsLogin == true }) { askLogin(file: server.file) }
         Task {
             await refreshFacts()
             // There may be numbers from a moment ago, but none for the new cities.
@@ -997,7 +1043,7 @@ final class AppModel {
 
     private func dropServers() {
         (imported, facts, factsDate, cities, unplaced, byID) = (nil, [:], nil, [], [], [:])
-        (latencies, measured, notice, result) = ([:], .distantPast, nil, nil)
+        (latencies, measured, notice, result, asksLogin) = ([:], .distantPast, nil, nil, nil)
     }
 
     /// Times for the cities people are likely to want. While connected, the tunnel measures

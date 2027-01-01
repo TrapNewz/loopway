@@ -242,7 +242,7 @@ private struct ImportedFiles: View {
     private func row(_ file: File, isLast: Bool) -> some View {
         VStack(spacing: 0) {
             let about = model.imported?.openVPN(ofFile: file.id)
-            FileRow(name: name(file), count: file.count, login: about.map { .init(user: $0.login?.user ?? "", isMissing: $0.needsLogin) }, isAsking: asked == file) {
+            FileRow(name: name(file), count: file.count, login: about.map { .init(user: $0.login?.user ?? "", isMissing: $0.needsLogin, isOnlyKey: !$0.wantsLogin) }, isAsking: asked == file) {
                 model.askLogin(file: file.id)
             } ask: {
                 withAnimation(Motion.spatial) { asked = asked == file ? nil : file }
@@ -264,12 +264,22 @@ private struct ImportedFiles: View {
         let title = t("files.remove.sure", name(file))
         guard !isLast else { return "\(title) \(t("files.remove.last.\(model.settings.mode.way.rawValue)"))" }
         let used = model.phase == .off ? nil : model.status?.server.flatMap { model.server($0) }
-        return "\(title) \(t(used != nil && used?.file == file.id ? "files.remove.used" : "files.remove.text"))"
+        return "\(title) \(t(used != nil && used?.file == file.id && model.goesOn(without: file.id) ? "files.remove.used" : "files.remove.text"))"
     }
 }
 
 private struct FileRow: View {
-    struct Login { var user: String; var isMissing: Bool }
+    struct Login {
+        var user: String
+        var isMissing: Bool
+        /// Its key is locked, and the server wants nothing else.
+        var isOnlyKey: Bool
+
+        var words: String {
+            if isMissing { return t(isOnlyKey ? "login.missing.key" : "login.missing") }
+            return user.isEmpty ? t("login.there") : t("login.as", user)
+        }
+    }
 
     var name: String
     var count: Int
@@ -286,7 +296,7 @@ private struct FileRow: View {
                 // The end says what kind it is, so a long name loses its middle.
                 Text(name).font(.title2).lineLimit(2).truncationMode(.middle)
                 Text(count == 1 ? t("servers.one") : t("servers.count", count)).font(.label1).foregroundStyle(palette[.onSurfaceVariant])
-                if let login { Text(login.isMissing ? t("login.missing") : login.user.isEmpty ? t("login.there") : t("login.as", login.user)).font(.label1).foregroundStyle(palette[.onSurfaceVariant]) }
+                if let login { Text(login.words).font(.label1).foregroundStyle(palette[.onSurfaceVariant]) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -299,7 +309,7 @@ private struct FileRow: View {
                         .background(login.isMissing ? palette[.errorContainer] : .clear, in: Circle())
                 }
                 .buttonStyle(Soft(scale: 0.85))
-                .accessibilityLabel(t("login.change", name))
+                .accessibilityLabel(t(login.isOnlyKey ? "login.change.key" : "login.change", name))
                 .accessibilityIdentifier("login:\(name)")
             }
             Button(action: ask) {

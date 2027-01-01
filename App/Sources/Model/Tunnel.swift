@@ -16,6 +16,8 @@ enum Trouble: Error, Equatable {
     case silent
     /// The VPN part works, but server after server gives no answer.
     case nobody
+    /// The server lets nobody in with this file, and the file wants nothing that could be typed.
+    case turnedAway
     case other(String)
 }
 

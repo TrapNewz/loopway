@@ -448,6 +448,8 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
             ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "configuration"],
             ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "missing"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "login"], ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "openvpn", "-login", "new"],
+            ["-state", "off", "-servers", "login", "-login", "refused"],
             ["-state", "off", "-tab", "servers", "-servers", "mixed", "-search", "relay"], ["-state", "welcome", "-import", "damaged"], ["-state", "off", "-servers", "none"],
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]

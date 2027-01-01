@@ -68,6 +68,8 @@ struct HomeScreen: View {
     private var headline: String {
         switch model.phase {
         case .off: t("home.off")
+        // Nothing is tried until someone types them again.
+        case .connecting where model.isRefused: t("home.refused")
         case .connecting: t("home.connecting")
         case .waiting: t("home.waiting")
         case .connected: t("home.connected")
@@ -76,7 +78,9 @@ struct HomeScreen: View {
 
     @ViewBuilder private var place: some View {
         if model.settings.mode.hasVPN {
-            Button(action: model.canConnect ? openServers : openFiles) {
+            Button {
+                if model.isRefused { model.askAgain() } else if model.canConnect { openServers() } else { openFiles() }
+            } label: {
                 VStack(spacing: 6) {
                     Text(Sentences.place(model))
                         .font(.title1)
@@ -97,7 +101,7 @@ struct HomeScreen: View {
                 .frame(minHeight: 64)
             }
             .buttonStyle(Soft())
-            .accessibilityHint(t(model.canConnect ? "home.place.hint" : "home.files.hint"))
+            .accessibilityHint(t(model.isRefused ? "home.refused.hint" : model.canConnect ? "home.place.hint" : "home.files.hint"))
             .accessibilityIdentifier("place")
         } else if model.settings.mode.way == .dns {
             Button(action: openDNS) {
@@ -339,6 +343,7 @@ enum Sentences {
 
     static func reason(_ model: AppModel) -> String? {
         guard model.canConnect else { return t("home.files") }
+        if model.isRefused { return t("home.refused.text") }
         guard model.phase != .off, let status = model.status, let server = status.server, let reason = status.reason else {
             return model.phase == .off ? t("home.tap") : model.phase == .waiting ? t("home.waiting.text") : t("home.measuring")
         }
