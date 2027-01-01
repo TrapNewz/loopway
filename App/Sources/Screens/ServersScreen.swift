@@ -284,7 +284,7 @@ struct ChoiceRow: View {
                     if let text { Text(text).font(.label1).foregroundStyle(isOn ? palette[.onSecondaryContainer] : palette[.onSurfaceVariant]) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if isOn { Image(systemName: "checkmark").font(.system(size: 17, weight: .bold)).foregroundStyle(palette[.primary]).transition(.scale.combined(with: .opacity)) }
+                if isOn { Image(systemName: "checkmark").font(.system(size: 17, weight: .bold)).foregroundStyle(palette.mark).transition(.scale.combined(with: .opacity)) }
             }
             .foregroundStyle(isOn ? palette[.onSecondaryContainer] : palette[.onSurface])
             .padding(14)

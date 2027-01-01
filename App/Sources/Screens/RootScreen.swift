@@ -25,8 +25,7 @@ struct RootScreen: View {
 
     var body: some View {
         @Bindable var model = model
-        screens
-            .environment(dropdown)
+        profiles
             .sheet(item: $model.asksLogin) { LoginSheet(question: $0) }
             .sheet(item: $model.edits) { ProfileSheet(draft: $0) }
             .task(id: model.told) { await tell() }
@@ -57,6 +56,17 @@ struct RootScreen: View {
             // Changing the language draws everything again.
             .id(model.language)
             .onAppear(perform: pose)
+    }
+
+    /// The screens with what belongs to the list of profiles.
+    private var profiles: some View {
+        screens
+            .environment(dropdown)
+            // Here, once for all: the list, the page below it and the one in Settings show the same.
+            .sensoryFeedback(.selection, trigger: model.profiles.active)
+            .sensoryFeedback(.impact(weight: .light), trigger: dropdown.isOpen) { _, new in new }
+            // A file can come from another app. What came of it can't be seen well below the list.
+            .onChange(of: model.told) { dropdown.close() }
     }
 
     private var screens: some View {
@@ -134,6 +144,7 @@ struct RootScreen: View {
         // If something went wrong it lies on top, and the city is there when that is closed.
         guard model.hasStarted else { return }
         stage.set(nil)
+        dropdown.end()
         go(.servers)
         guard model.cities.contains(where: { $0.id == city }) else { return }
         withAnimation(Motion.spatial) { stage.set("city:\(city)") }

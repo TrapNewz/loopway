@@ -438,7 +438,7 @@
 "files.key" = "These files hold private keys. Loopway keeps them only in this iPhone’s Keychain. Delete the downloaded file afterwards, and never send it to anyone.";
 "files.remove" = "Remove %@";
 "files.remove.sure" = "Remove %@?";
-"files.remove.text" = "Its servers go with it.";
+"files.remove.text" = "Its servers go with it, and so does every profile that has only this file.";
 "files.remove.used" = "You are connected through one of its servers. Loopway goes on with another one.";
 "files.remove.next" = "You are connected through one of its servers. Loopway goes on with the profile “%@”.";
 "files.remove.last.vpn" = "Then no servers are left. The VPN turns off, and Loopway starts from the beginning.";
@@ -446,7 +446,7 @@
 "files.remove.last.loopback" = "Then no servers are left. The loopback doesn’t need any.";
 "files.remove.yes" = "Remove";
 "files.delete" = "Delete everything";
-"files.delete.note" = "Your keys, the servers, all settings and the VPN in the iPhone’s settings. Do this before you delete the app, because iOS can keep keys of deleted apps.";
+"files.delete.note" = "Your keys, the servers, your profiles, all settings and the VPN in the iPhone’s settings. Do this before you delete the app, because iOS can keep keys of deleted apps.";
 "files.delete.sure" = "Delete everything? You need your VPN file again afterwards.";
 "files.delete.sure.empty" = "Delete everything? This can’t be undone.";
 "files.delete.yes" = "Yes, delete everything";

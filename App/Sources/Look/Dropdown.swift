@@ -10,7 +10,7 @@ final class Dropdown {
     private(set) var progress = 0.0
     private var isClosing = false
     private var closing = 0
-    @ObservationIgnored fileprivate var frames: [String: CGRect] = [:]
+    @ObservationIgnored private var frames: [String: CGRect] = [:]
 
     var isOpen: Bool { source != nil }
     /// Already on its way back.
@@ -42,6 +42,12 @@ final class Dropdown {
         }
     }
 
+    /// Another name makes the pill wider while its list is open, and the list goes back to where it is now.
+    fileprivate func moved(_ id: String, to frame: CGRect) {
+        frames[id] = frame
+        if source == id { start = frame }
+    }
+
     /// Without a movement, because something else comes over it.
     func end() { (source, isClosing, progress) = (nil, false, 0) }
 
@@ -52,16 +58,19 @@ final class Dropdown {
 }
 
 extension View {
-    /// The pill. Its place is taken by the list as long as that is open.
+    /// The pill. Its place is taken by the list as long as that is open. With Reduce Motion the list fades
+    /// in over it, and without the pill below there would be a hole at first.
     func opens(_ id: String, _ dropdown: Dropdown) -> some View {
-        opacity(dropdown.source == id ? 0 : 1)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { dropdown.frames[id] = $0 }
+        opacity(dropdown.source == id && !Motion.isReduced ? 0 : 1)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("stage")) } action: { dropdown.moved(id, to: $0) }
     }
 }
 
 /// The list itself, over everything else. `header` lies exactly where the pill was and doesn't move.
 struct DropdownLayer<Header: View, Content: View>: View {
     var dropdown: Dropdown
+    /// The row that is in sight from the start, also in a long list.
+    var shown: String
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
     @Environment(\.palette) private var palette
@@ -85,15 +94,19 @@ struct DropdownLayer<Header: View, Content: View>: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                        .frame(width: start.width, height: start.height)
-                        .offset(x: start.minX - left)
-                    AtMost(height: bottom - top - start.height) { ScrollView { content }.scrollBounceBehavior(.basedOnSize) }
-                        // Comes a little later than the paper below it, and is gone before.
-                        .opacity(Motion.isReduced ? 1 : min(1, max(0, dropdown.progress * 1.6 - 0.6)))
+                        // A little more than it needs, or rounding could cut the name.
+                        .frame(width: start.width + 1, height: start.height)
+                        .offset(x: start.minX - left - 0.5)
+                    ScrollViewReader { reader in
+                        AtMost(height: bottom - top - start.height) { ScrollView { content }.scrollBounceBehavior(.basedOnSize) }
+                            .onAppear { reader.scrollTo(shown) }
+                    }
+                    .modifier(Arriving(progress: part))
                 }
                 .frame(width: width, alignment: .leading)
+                .clipShape(shape)
+                // Behind what is cut, because the shadow lies outside of the paper.
                 .background { shape.fill(palette[.surfaceContainer]).shadow(color: .black.opacity(0.22 * min(1, max(0, dropdown.progress))), radius: 24, y: 10) }
-                .clipShape(shape.outside)
                 .offset(x: left, y: start.minY + (top - start.minY) * part)
                 .opacity(Motion.isReduced ? dropdown.progress : 1)
             }
@@ -104,22 +117,27 @@ struct DropdownLayer<Header: View, Content: View>: View {
     }
 }
 
-/// From the pill to all of the list. A spring may take it a little further.
-private struct Grown: Shape {
+/// The rows come a little later than the paper below them, and are gone before. Only what is animated
+/// itself sees the numbers in between.
+private struct Arriving: ViewModifier, Animatable {
     var progress: Double
-    var start: CGRect
-    /// The shadow lies outside of the paper and must not be cut off with the rest.
-    var margin = 0.0
 
     nonisolated var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
 
-    var outside: Grown {
-        var new = self
-        new.margin = 60
-        return new
+    func body(content: Content) -> some View { content.opacity(min(1, max(0, progress * 1.6 - 0.6))) }
+}
+
+/// From the pill to all of the list. A spring may take it a little further.
+private struct Grown: Shape {
+    var progress: Double
+    var start: CGRect
+
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
     }
 
     nonisolated func path(in rect: CGRect) -> Path {

@@ -10,6 +10,8 @@ enum Tone: Int, CaseIterable {
 
 struct Palette: Equatable {
     private var colors: [Color]
+    /// A check or a round mark on `secondaryContainer`. With more contrast that is dark, and `primary` as well.
+    let mark: Color
 
     subscript(_ tone: Tone) -> Color { colors[tone.rawValue] }
 
@@ -20,6 +22,7 @@ struct Palette: Equatable {
             let value = tone.rawValue < values.count ? values[tone.rawValue] : 0x808080
             return Color(value, dimmed: isDark && isBlack ? Self.black[tone] ?? 1 : 1)
         }
+        mark = colors[(isStrong ? Tone.onSecondaryContainer : .primary).rawValue]
     }
 
     /// What lies higher stays a bit lighter, or nobody would see where a card ends.

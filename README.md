@@ -91,7 +91,7 @@ How it works is in [docs/DESIGN.md](docs/DESIGN.md), and why in [docs/DECISIONS.
 **Loopway réunit un VPN et le loopback du sideloading dans une seule app pour iPhone.** iOS ne fait marcher qu'un VPN à la fois : d'habitude, il faut choisir entre son VPN et l'outil qui actualise ses apps. Loopway fait les deux.
 
 - Avec les fichiers WireGuard, OpenVPN ou de configuration (`.yaml`) de votre propre fournisseur VPN, il trouve tout seul la ville la plus rapide près de vous : partout, au Canada ou aux États-Unis. Votre position reste sur l'iPhone.
-- Les profils gardent chacun leurs fichiers, leur serveur, leur DNS et leur loopback. On en change en haut de l'accueil.
+- Les profils gardent chacun leurs fichiers, leur serveur, leur DNS et leur loopback. Vous en changez en haut de l'accueil.
 - Gardez le DNS de votre VPN ou remplacez-le par NextDNS, Cloudflare, Quad9, AdGuard, Google ou le vôtre. Un DNS seul, sans VPN ni fichier, marche aussi : votre adresse IP n'est alors pas masquée.
 - Le trafic vers `10.7.0.1` revient à l'iPhone, comme les outils de sideloading en ont besoin. Cela marche aussi sans VPN et hors ligne.
 
