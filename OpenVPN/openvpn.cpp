@@ -77,7 +77,7 @@ public:
     void event(const ClientAPI::Event &event) override {
         if (event.name == "CONNECTED") {
             isConnected = true;
-        } else if (event.fatal || event.name == "RECONNECTING" || event.name == "DISCONNECTED" || event.name == "PAUSE") {
+        } else if (event.error || event.name == "RECONNECTING" || event.name == "DISCONNECTED" || event.name == "PAUSE") {
             isConnected = false;
         }
         // Until now it was still making itself ready, and would have forgotten a pause at once.

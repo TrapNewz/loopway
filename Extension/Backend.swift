@@ -95,7 +95,7 @@ final class Backend: @unchecked Sendable {
     func network(isOnline: Bool) async { await carrier?.network(isOnline: isOnline) }
 
     /// Whether the server has to be called another way in the network the phone is in now.
-    func isElsewhere() -> Bool {
+    func isElsewhere() async -> Bool {
         guard let what = carried.withLock({ $0 }), let address = what.address, let reached = what.reached else { return false }
         let new = Self.names(of: address)
         return !new.isEmpty && !new.contains(reached)

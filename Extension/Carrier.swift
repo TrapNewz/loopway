@@ -26,6 +26,8 @@ final class Carrier: @unchecked Sendable {
         /// The server didn't take the user name or the password. Once more would be refused again,
         /// and some servers lock an account after a few times.
         case login
+        /// It ends connections that nobody uses for a while. That's no failure.
+        case idle
         case other
     }
 
@@ -166,7 +168,7 @@ extension Carrier.Talk {
         log.add("\(LogBook.openVPN)\(name)", isError: isFatal)
         guard isFatal else { return }
         if name == "DYNAMIC_CHALLENGE" { log.add("The server also asks for a code, and Loopway can't ask for one yet", isError: true) }
-        ending.withLock { $0 = $0 ?? (isLogin ? .login : .other) }
+        ending.withLock { $0 = $0 ?? (isLogin ? .login : name == "INACTIVE_TIMEOUT" ? .idle : .other) }
     }
 
     /// The library says a lot, with the server, the keys it was given and the routes. Only what

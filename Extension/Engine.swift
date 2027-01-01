@@ -112,7 +112,10 @@ actor Engine {
         self.payload = payload
         latencies = payload.latencies
         followNetwork()
-        do { try await connect() } catch {
+        do { try await connect() } catch let error as Carrier.Problem where isRunning && !queue.isEmpty {
+            // The tunnel is there, and the others have files of their own. `bringAgain` moves on.
+            log.add("Could not use \(current?.server.id ?? "a server"): \(error)", isError: true)
+        } catch {
             paths?.cancel()
             throw error
         }
@@ -333,7 +336,11 @@ actor Engine {
         if isRunning {
             try await backend.update(payload.settings, wish.identity, server: wish.server, address: new)
         } else {
-            try await backend.start(payload.settings, wish.identity, server: wish.server, address: new)
+            do { try await backend.start(payload.settings, wish.identity, server: wish.server, address: new) } catch Carrier.Problem.refused(let why) {
+                // Only the connection is missing.
+                isRunning = true
+                throw Carrier.Problem.refused(why)
+            }
             isRunning = true
         }
         (done, address, isLost) = (wish, new, wish.server != nil && new == nil)
@@ -425,6 +432,11 @@ actor Engine {
             return log.add("It is the only one that fits, so nothing is tried until someone types them again", isError: true)
         }
         do { try await take(others) } catch is CancellationError {} catch { log.add("Could not change the server: \(error)", isError: true) }
+    }
+
+    /// The server ended the connection because nobody used it.
+    private func beginAgain(_ same: Selection.Candidate) async {
+        do { try await take([same] + queue, isRest: true) } catch is CancellationError {} catch { log.add("Could not connect again: \(error)", isError: true) }
     }
 
     /// `cause` is what is told about it later.
@@ -554,7 +566,11 @@ actor Engine {
         guard phase != .choosing, !isRefused else { return .seconds(1) }
         if let ending = await backend.ending() {
             guard change == nil, tries == before, isOnline else { return .seconds(1) }
-            if ending == .login { await turnedAway() } else { await moveOn() }
+            switch ending {
+            case .login: await turnedAway()
+            case .idle: await beginAgain(current)
+            case .other: await moveOn()
+            }
             return .seconds(1)
         }
         if isLost {
