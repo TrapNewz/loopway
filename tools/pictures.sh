@@ -60,7 +60,7 @@ if [ "$set" != more ]; then
   p city-cityless -state connected -tab servers -servers mixed -page city:ca-xxx
   p city -state connected -tab servers -page city:us-lax
   p settings -state connected -tab settings
-  for page in mode location auto protection news dns nextdns look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
+  for page in mode location auto protection news dns nextdns look profiles files log about; do p "settings-$page" -state connected -tab settings -page $page; done
   p settings-mode-dns -state dns -tab settings -page mode
   p settings-dns-only -state dns -tab settings -page dns
   p settings-protection-dns -state dns -tab settings -page protection
@@ -70,10 +70,20 @@ if [ "$set" != more ]; then
   p files-configuration -state off -tab settings -page files -servers mixed -open configuration
   p files-openvpn -state off -tab settings -page files -servers mixed -open openVPN
   p files-left -state off -tab settings -page files -servers mixed -import left
-  p files-later -state off -tab settings -page files -import later
+  p files-missing -state off -tab settings -page files -import missing
+  p files-login -state off -tab settings -page files -servers login
+  p login -state off -tab settings -page files -servers openvpn -login new
+  p login-refused -state off -tab home -servers login -login refused
   p files-unusable -state off -tab settings -page files -import nothing
   p files-many -state off -tab settings -page files -servers files
   p files-end -state off -tab settings -page files -end YES
+  p profiles -state connected -servers mixed -menu home
+  p profiles-many -state off -servers mixed -profiles many -menu home
+  p profiles-long -state off -servers mixed -profiles long -menu home
+  p files-profiles -state off -tab settings -page files -servers mixed -profiles long -menu files
+  p settings-profiles -state off -tab settings -page profiles -servers mixed -profiles long
+  p profile-new -state off -servers mixed -edit new
+  p profile-edit -state off -servers mixed -profiles long -edit first
   p settings-news-denied -state off -tab settings -page news -news denied
   p settings-news-on -state connected -tab settings -page news -news on
   p settings-location-once -state off -tab settings -page location -place once
@@ -103,6 +113,8 @@ picture large-files 3 -language fr -state off -tab settings -page files -servers
 picture large-files-left 3 -language fr -state off -tab settings -page files -servers mixed -import left
 picture large-files-end 3 -language fr -state off -tab settings -page files -end YES
 picture large-unplaced 3 -language fr -state off -tab servers -servers mixed -search relay
+picture large-profiles 3 -language fr -state connected -servers mixed -profiles long -menu home
+picture large-settings-profiles 3 -language fr -state off -tab settings -page profiles -servers mixed -profiles long
 picture large-welcome 3 -language fr -state welcome
 xcrun simctl ui "$phone" content_size large
 xcrun simctl ui "$phone" increase_contrast enabled

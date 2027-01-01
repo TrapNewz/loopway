@@ -1,5 +1,18 @@
 # News
 
+## 0.5.0
+Profiles for your files, and OpenVPN next to WireGuard. Tested automatically, also with real OpenVPN servers, but not yet on an iPhone.
+
+- Profiles: tap the name at the top of Home and pick which file Loopway uses. Each profile keeps its own server, DNS and loopback, and changing it while connected doesn't stop the VPN.
+- Under Your files you can tap the file to use. Under Profiles in Settings you can put several files together, or make a profile for a DNS alone.
+- A new file no longer replaces the one you use, also with the same servers and another key.
+- Import `.ovpn` files, one, many or a zip. Keys beside the file work too, if you choose them together.
+- If the servers want a user name and a password, Loopway asks once and keeps them in the Keychain. You can change them under Your files.
+- If a server doesn't accept your password, Loopway says so and doesn't keep trying.
+- OpenVPN files for `dev tap`, one-time codes or proxies can't work, and Loopway says so.
+
+Your servers and settings stay, all together in one profile. Needs iOS 26 and a certificate with Network Extensions.
+
 ## 0.4.0
 Loopway tells you when it changes the server by itself. Tested automatically, but not yet on an iPhone.
 

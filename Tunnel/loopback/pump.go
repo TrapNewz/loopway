@@ -77,6 +77,16 @@ func (p *Pump) Send(packet []byte) {
 // Done is closed when the pump has ended, also by itself.
 func (p *Pump) Done() <-chan struct{} { return p.done }
 
+// HasEnded says the same at once.
+func (p *Pump) HasEnded() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // Close ends the pump and waits until it has let go of the device.
 func (p *Pump) Close() error {
 	var err error

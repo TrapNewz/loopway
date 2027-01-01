@@ -7,6 +7,8 @@ enum FileKind: Equatable {
     /// A list of links like `vless://…`, plain or packed as Base64 the way subscriptions are. How
     /// many there are of each kind, by the word in front.
     case links([String: Int])
+    /// A certificate or a key that another file needs.
+    case part
     case unknown
 
     /// The text of a file without the marks some programs put in front, or nothing if it isn't text.
@@ -36,6 +38,7 @@ enum FileKind: Equatable {
         }
         // All in one line, as programs write it.
         if text.utf8.first(where: { $0 > 0x20 }) == UInt8(ascii: "{"), text.contains(#""proxies""#) { return .configuration }
+        if openVPN.isEmpty, text.contains("-----BEGIN "), text.contains("-----END ") { return .part }
         let links = links(in: text)
         if !links.isEmpty { return .links(links) }
         return unpacked(text).map(Self.links).flatMap { $0.isEmpty ? nil : .links($0) } ?? .unknown
@@ -47,7 +50,7 @@ enum FileKind: Equatable {
     ]
     private static let openVPNWords: Set<String> = [
         "client", "remote", "dev", "proto", "nobind", "persist-key", "persist-tun", "auth-user-pass", "remote-cert-tls", "resolv-retry", "tls-client",
-        "remote-random", "comp-lzo", "cipher", "data-ciphers", "auth", "verb", "ca", "cert", "key", "<ca>", "<cert>", "<key>", "<tls-auth>", "<tls-crypt>", "<connection>",
+        "remote-random", "tls-auth", "tls-crypt", "comp-lzo", "cipher", "data-ciphers", "auth", "verb", "ca", "cert", "key", "<ca>", "<cert>", "<key>", "<tls-auth>", "<tls-crypt>", "<connection>",
     ]
 
     /// `proxies:`, also with quotes around it.

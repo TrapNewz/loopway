@@ -24,8 +24,14 @@ enum VPNCheck {
             guard let server = plan.inside else { return .failed("no DNS here") }
             return ask(server, Set(plan.addresses.map(\.address)), Self.ours)
         }
-        let mine = addresses()
-        let own = { (identity: Identity) in Set(identity.addresses.compactMap(IPRange.init).compactMap { normal($0.address) }) }
+        let phone = addresses()
+        let mine = Set(phone.map(\.address))
+        // An OpenVPN server gives the address, and only the VPN part hears it. For those it is what the
+        // iPhone has in a tunnel. iOS's own tunnels only have addresses that lead nowhere else (`fe80`).
+        let inside = Set(phone.filter { $0.way.hasPrefix("utun") && !$0.address.hasPrefix("fe80") }.map(\.address))
+        let own = { (identity: Identity) in
+            identity.openVPN != nil ? inside : Set(identity.addresses.compactMap(IPRange.init).compactMap { normal($0.address) })
+        }
         // Several can have the same address: then the first one, which was named.
         let all = [identity].compactMap(\.self) + others
         guard let used = all.first(where: { !own($0).isDisjoint(with: mine) }) ?? all.first else { return .failed("no server to ask") }
@@ -34,16 +40,16 @@ enum VPNCheck {
         return ask(server, own(used))
     }
 
-    /// Every address the iPhone has right now.
-    private static func addresses() -> Set<String> {
+    /// Every address the iPhone has right now, and over which way.
+    private static func addresses() -> [(way: String, address: String)] {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0 else { return [] }
         defer { freeifaddrs(first) }
-        var found: Set<String> = []
+        var found: [(way: String, address: String)] = []
         var next = first
         while let entry = next {
             next = entry.pointee.ifa_next
-            if let address = entry.pointee.ifa_addr, let text = written(address, socklen_t(address.pointee.sa_len)) { found.insert(text) }
+            if let address = entry.pointee.ifa_addr, let text = written(address, socklen_t(address.pointee.sa_len)) { found.append((String(cString: entry.pointee.ifa_name), text)) }
         }
         return found
     }

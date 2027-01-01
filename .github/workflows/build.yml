@@ -37,6 +37,22 @@ jobs:
           go test -run '^$' -fuzz FuzzRead -fuzztime 15s ./loopback
           go test -run '^$' -fuzz FuzzPackets -fuzztime 15s ./dns
 
+  openvpn:
+    name: OpenVPN tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the library and a client
+        run: ./OpenVPN/build.sh linux
+      - name: Connect to real servers, all on this computer
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q openvpn
+          sudo ./OpenVPN/test/test.sh build/openvpn/linux
+
   core:
     name: Swift tests
     runs-on: ubuntu-latest
@@ -88,6 +104,9 @@ jobs:
 
       - name: Build wireguard-go with the loopback
         run: ./Tunnel/build.sh
+
+      - name: Build the OpenVPN library
+        run: ./OpenVPN/build.sh iphoneos iphonesimulator
 
       - name: The loopback on a real interface
         run: |
@@ -159,7 +178,7 @@ jobs:
     name: Taps and accessibility
     needs: app
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

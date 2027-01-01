@@ -19,17 +19,19 @@ struct RootScreen: View {
     @Environment(\.scenePhase) private var scene
     @State private var tab = Tab.home
     @State private var stage = Stage()
+    @State private var dropdown = Dropdown()
     /// Shared between the screens: the chosen city travels from one to the other.
     @Namespace private var shared
 
     var body: some View {
         @Bindable var model = model
-        screens
+        profiles
+            .sheet(item: $model.asksLogin) { LoginSheet(question: $0) }
+            .sheet(item: $model.edits) { ProfileSheet(draft: $0) }
             .task(id: model.told) { await tell() }
             .sensoryFeedback(trigger: model.told) { _, _ in
                 switch model.notice {
                 case .imported: .success
-                case .failed(.notYet): .warning
                 case .failed, .unreadable: .error
                 case nil: nil
                 }
@@ -40,6 +42,7 @@ struct RootScreen: View {
             .onChange(of: model.hasStarted) {
                 // After the first launch, also a second one, it goes on at home.
                 stage.set(nil)
+                dropdown.end()
                 tab = .home
             }
             // The account can go while its tab is open.
@@ -55,6 +58,17 @@ struct RootScreen: View {
             .onAppear(perform: pose)
     }
 
+    /// The screens with what belongs to the list of profiles.
+    private var profiles: some View {
+        screens
+            .environment(dropdown)
+            // Here, once for all: the list, the page below it and the one in Settings show the same.
+            .sensoryFeedback(.selection, trigger: model.profiles.active)
+            .sensoryFeedback(.impact(weight: .light), trigger: dropdown.isOpen) { _, new in new }
+            // A file can come from another app. What came of it can't be seen well below the list.
+            .onChange(of: model.told) { dropdown.close() }
+    }
+
     private var screens: some View {
         GeometryReader { area in
             ZStack(alignment: .bottom) {
@@ -68,13 +82,14 @@ struct RootScreen: View {
                         case .settings: SettingsScreen(stage: stage).transition(.opacity)
                         }
                     }
-                    .accessibilityHidden(stage.open != nil)
+                    .accessibilityHidden(stage.open != nil || dropdown.isOpen)
                     BottomBar(tabs: tabs, tab: tab, go: go)
-                        .accessibilityHidden(stage.open != nil)
+                        .accessibilityHidden(stage.open != nil || dropdown.isOpen)
                         .offset(y: stage.progress > 0 && !Motion.isReduced ? stage.progress * 160 : 0)
                         .opacity(stage.open != nil && Motion.isReduced ? 0 : 1)
                     // A new page for every card, so that each one starts as its card.
-                    if let open = stage.open { page(open).id(open).transition(.identity).zIndex(2) }
+                    if let open = stage.open { page(open).id(open).transition(.identity).accessibilityHidden(dropdown.isOpen).zIndex(2) }
+                    if let source = dropdown.source { ProfileDropdown().id(source).transition(.identity).zIndex(4) }
                 } else {
                     WelcomeScreen().transition(.opacity)
                 }
@@ -83,7 +98,7 @@ struct RootScreen: View {
                     NoticeBar(report: report, isOnTop: !model.hasStarted) {
                         model.notice = nil
                         // There is more to read about it there.
-                        if report.mood != .good, model.hasStarted, stage.open == nil { openFiles() }
+                        if report.mood != .good || report.profile != nil, model.hasStarted, stage.open == nil { openFiles() }
                     }
                     .zIndex(3)
                 }
@@ -129,6 +144,7 @@ struct RootScreen: View {
         // If something went wrong it lies on top, and the city is there when that is closed.
         guard model.hasStarted else { return }
         stage.set(nil)
+        dropdown.end()
         go(.servers)
         guard model.cities.contains(where: { $0.id == city }) else { return }
         withAnimation(Motion.spatial) { stage.set("city:\(city)") }
@@ -143,7 +159,9 @@ struct RootScreen: View {
 
     /// Says it aloud, and takes the bar away after a while.
     private func tell() async {
-        guard let notice = model.notice else { return }
+        // Behind the question for a login nobody would see it, and it would be gone with its time.
+        while model.asksLogin != nil || model.edits != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+        guard !Task.isCancelled, let notice = model.notice else { return }
         let report = Report(notice, model)
         // VoiceOver is still busy with what closed or opened just now.
         try? await Task.sleep(for: .milliseconds(600))
@@ -172,6 +190,13 @@ struct RootScreen: View {
             let wanted = UserDefaults.standard
             if let wantedTab = wanted.string(forKey: "tab").flatMap(Tab.init) { tab = wantedTab }
             if let page = wanted.string(forKey: "page") { stage.set(page) }
+            // For pictures: `-menu home`. The pill has to be there first.
+            if let menu = wanted.string(forKey: "menu") {
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    dropdown.open(menu)
+                }
+            }
         #endif
     }
 }

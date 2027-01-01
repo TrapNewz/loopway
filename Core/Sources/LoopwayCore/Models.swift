@@ -60,6 +60,10 @@ public struct Identity: Hashable, Sendable, Codable {
     public var mtu: Int?
     /// The networks behind the server, if it isn't the whole internet.
     public var allowed: [String]?
+    /// Networks that stay outside although `allowed` has them. Only an OpenVPN server says that.
+    public var excluded: [String]?
+    /// For a server that speaks OpenVPN. `key` is no key then, it only tells two files apart.
+    public var openVPN: OpenVPN?
 
     public init(key: SecretKey, addresses: [String], dns: [String], presharedKey: SecretKey? = nil, mtu: Int? = nil, allowed: [String]? = nil) {
         (self.key, self.addresses, self.dns) = (key, addresses, dns)
@@ -82,6 +86,8 @@ public struct Server: Hashable, Sendable, Codable, Identifiable {
     public var place: String?
     /// What the file calls it, if `id` isn't a name for people.
     public var name: String?
+    /// The rest of what an OpenVPN file says about its server: ports, ways and its name. Nothing for WireGuard.
+    public var lines: String?
     /// The file it came from, as the user knows it. Nothing for those imported before 0.3.0.
     public var file: String?
 

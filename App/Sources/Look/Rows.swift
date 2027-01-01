@@ -58,7 +58,7 @@ struct ChoiceCard: View {
             HStack(spacing: 14) {
                 Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 22))
-                    .foregroundStyle(isOn ? palette[.primary] : palette[.outline])
+                    .foregroundStyle(isOn ? palette.mark : palette[.outline])
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
@@ -80,11 +80,14 @@ struct ChoiceCard: View {
 
 struct Field: View {
     var prompt: String
+    /// For VoiceOver, if the prompt is only an example.
+    var label: String?
     @Binding var text: String
     var keyboard = UIKeyboardType.default
     /// Shows dots, for a key.
     var isSecret = false
     var isWrong = false
+    var capitals = TextInputAutocapitalization.never
     var submit: () -> Void
     @Environment(\.palette) private var palette
 
@@ -92,10 +95,10 @@ struct Field: View {
         input
             .keyboardType(keyboard)
             .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .textInputAutocapitalization(capitals)
             .submitLabel(.done)
             .onSubmit(submit)
-            .accessibilityLabel(prompt)
+            .accessibilityLabel(label ?? prompt)
             .padding(.horizontal, 18)
             .frame(minHeight: 56)
             .background(palette[.surfaceHigh], in: RoundedRectangle(cornerRadius: 18, style: .continuous))

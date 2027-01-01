@@ -41,9 +41,12 @@ public struct Payload: Hashable, Codable, Sendable {
     /// The servers that can stand in for each other. A way into one network at home is no
     /// replacement for the VPN: whoever is sent there would be without it and not know. And the
     /// other way around, nobody finds their home behind another server.
+    ///
+    /// One that wants a login nobody has typed yet can't stand in for anyone.
     public var usable: [Server] {
+        let isReady = { (server: Server) in identity(for: server).map { $0.openVPN?.needsLogin != true } == true }
         let ways = (identities ?? [identity].compactMap(\.self)).map(\.takesInternet)
-        guard ways.contains(false) else { return servers.filter { identity(for: $0) != nil } }
+        guard ways.contains(false) else { return servers.filter(isReady) }
         let takesInternet = { (server: Server) -> Bool? in
             let place = server.identity ?? 0
             return ways.indices.contains(place) ? ways[place] : nil
@@ -57,9 +60,9 @@ public struct Payload: Hashable, Codable, Sendable {
             let chosen = servers.first { $0.id == id }
             isWanted = chosen.flatMap(takesInternet) ?? true
             // The office is no replacement for home either, also if both are in the same city.
-            if let chosen, !isWanted { return servers.filter { ($0.identity ?? 0) == (chosen.identity ?? 0) } }
+            if let chosen, !isWanted { return servers.filter { ($0.identity ?? 0) == (chosen.identity ?? 0) && isReady($0) } }
         }
-        return servers.filter { takesInternet($0) == isWanted }
+        return servers.filter { takesInternet($0) == isWanted && isReady($0) }
     }
 
     /// Whether what was chosen is a way into the internet, and not only into some networks.
@@ -121,14 +124,17 @@ public struct Status: Codable, Sendable, Equatable {
     public var turned: Int64
     /// How many servers in a row gave no answer.
     public var unanswered: Int
+    /// Nobody took the user name and the password. There is no use in trying again before someone
+    /// types others.
+    public var isRefused: Bool?
 
     public init(
         phase: Phase, mode: Mode, server: String? = nil, reason: Reason? = nil, latency: Double? = nil,
-        since: Date? = nil, latencies: [String: Double] = [:], turned: Int64 = 0, unanswered: Int = 0
+        since: Date? = nil, latencies: [String: Double] = [:], turned: Int64 = 0, unanswered: Int = 0, isRefused: Bool? = nil
     ) {
         (self.phase, self.mode, self.server, self.reason) = (phase, mode, server, reason)
         (self.latency, self.since, self.latencies, self.turned) = (latency, since, latencies, turned)
-        self.unanswered = unanswered
+        (self.unanswered, self.isRefused) = (unanswered, isRefused)
     }
 }
 
@@ -204,6 +210,7 @@ public struct LogBook: Sendable {
 
     /// In front of what WireGuard says itself.
     public static let wireGuard = "WireGuard: "
+    public static let openVPN = "OpenVPN: "
 
     /// WireGuard talks a lot, so its oldest lines go first.
     public static func shorten(_ lines: inout [LogLine], to most: Int) {

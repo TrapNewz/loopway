@@ -201,7 +201,7 @@ final class LoopwayUITests: XCTestCase {
 
     func testPagesCanBeInterrupted() {
         launch("-state", "off", "-tab", "settings")
-        for page in ["mode", "location", "auto", "protection", "news", "dns", "nextdns", "look", "files", "log", "about"] {
+        for page in ["mode", "location", "auto", "protection", "news", "dns", "nextdns", "look", "profiles", "files", "log", "about"] {
             tap("settings.\(page)")
             tap("close")
         }
@@ -300,14 +300,38 @@ final class LoopwayUITests: XCTestCase {
         waitFor(headline: "Not connected")
     }
 
+    /// Servers that want a login: asked for after the import, and again when it is still missing.
+    func testLogin() {
+        launch("-state", "off", "-tab", "settings", "-page", "files", "-servers", "openvpn")
+        tap("login:openvpn.zip")
+        XCTAssertTrue(app.staticTexts["login"].waitForExistence(timeout: 5))
+        XCTAssertFalse(button("login.save").isEnabled)
+        tap("login.later")
+        XCTAssertTrue(app.staticTexts["login"].waitForNonExistence(timeout: 5))
+        // Nobody can connect without it, so it is asked for.
+        tap("close")
+        tap("tab.home")
+        tap("connect")
+        XCTAssertTrue(app.staticTexts["login"].waitForExistence(timeout: 5))
+        type("made.up", into: app.textFields["login.user"])
+        type("up word", into: app.secureTextFields["login.password"])
+        tap("login.save")
+        waitFor(headline: "Connected")
+    }
+
+    private func type(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(text)
+    }
+
     private var result: XCUIElement { app.descendants(matching: .any)["result"].firstMatch }
 
     /// Each kind has its own steps and button. What was left out stays on the page.
     func testFilesByKind() {
         launch("-state", "off", "-tab", "settings", "-page", "files")
         tap("kind.openVPN")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'yet'")).firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(button("choose.openVPN").exists)
+        XCTAssertTrue(button("choose.openVPN").waitForExistence(timeout: 5))
         tap("kind.configuration")
         waitFor(button("kind.configuration"), "value == 'Open'")
         waitFor(button("kind.openVPN"), "value == 'Closed'")
@@ -326,6 +350,58 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertTrue(button("remove:home.yaml").waitForNonExistence(timeout: 10))
         XCTAssertTrue(button("remove:servers.zip").exists)
         XCTAssertFalse(result.exists)
+    }
+
+    /// The pill on Home: another profile while connected, and a new one.
+    func testProfiles() {
+        launch("-state", "connected", "-servers", "mixed")
+        XCTAssertTrue(button("profiles").waitForExistence(timeout: 10))
+        XCTAssertEqual(button("profiles").label, "Profile: All files")
+        // Only as wide as its name.
+        XCTAssertLessThan(button("profiles").frame.width, 220)
+        tap("profiles")
+        XCTAssertTrue(button("profile:home").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("profile:All files").isSelected)
+        tap("profile:home")
+        XCTAssertTrue(button("profile:home").waitForNonExistence(timeout: 5))
+        waitFor(button("profiles"), "label == 'Profile: home'")
+        waitFor(headline: "Connected")
+        // Closes without a choice as well.
+        tap("profiles")
+        XCTAssertTrue(button("profiles.close").waitForExistence(timeout: 5))
+        tap("profiles.close")
+        XCTAssertTrue(button("profiles.close").waitForNonExistence(timeout: 5))
+        tap("profiles")
+        tap("profile.new")
+        XCTAssertTrue(app.staticTexts["profile"].waitForExistence(timeout: 5))
+        XCTAssertFalse(button("profile.save").isEnabled)
+        tap("profile.way.dns")
+        type("Cafe", into: app.textFields["profile.name"])
+        tap("profile.save")
+        waitFor(button("profiles"), "label == 'Profile: Cafe'")
+        waitFor(headline: "Connected")
+        XCTAssertTrue(button("dns").waitForExistence(timeout: 5))
+    }
+
+    /// The page in Settings and the list of files say the same.
+    func testAFileIsItsProfile() {
+        launch("-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed")
+        XCTAssertTrue(button("use:home.yaml").waitForExistence(timeout: 10))
+        XCTAssertTrue(button("use:home.yaml").isSelected)
+        tap("use:servers.zip")
+        waitFor(button("use:home.yaml"), "selected == false")
+        XCTAssertTrue(button("use:servers.zip").isSelected)
+        tap("close")
+        tap("settings.profiles")
+        XCTAssertTrue(button("use.profile:servers").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("use.profile:servers").isSelected)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'use.profile:'")).count, 3)
+        tap("edit:servers")
+        XCTAssertTrue(button("profile.save").waitForExistence(timeout: 5))
+        tap("Delete profile")
+        tap("Delete")
+        XCTAssertTrue(button("use.profile:servers").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button("use.profile:home").isSelected || button("use.profile:All files").isSelected)
     }
 
     func testTheLastFileStartsAgain() {
@@ -380,9 +456,9 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertTrue(button("kind.wireGuard").waitForExistence(timeout: 10))
     }
 
-    /// For the film of tools/film.sh: opens and closes pages with pauses in between.
+    /// For the film of tools/taps.sh: opens and closes pages with pauses in between.
     func testFilm() {
-        launch("-state", "connected", "-tab", "settings", "-mode", "light")
+        launch("-state", "connected", "-tab", "settings", "-mode", "light", "-servers", "mixed")
         XCTAssertTrue(button("settings.mode").waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 2)
         for page in ["mode", "look", "dns"] {
@@ -391,6 +467,18 @@ final class LoopwayUITests: XCTestCase {
             button("close").tap()
             Thread.sleep(forTimeInterval: 1.5)
         }
+        tap("tab.home")
+        Thread.sleep(forTimeInterval: 1)
+        for name in ["home", "servers"] {
+            button("profiles").tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            button("profile:\(name)").tap()
+            Thread.sleep(forTimeInterval: 3)
+        }
+        button("profiles").tap()
+        Thread.sleep(forTimeInterval: 1)
+        button("profiles.close").tap()
+        Thread.sleep(forTimeInterval: 1)
         tap("tab.servers")
         Thread.sleep(forTimeInterval: 1)
         tap("city:ca-mtr")
@@ -423,26 +511,40 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
             ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "configuration"],
-            ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "later"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "missing"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "login"], ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "openvpn", "-login", "new"],
+            ["-state", "off", "-servers", "login", "-login", "refused"],
+            ["-state", "connected", "-servers", "mixed", "-profiles", "long", "-menu", "home"], ["-state", "off", "-tab", "settings", "-page", "profiles", "-servers", "mixed"],
+            ["-state", "off", "-servers", "mixed", "-edit", "new"],
             ["-state", "off", "-tab", "servers", "-servers", "mixed", "-search", "relay"], ["-state", "welcome", "-import", "damaged"], ["-state", "off", "-servers", "none"],
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]
         for screen in screens {
-            app = XCUIApplication()
-            app.launchArguments = ["-language", "en", "-mode", mode] + screen
-            app.launch()
-            _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
-            Thread.sleep(forTimeInterval: 1.5)
-            try app.performAccessibilityAudit(for: types) { issue in
-                let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
-                print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
-                return self.isKnown(issue)
+            do { try audit(screen, mode, for: types) } catch let error as NSError where error.domain.hasSuffix("accessibilityAudit") {
+                // A busy Mac doesn't always finish in time, and then the other screens would never be looked at.
+                print("AUDIT \(mode) \(screen.joined(separator: " ")): again, \(error.localizedDescription)")
+                try audit(screen, mode, for: types)
             }
+        }
+    }
+
+    private func audit(_ screen: [String], _ mode: String, for types: XCUIAccessibilityAuditType) throws {
+        app = XCUIApplication()
+        app.launchArguments = ["-language", "en", "-mode", mode] + screen
+        app.launch()
+        _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
+        Thread.sleep(forTimeInterval: 1.5)
+        try app.performAccessibilityAudit(for: types) { issue in
+            let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
+            print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
+            return self.isKnown(issue)
         }
     }
 
     /// Decided on purpose, or not what it looks like.
     private func isKnown(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        // What can still be seen around the open list of profiles is out of reach until that closes.
+        if issue.auditType == .elementDetection, app.launchArguments.contains("-menu") { return true }
         guard let element = issue.element, element.exists else { return false }
         let screen = app.windows.firstMatch.frame
         // The bar at the bottom stops growing and shows itself large under a finger, as
@@ -457,12 +559,13 @@ final class LoopwayUITests: XCTestCase {
             // The f and the last bracket of this font lean a little out of their box, with room on
             // all sides. The hint in the search field stays on one line, as in any field, and
             // VoiceOver reads it whole. The pictures with large text show all three.
-            return element.label == "Off" || element.label.hasSuffix(")") || element.identifier == "search"
+            // A long name of a profile loses its middle in the pill, and the list below it has all of it.
+            return element.label == "Off" || element.label.hasSuffix(")") || element.identifier == "search" || ["profiles", "profiles.close"].contains(element.identifier)
         case .dynamicType:
             // The clock has to fit into the button, and says nothing VoiceOver needs.
             if element.label.contains(":") { return true }
             // Below the card of an import, which pushes them out of sight when the text grows.
-            if app.launchArguments.contains("left"), ["home.yaml", "servers.zip", "108 servers", "16 servers"].contains(element.label) { return true }
+            if app.launchArguments.contains("left"), ["home.yaml", "servers.zip"].contains(where: element.label.hasPrefix) { return true }
             // The names of the colours grow, the shapes above them don't.
             return ["Lagoon", "Sky", "Fern", "Iris", "Rose", "Ember", "Honey", "Mocha"].contains(element.label)
         default: return false

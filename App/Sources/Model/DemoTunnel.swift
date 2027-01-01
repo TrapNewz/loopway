@@ -124,7 +124,7 @@
             case .apply(let new):
                 let old = payload
                 payload = new
-                if old?.choice != new.choice || old?.settings.mode.way != new.settings.mode.way {
+                if old?.choice != new.choice || old?.servers != new.servers || old?.settings.mode.way != new.settings.mode.way {
                     connect(since: .now)
                 } else {
                     status?.mode = new.settings.mode
@@ -182,6 +182,17 @@
             Import.Left(.groups, count: 6),
         ])
 
+        /// From a provider whose servers want a login.
+        static let openVPN: Import = {
+            let servers = [("nl-ams", "Amsterdam"), ("ch-zrh", "Zurich"), ("ca-mtr", "Montreal")].enumerated().map { place, one in
+                var server = Server(
+                    id: "\(one.1.lowercased())-openvpn", publicKey: "", host: "203.0.113.\(place + 1)", port: 1194, identity: 0, place: one.0, name: one.1, file: "openvpn.zip")
+                server.lines = "remote %address% 1194 udp"
+                return server
+            }
+            return Import(identities: [Identity(openVPN: OpenVPN(text: "client\n", wantsLogin: true))], servers: servers)
+        }()
+
         private static func unplaced(_ count: Int, left: [Import.Left] = []) -> Import {
             let known = [("ca-tor", "Toronto 01"), ("ca-xxx", "Canada 01"), ("ca-xxx", "Canada 02"), ("de-xxx", "Germany 01")]
             let all = known + (1...count).map { ("zz", "Relay \(String(format: "%02d", $0))") }
@@ -193,13 +204,16 @@
             return Import(identities: [Identity(key: SecretKey(base64: key("configuration"))!, addresses: ["10.98.1.2/32"], dns: [])], servers: servers, left: left)
         }
 
-        /// `-servers mixed` has both files, `configuration` only that one, `many` hundreds of servers without a place, `old` what
+        /// `-servers mixed` has both files, `configuration` only that one, `many` hundreds of servers without a place, `openvpn` one that
+        /// wants a login, `login` the same with one, `old` what
         /// was imported before files had names, `files` a file for each server, `none` nothing.
         static func servers(_ name: String?) -> Import? {
             switch name {
             case "none": return nil
             case "configuration": return configuration
             case "mixed": return configuration.added(to: made)
+            case "openvpn": return openVPN
+            case "login": return openVPN.with(OpenVPN.Login(user: "made.up", password: "x"), forFile: "openvpn.zip").added(to: made)
             case "many": return unplaced(600).added(to: made)
             case "old", "files":
                 var all = made
@@ -207,6 +221,20 @@
                 return all
             default: return made
             }
+        }
+
+        /// `-profiles many` or `long`: more of them, or ones with long names.
+        static func profiles(_ name: String?, files: [String?], _ settings: TunnelSettings) -> Profiles {
+            var all = Profiles(files: files, mode: settings.mode, dns: settings.dns, choice: .smart)
+            // What the app itself keeps has the same name, and would come here without the argument.
+            guard let name, ["many", "long"].contains(name), let first = files.first else { return all }
+            let names = name == "long"
+                ? ["At the cabin by the lake, with only the servers in Montreal", "Work"]
+                : ["Home", "Work", "Travel", "Montreal", "Streaming", "School", "Cabin", "Tablet", "Parents", "Test"]
+            all.current.name = name == "long" ? "My own server at home, for when I travel" : nil
+            for name in names { all.put(Profile(name: name, files: [first])) }
+            all.put(Profile(mode: .dnsOnly, dns: DNSChoice(server: .known(.quad9))))
+            return all
         }
 
         static let facts = Dictionary(

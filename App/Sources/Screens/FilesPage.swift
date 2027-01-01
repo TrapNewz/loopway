@@ -9,10 +9,11 @@ struct FilesPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        ProfilePill(id: "files").padding(.bottom, 6)
         if let result = model.result {
             ResultCard(report: Report(result, model)).id(model.told).transition(.opacity)
         }
-        if model.imported != nil { ImportedFiles() }
+        if !model.library.isEmpty { ImportedFiles() }
         Heading(words: t("files.add"))
         ImportKinds()
         Note(t("files.key"))
@@ -20,7 +21,7 @@ struct FilesPage: View {
         VStack(alignment: .leading, spacing: 3) {
             Heading(words: t("files.delete"))
             Note(t("files.delete.note"))
-            AskedTwice(words: t("files.delete"), question: t(model.imported == nil ? "files.delete.sure.empty" : "files.delete.sure"), yes: t("files.delete.yes")) {
+            AskedTwice(words: t("files.delete"), question: t(model.library.isEmpty ? "files.delete.sure.empty" : "files.delete.sure"), yes: t("files.delete.yes")) {
                 await model.deleteAll()
                 if model.trouble == nil { stage.close() }
             }
@@ -33,7 +34,7 @@ struct FilesPage: View {
 
 /// A result in words. All that couldn't be used is in it.
 struct Report {
-    enum Mood { case good, partly, later, bad }
+    enum Mood { case good, partly, bad }
 
     var mood: Mood
     var title: String
@@ -41,6 +42,8 @@ struct Report {
     var left: [String] = []
     /// Why, or what helps.
     var text: String?
+    /// The one that has the files, as long as another is in use.
+    var profile: Profile?
 
     /// For the bar that goes away: the long part is on the page.
     var short: String {
@@ -56,13 +59,16 @@ struct Report {
 
     @MainActor init(_ notice: AppModel.Notice, _ model: AppModel) {
         switch notice {
-        case .imported(let servers, let left, let other, let loopback):
+        case .imported(let servers, let left, let other, let loopback, let id):
             self.init(left.isEmpty ? .good : .partly, title: servers == 1 ? t("import.one") : t("import.done", servers))
             var more: [String] = []
             if let other { more.append(t("import.other", t("kind.\(other.rawValue).title"))) }
             // With the loopback alone it was on anyway, and Home has no switch for it.
-            if loopback, model.settings.mode.way != .loopback { more.append(t("import.loopback")) }
-            if !model.settings.mode.hasVPN { more.append(t("import.mode", t("mode.\(model.settings.mode.rawValue)"))) }
+            if loopback, id == nil, model.settings.mode.way != .loopback { more.append(t("import.loopback")) }
+            if let id, id != model.profiles.active, let profile = model.profiles[id] {
+                self.profile = profile
+                more.append(t("import.profile", model.name(of: profile)))
+            } else if !model.settings.mode.hasVPN { more.append(t("import.mode", t("mode.\(model.settings.mode.rawValue)"))) }
             fill(left, more)
         case .unreadable: self.init(.bad, title: t("import.unreadable"), text: t("import.unreadable.text"))
         case .failed(let problem):
@@ -71,8 +77,6 @@ struct Report {
             case .notAZip, .damaged: self.init(.bad, title: t("import.damaged"), text: t("import.damaged.text"))
             case .locked: self.init(.bad, title: t("import.locked"), text: t("import.locked.text"))
             case .tooLarge: self.init(.bad, title: t("import.large"), text: t("import.large.text"))
-            case .notYet(let kind):
-                self.init(.later, title: t("import.later", t("kind.\(kind.rawValue).title")), text: t("import.later.text"))
             case .nothingUsable(let left):
                 self.init(.bad, title: t("import.unusable"))
                 fill(left, [])
@@ -80,7 +84,8 @@ struct Report {
             case .unreadable(let name, let problem):
                 // The same file once more only helps if something is wrong with this one.
                 let isOther = problem == .severalServers || problem == .special
-                self.init(.bad, title: t("import.file"), text: t(isOther ? "import.file.other" : "import.file.text", name, Self.words(problem)))
+                let help = problem == .missing ? "import.file.missing" : isOther ? "import.file.other" : "import.file.text"
+                self.init(.bad, title: t("import.file"), text: t(help, name, Self.words(problem)))
             }
         }
     }
@@ -143,6 +148,7 @@ struct Report {
         case .badServer: t("problem.badServer")
         case .severalServers: t("problem.severalServers")
         case .special: t("problem.special")
+        case .missing: t("problem.missing")
         }
     }
 }
@@ -152,21 +158,35 @@ extension Report.Mood {
         switch self {
         case .good: "checkmark.circle.fill"
         case .partly: "checkmark.circle.badge.questionmark.fill"
-        case .later: "clock.fill"
         case .bad: "exclamationmark.triangle.fill"
         }
     }
 
-    var paper: Tone { self == .bad ? .errorContainer : self == .later ? .secondaryContainer : .tertiaryContainer }
-    var ink: Tone { self == .bad ? .onErrorContainer : self == .later ? .onSecondaryContainer : .onTertiaryContainer }
+    var paper: Tone { self == .bad ? .errorContainer : .tertiaryContainer }
+    var ink: Tone { self == .bad ? .onErrorContainer : .onTertiaryContainer }
 }
 
 /// The whole result. It stays, so that nobody has to read against the clock.
 struct ResultCard: View {
     var report: Report
+    @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
 
     var body: some View {
+        VStack(spacing: 14) {
+            words.accessibilityElement(children: .combine).accessibilityIdentifier("result")
+            if let profile = report.profile {
+                Button(t("import.use")) { model.use(profile: profile.id) }
+                    .buttonStyle(MaterialButton(isWide: true))
+                    .accessibilityIdentifier("import.use")
+                    .transition(.opacity)
+            }
+        }
+        .padding(18)
+        .card(tone: report.mood.paper)
+    }
+
+    private var words: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             Image(systemName: report.mood.icon).font(.system(size: 20, weight: .semibold)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
@@ -190,10 +210,6 @@ struct ResultCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundStyle(palette[report.mood.ink])
-        .padding(18)
-        .card(tone: report.mood.paper)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("result")
     }
 }
 
@@ -220,7 +236,7 @@ private struct ImportedFiles: View {
         Heading(words: t("files.here"))
         LazyVStack(spacing: 3) {
             ForEach(shown.indexed, id: \.element.id) { place, file in
-                row(file, isLast: all.count == 1).card(place, of: count)
+                row(file, isLast: all.count == 1).card(place, of: count, tone: isUsed(file) ? .secondaryContainer : .surfaceContainer)
             }
             if count > shown.count {
                 Button { withAnimation(Motion.spatial) { isShowingAll = true } } label: {
@@ -230,10 +246,13 @@ private struct ImportedFiles: View {
                 .accessibilityIdentifier("files.all")
             }
         }
+        Note(t("files.pick"))
     }
 
+    private func isUsed(_ file: File) -> Bool { model.profile.mode.hasVPN && model.profile.files.contains(file.id) }
+
     private var files: [File] {
-        Dictionary(grouping: model.imported?.servers ?? [], by: \.file).map { File(id: $0.key, count: $0.value.count) }
+        model.library.files.map { File(id: $0.name, count: $0.content.servers.count) }
             .sorted { a, b in
                 guard let first = a.id, let second = b.id else { return a.id != nil }
                 return first.localizedStandardCompare(second) == .orderedAscending
@@ -242,7 +261,12 @@ private struct ImportedFiles: View {
 
     private func row(_ file: File, isLast: Bool) -> some View {
         VStack(spacing: 0) {
-            FileRow(name: name(file), count: file.count, isAsking: asked == file) {
+            let about = model.library[file.id]?.openVPN(ofFile: file.id)
+            FileRow(name: name(file), count: file.count, login: about.map { .init(user: $0.login?.user ?? "", isMissing: $0.needsLogin, isOnlyKey: !$0.wantsLogin) }, isUsed: isUsed(file), isAsking: asked == file) {
+                model.use(file: file.id)
+            } openLogin: {
+                model.askLogin(file: file.id)
+            } ask: {
                 withAnimation(Motion.spatial) { asked = asked == file ? nil : file }
             }
             if asked == file {
@@ -262,30 +286,56 @@ private struct ImportedFiles: View {
         let title = t("files.remove.sure", name(file))
         guard !isLast else { return "\(title) \(t("files.remove.last.\(model.settings.mode.way.rawValue)"))" }
         let used = model.phase == .off ? nil : model.status?.server.flatMap { model.server($0) }
-        return "\(title) \(t(used != nil && used?.file == file.id ? "files.remove.used" : "files.remove.text"))"
+        guard used != nil, used?.file == file.id, let next = model.goesOn(without: file.id) else { return "\(title) \(t("files.remove.text"))" }
+        return "\(title) \(next.id == model.profiles.active ? t("files.remove.used") : t("files.remove.next", model.name(of: next)))"
     }
 }
 
 private struct FileRow: View {
+    struct Login {
+        var user: String
+        var isMissing: Bool
+        /// Its key is locked, and the server wants nothing else.
+        var isOnlyKey: Bool
+
+        var words: String {
+            if isMissing { return t(isOnlyKey ? "login.missing.key" : "login.missing") }
+            return user.isEmpty ? t("login.there") : t("login.as", user)
+        }
+    }
+
     var name: String
     var count: Int
+    /// Nothing if its servers want none.
+    var login: Login?
+    /// The profile in use has it.
+    var isUsed: Bool
     var isAsking: Bool
+    var pick: () -> Void
+    var openLogin: () -> Void
     var ask: () -> Void
     @Environment(\.palette) private var palette
 
     var body: some View {
         HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
-                // The end says what kind it is, so a long name loses its middle.
-                Text(name).font(.title2).lineLimit(2).truncationMode(.middle)
-                Text(count == 1 ? t("servers.one") : t("servers.count", count)).font(.label1).foregroundStyle(palette[.onSurfaceVariant])
+            PickRow(title: name, text: isUsed ? t("files.used", Sentences.servers(count)) : Sentences.servers(count), more: login?.words, isOn: isUsed, action: pick)
+                .accessibilityIdentifier("use:\(name)")
+            if let login, !isAsking {
+                Button(action: openLogin) {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette[login.isMissing ? .onErrorContainer : isUsed ? .onSecondaryContainer : .onSurfaceVariant])
+                        .frame(width: 48, height: 48)
+                        .background(login.isMissing ? palette[.errorContainer] : .clear, in: Circle())
+                }
+                .buttonStyle(Soft(scale: 0.85))
+                .accessibilityLabel(t(login.isOnlyKey ? "login.change.key" : "login.change", name))
+                .accessibilityIdentifier("login:\(name)")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
             Button(action: ask) {
                 Image(systemName: isAsking ? "xmark" : "trash.fill")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(palette[.onSurfaceVariant])
+                    .foregroundStyle(palette[isUsed ? .onSecondaryContainer : .onSurfaceVariant])
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 48, height: 48)
             }
@@ -293,28 +343,23 @@ private struct FileRow: View {
             .accessibilityLabel(isAsking ? t("cancel") : t("files.remove", name))
             .accessibilityIdentifier("remove:\(name)")
         }
-        .padding(.leading, 18)
         .padding(.trailing, 8)
-        .padding(.vertical, 12)
     }
 }
 
 // MARK: What can be added
 
 extension Import.Kind {
-    /// The version that can read OpenVPN only has to change this, and give it steps of its own.
-    var isReady: Bool { self != .openVPN }
-
     fileprivate var icon: String {
         switch self {
         case .wireGuard: "doc.zipper"
         case .configuration: "list.bullet.rectangle.fill"
-        case .openVPN: "clock.fill"
+        case .openVPN: "lock.doc.fill"
         }
     }
 
     /// What is in the strings, `kind.configuration.1` and so on.
-    fileprivate var steps: Int { isReady ? 3 : 0 }
+    fileprivate var steps: Int { 3 }
 }
 
 /// One card for each kind of file. It opens to its own steps and its own button, one at a time.
@@ -367,9 +412,9 @@ private struct KindCard: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Badge(icon: kind.icon).opacity(kind.isReady ? 1 : 0.6)
+            Badge(icon: kind.icon)
             VStack(alignment: .leading, spacing: 2) {
-                Text(t("kind.\(kind.rawValue).title")).font(.title2).foregroundStyle(palette[kind.isReady ? .onSurface : .onSurfaceVariant])
+                Text(t("kind.\(kind.rawValue).title")).font(.title2).foregroundStyle(palette[.onSurface])
                 Text(t("kind.\(kind.rawValue).text")).font(.label1).foregroundStyle(palette[.onSurfaceVariant])
             }
             .multilineTextAlignment(.leading)
@@ -384,22 +429,18 @@ private struct KindCard: View {
         .padding(14)
     }
 
-    @ViewBuilder private var detail: some View {
-        if kind.isReady {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(1...kind.steps, id: \.self) { number in
-                    HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text(verbatim: "\(number)").font(.title2).foregroundStyle(palette[.primary]).frame(minWidth: 18)
-                        Text(t("kind.\(kind.rawValue).\(number)")).font(.label1).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .accessibilityElement(children: .combine)
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(1...kind.steps, id: \.self) { number in
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text(verbatim: "\(number)").font(.title2).foregroundStyle(palette[.primary]).frame(minWidth: 18)
+                    Text(t("kind.\(kind.rawValue).\(number)")).font(.label1).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ImportButton(words: t("import.choose"), kind: kind, picked: picked).padding(.top, 4)
+                .accessibilityElement(children: .combine)
             }
-            .padding(.top, 4)
-        } else {
-            Text(t("kind.later")).font(.label1).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(3).padding([.horizontal, .bottom], 4)
+            ImportButton(words: t("import.choose"), kind: kind, picked: picked).padding(.top, 4)
         }
+        .padding(.top, 4)
     }
 }
 

@@ -16,6 +16,8 @@ extern void wgSetLogger(void *context, logger_fn_t logger_fn);
 extern int32_t wgTurnOn(const char *settings, int32_t tun_fd, int32_t loopback_on);
 /* Without a VPN server. `lookups` is NULL when DNS stays as it is. */
 extern int32_t wgAloneOn(int32_t tun_fd, int32_t loopback_on, const char *lookups);
+/* The VPN is done by whoever has the other end of `socket`, which stays open. */
+extern int32_t wgCarryOn(int32_t tun_fd, int32_t loopback_on, int32_t socket);
 extern int32_t wgSetLookups(int32_t handle, const char *lookups);
 extern void wgSetLoopback(int32_t handle, int32_t on);
 extern void wgTurnOff(int32_t handle);
