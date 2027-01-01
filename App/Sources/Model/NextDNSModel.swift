@@ -26,6 +26,9 @@ final class NextDNSModel {
     /// For the live log. Never with anything of the account in it.
     @ObservationIgnored var note: @MainActor (String) -> Void = { _ in }
 
+    /// What the chosen profile recorded.
+    @ObservationIgnored let log = NextDNSLogModel()
+
     /// Only here and in the app's Keychain. The VPN part never gets it.
     @ObservationIgnored private var key: NextDNS.Key?
     @ObservationIgnored private let box = KeychainBox(name: "nextdns")
@@ -36,15 +39,19 @@ final class NextDNSModel {
     @ObservationIgnored private var loads = 0
     @ObservationIgnored private var checks = 0
     @ObservationIgnored private var loading: Task<Void, Never>?
-    @ObservationIgnored private var lastLoad = Date.distantPast
+    /// When the connection or its DNS changed.
+    @ObservationIgnored private var changed: ContinuousClock.Instant?
 
     init() {
         profile = shelf.load("nextdns.profile", String?.none)
         range = shelf.load("nextdns.range", .day)
+        log.key = { [weak self] in self?.key }
         #if !targetEnvironment(simulator)
             guard shelf.load("nextdns", false) else {
-                // The Keychain survives when an app is deleted. This would be a leftover.
-                try? box.delete()
+                // The Keychain survives when an app is deleted. This would be a leftover. But iOS can
+                // start the app before the iPhone was unlocked for the first time, and then the
+                // settings can't be read either. So only what can be read is one.
+                if (try? box.load()) != nil { try? box.delete() }
                 return
             }
             key = (try? box.load()).flatMap { NextDNS.Key(String(decoding: $0, as: UTF8.self)) }
@@ -83,7 +90,9 @@ final class NextDNSModel {
             stopLoading()
             key = new
             let ids = found.map(\.id)
-            let picked = [profile, used()].compactMap(\.self).first(where: ids.contains) ?? ids.first
+            // Typed with a capital letter it is still the same one.
+            let wanted = [profile, used()].compactMap { $0?.lowercased() }
+            let picked = wanted.compactMap { one in ids.first { $0.lowercased() == one } }.first ?? ids.first
             withAnimation(Motion.spatial) { (hasKey, profiles, dashboard, loadedAt) = (true, found, nil, nil) }
             keep(picked)
             return true
@@ -99,6 +108,7 @@ final class NextDNSModel {
         keys += 1
         key = nil
         stopLoading()
+        log.clear()
         connectionChanged()
         withAnimation(Motion.spatial) { (hasKey, profiles, dashboard, loadedAt, problem) = (false, [], nil, nil, nil) }
         keep(nil)
@@ -107,9 +117,13 @@ final class NextDNSModel {
     func choose(profile new: String) {
         guard new != profile, NextDNS.Resolver(profile: new) != nil else { return }
         stopLoading()
+        log.drop()
         keep(new)
         // Numbers of another profile would be wrong here, also for a moment.
         withAnimation(Motion.spatial) { (dashboard, loadedAt, problem) = (nil, nil, nil) }
+        // What was found out is about the old one.
+        checks += 1
+        usage = .unknown
         Task { await load() }
     }
 
@@ -127,10 +141,11 @@ final class NextDNSModel {
         await load()
     }
 
-    /// For screens that appear or stay open: loads the numbers at most once a minute.
+    /// For screens that appear, and for an app that was away. What was on its way then was cut
+    /// off, and "can't be reached" would say something about the iPhone's sleep.
     func refresh() async {
-        guard !isLoading, Date.now.timeIntervalSince(lastLoad) > 60 else { return }
-        await load()
+        let age = loadedAt.map { Date.now.timeIntervalSince($0) } ?? .infinity
+        if isLoading || problem != nil || age > 60 { await load() }
     }
 
     /// Loads the numbers again.
@@ -138,7 +153,7 @@ final class NextDNSModel {
         guard let key else { return }
         stopLoading()
         let mine = loads
-        (isLoading, lastLoad) = (true, .now)
+        isLoading = true
         // Not in the task of the screen: that one ends with every change of the screen.
         let work = Task { await fetch(key, mine) }
         loading = work
@@ -149,21 +164,22 @@ final class NextDNSModel {
         loading?.cancel()
         loading = nil
         loads += 1
-        (isLoading, lastLoad) = (false, .distantPast)
+        isLoading = false
     }
 
     private func fetch(_ key: NextDNS.Key, _ mine: Int) async {
-        if profiles.isEmpty {
-            let result = await Self.findProfiles(key)
+        // Every time: they are made, named and deleted on the website.
+        async let list = Self.findProfiles(key)
+        if profile == nil {
+            let result = await list
             guard loads == mine else { return }
-            switch result {
-            case .success(let found):
-                profiles = found
-                if profile == nil { keep(found.first?.id) }
-            // The numbers may work without the names, but never without a key or a profile.
-            case .failure(let why) where why == .wrongKey || profile == nil: return finish(dashboard, why)
-            case .failure: break
+            // The numbers work without the names, but not without a profile.
+            guard case .success(let found) = result else {
+                if case .failure(let why) = result { finish(dashboard, why) }
+                return
             }
+            profiles = found
+            keep(found.first?.id)
         }
         guard let resolver = profile.flatMap(NextDNS.Resolver.init) else { return finish(nil, .noProfile) }
         let range = range
@@ -181,6 +197,9 @@ final class NextDNSModel {
             let (new, isNew, why) = NextDNS.Dashboard.made(from: answers, range: range, old: dashboard)
             finish(new, why, isNew: isNew)
         #endif
+        // The numbers don't wait for it.
+        guard case .success(let found) = await list, loads == mine, found != profiles else { return }
+        withAnimation(Motion.spatial) { profiles = found }
     }
 
     private func finish(_ new: NextDNS.Dashboard?, _ why: NextDNS.Problem?, isNew: Bool = false) {
@@ -211,6 +230,12 @@ final class NextDNSModel {
         #if targetEnvironment(simulator)
             let found = isPosedUnclear ? NextDNS.Usage.unclear : used() == nil ? .inactive : .active(way: "DOH")
         #else
+            // After a change iOS keeps asking the old server for a moment. Its answer would be a
+            // wrong no.
+            if let changed {
+                try? await Task.sleep(until: changed + .seconds(2), clock: .continuous)
+                guard checks == mine else { return }
+            }
             // The answer names the profile in a way that only the list explains.
             if let key, profiles.isEmpty, case .success(let list) = await Self.findProfiles(key), self.key == key, profiles.isEmpty { profiles = list }
             var found = await askUsage()
@@ -228,7 +253,13 @@ final class NextDNSModel {
         private func askUsage() async -> NextDNS.Usage {
             switch await NextDNSClient.ask(NextDNS.testURL, key: nil) {
             case .success(let answer):
-                let found = answer.status == 200 ? NextDNS.usage(answer.data, profile: used() ?? profile, known: profiles) : .unclear
+                // The profile whose numbers are on the screen. A typed one may be of somebody else.
+                var found = answer.status == 200 ? NextDNS.usage(answer.data, profile: profile ?? used(), known: profiles) : .unclear
+                if case .active = found, let used = used(), let profile, used.lowercased() != profile.lowercased(),
+                    profiles.first(where: { $0.id == profile })?.fingerprint == nil
+                { found = .otherProfile }
+                // Another app sends them there, and without the list nobody can tell to which one.
+                if case .active = found, used() == nil, profiles.first(where: { $0.id == profile })?.fingerprint == nil { return .unclear }
                 if found == .unclear {
                     let kind = answer.data.first == UInt8(ascii: "<") ? "a web page" : "\(answer.data.count) bytes"
                     note("NextDNS doesn't say if this iPhone uses it: HTTP \(answer.status), \(kind)")
@@ -244,6 +275,7 @@ final class NextDNSModel {
     /// The usage is only true for the connection it was asked in.
     func connectionChanged() {
         checks += 1
+        changed = .now
         usage = .unknown
     }
 
@@ -255,7 +287,7 @@ final class NextDNSModel {
             isPosedUnclear = isUnclear
             (key, hasKey, profiles) = (NextDNS.Key("made-up-for-pictures"), true, NextDNSDemo.profiles)
             (profile, range, usage) = (NextDNSDemo.profiles[0].id, .day, isUnclear ? .unclear : .active(way: "DOH"))
-            (dashboard, loadedAt, lastLoad) = (NextDNSDemo.dashboard(.day), .now, .now)
+            (dashboard, loadedAt) = (NextDNSDemo.dashboard(.day), .now)
         }
     #endif
 }

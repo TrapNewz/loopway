@@ -14,8 +14,8 @@ packages:
 
 settings:
   base:
-    MARKETING_VERSION: 0.2.1
-    CURRENT_PROJECT_VERSION: 6
+    MARKETING_VERSION: 0.3.0
+    CURRENT_PROJECT_VERSION: 7
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1"
     "ARCHS[sdk=iphonesimulator*]": arm64
@@ -54,18 +54,32 @@ targets:
         NSLocationWhenInUseUsageDescription: Loopway looks for the VPN servers nearest to you. Your location stays on this iPhone.
         # iOS then asks for the approximate location only, which is all that's needed
         NSLocationDefaultAccuracyReduced: true
-        # Shows Loopway in the share sheet for Mullvad's files
+        # Shows Loopway in the share sheet for these files. What is in them decides in the end. One
+        # for OpenVPN is told that it doesn't work yet, instead of finding nothing.
         CFBundleDocumentTypes:
           - CFBundleTypeName: WireGuard configuration
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.wireguard.config.quick, public.zip-archive]
+          - CFBundleTypeName: Configuration file
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.yaml]
+          - CFBundleTypeName: OpenVPN configuration
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [net.openvpn.formats.ovpn]
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.wireguard.config.quick
             UTTypeDescription: WireGuard configuration
             UTTypeConformsTo: [public.text]
             UTTypeTagSpecification:
               public.filename-extension: [conf]
+          - UTTypeIdentifier: net.openvpn.formats.ovpn
+            UTTypeDescription: OpenVPN configuration
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [ovpn]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.trapnewz.loopway

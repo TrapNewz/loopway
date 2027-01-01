@@ -19,7 +19,7 @@ struct PlaceLine: View {
                 pill(t("place.denied"), "arrow.up.right", id: "place.settings") { openURL.settings() }
             case .off:
                 line
-            case .searching, .near, .failed:
+            case .searching, .near, .found, .failed:
                 line
                 PlaceRefresh(paper: paper)
             }
@@ -86,25 +86,37 @@ struct LocationPage: View {
             StateCard(icon: icon, isGood: isNear, title: Sentences.whereabouts(model), text: text) { trailing }
                 .animation(Motion.color, value: model.whereabouts)
             action
+            // Not while iOS is still asking: nobody has chosen anything yet.
+            if model.isAllowedOnce, !model.isRefreshing {
+                Note(t("location.once") + (isNear ? " " + t("location.once.place") : ""))
+                Button(t("place.denied")) { openURL.settings() }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("location.once")
+            }
         }
         Note(t("location.vpn"))
     }
 
-    private var isNear: Bool { if case .near = model.whereabouts { true } else { false } }
+    private var isNear: Bool {
+        switch model.whereabouts {
+        case .near, .found: true
+        default: false
+        }
+    }
 
     private var icon: String {
         switch model.whereabouts {
         case .off, .denied: "location.slash.fill"
         case .unasked: "location"
-        case .searching, .near, .failed: "location.fill"
+        case .searching, .near, .found, .failed: "location.fill"
         }
     }
 
     private var text: String? {
         switch model.whereabouts {
-        case .near(_, let date): t("location.checked", Sentences.time(date))
+        case .near(_, let date), .found(let date): t("location.checked", Sentences.time(date))
         case .searching: t("location.searching")
-        case .unasked, .denied, .failed: t("location.zone")
+        case .unasked, .denied: t("location.zone")
+        // An older place may still count, so this doesn't say that the time zone decides.
+        case .failed: t("location.failed")
         // The title says it already.
         case .off: nil
         }
@@ -112,7 +124,7 @@ struct LocationPage: View {
 
     @ViewBuilder private var trailing: some View {
         switch model.whereabouts {
-        case .searching, .near, .failed: PlaceRefresh()
+        case .searching, .near, .found, .failed: PlaceRefresh()
         case .off, .unasked, .denied: EmptyView()
         }
     }
@@ -127,7 +139,7 @@ struct LocationPage: View {
             Button(t("place.denied")) { openURL.settings() }
                 .buttonStyle(MaterialButton(isWide: true))
                 .padding(.top, 9)
-        case .off, .searching, .near, .failed: EmptyView()
+        case .off, .searching, .near, .found, .failed: EmptyView()
         }
     }
 }
@@ -137,9 +149,12 @@ extension Sentences {
     static func whereabouts(_ model: AppModel) -> String {
         switch model.whereabouts {
         case .off: t("place.off")
-        case .unasked: t("place.unasked")
+        // iOS forgot "Allow Once", and the place from then doesn't count anymore.
+        case .unasked: t(model.isAllowedOnce ? "place.unknown" : "place.unasked")
         case .searching: t("place.searching")
         case .near(let city, _): t("place.near", Names.city(city))
+        // None of the servers says where it is, so there is no nearest.
+        case .found: t("place.found")
         case .denied: t("place.notAllowed")
         case .failed: t("place.failed")
         }

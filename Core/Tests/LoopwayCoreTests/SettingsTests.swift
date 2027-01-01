@@ -60,13 +60,27 @@ import Testing
         #expect(Line(port: 20_000, secret: Data(repeating: 7, count: 16)) == nil)
         #expect(!"\(line)".contains(line.secret.base64))
 
-        let payload = Payload(identity: identity, servers: [], settings: TunnelSettings(), choice: .smart, line: line)
+        let payload = Payload(identities: [identity], servers: [], settings: TunnelSettings(), choice: .smart, line: line)
         #expect(try JSONDecoder().decode(Payload.self, from: JSONEncoder().encode(payload)).line == line)
         // What an older version kept has none.
-        let old = Payload(identity: identity, servers: [], settings: TunnelSettings(), choice: .smart)
+        let old = Payload(identities: [identity], servers: [], settings: TunnelSettings(), choice: .smart)
         let text = String(decoding: try JSONEncoder().encode(old), as: UTF8.self)
         #expect(!text.contains("\"line\""))
         #expect(try JSONDecoder().decode(Payload.self, from: Data(text.utf8)).line == nil)
+    }
+
+    /// Written by 0.2.1, as the VPN part still has it after an update. iOS may start it with that before
+    /// the app was opened.
+    @Test func theCopyFromBeforeAnUpdate() throws {
+        let text = #"{"choice":{"city":{"_0":"ca-mtr"}},"facts":{"ca-mtr-wg-001":{"gigabits":10,"isActive":true}},"identity":{"addresses":["10.99.1.2/32"],"dns":["10.64.0.1"],"key":"\#(Made.key("p"))"},"latencies":{"ca-mtr":12},"line":{"port":50000,"secret":"\#(Made.key("l"))"},"position":{"date":800000000,"latitude":45.5,"longitude":-73.6,"zone":"America/Toronto"},"seed":18446744073709551615,"servers":[{"host":"192.0.2.1","id":"ca-mtr-wg-001","port":51820,"publicKey":"\#(Made.key("s"))"}],"settings":{"allowsLocalNetwork":true,"blocksWithoutVPN":true,"dns":{"ads":true,"custom":[],"malware":false,"overrides":true,"server":{"nextDNS":{"_0":{"profile":"abc123"}}},"trackers":false,"way":"tls"},"mode":"vpnOnly"}}"#
+        let old = try JSONDecoder().decode(Payload.self, from: Data(text.utf8))
+        #expect(old.usable.map(\.city) == ["ca-mtr"] && old.identity(for: old.servers[0])?.key.base64 == Made.key("p") && old.cutsOff && old.choice == .city("ca-mtr") && old.position != nil)
+        let plan = NetworkPlan(settings: old.settings, identity: old.identity(for: old.servers[0]))
+        #expect(plan.dns == NextDNS.Resolver.addresses.filter { !$0.contains(":") } && plan.dnsKind == .tls(host: "abc123.dns.nextdns.io") && plan.lookups == nil)
+        for server in [#"{"known":{"_0":"quad9"}}"#, #"{"typed":{"_0":{"addresses":["192.0.2.53"],"kind":{"plain":{}}}}}"#, #"{"typed":{"_0":{"addresses":["192.0.2.53"],"kind":{"https":{"_0":"https://dns.example/q"}}}}}"#, #"{"typed":{"_0":{"addresses":["192.0.2.53"],"kind":{"tls":{"host":"dns.example"}}}}}"#] {
+            let settings = try JSONDecoder().decode(TunnelSettings.self, from: Data(#"{"allowsLocalNetwork":true,"blocksWithoutVPN":false,"dns":{"ads":false,"custom":[],"malware":false,"overrides":true,"server":\#(server),"trackers":false,"way":"tls"},"mode":"vpnAndLoopback"}"#.utf8))
+            #expect(settings.mode == .vpnAndLoopback && settings.dns.chosen != nil && settings.dns.isOverriding, "\(server)")
+        }
     }
 
     @Test func whatMattersStaysInTheLog() {
@@ -143,7 +157,7 @@ import Testing
     @Test func keysCannotBePrinted() throws {
         let key = SecretKey(base64: Made.key("p"))!
         let payload = Payload(
-            identity: Identity(key: key, addresses: ["10.99.1.2/32"], dns: []), servers: [], settings: TunnelSettings(), choice: .smart)
+            identities: [Identity(key: key, addresses: ["10.99.1.2/32"], dns: [])], servers: [], settings: TunnelSettings(), choice: .smart)
         var dumped = ""
         dump(payload, to: &dumped)
         for text in ["\(key)", String(reflecting: key), "\(payload)", String(reflecting: payload), dumped, "\(Request.apply(payload))"] {
@@ -193,6 +207,11 @@ import Testing
         var pong = ping
         pong[0] = 0
         #expect(Echo.answer(pong, identifier: 0xABCD) == 7 && Echo.answer(pong, identifier: 1) == nil)
+        // IPv6 has other numbers, and the system does the sum.
+        var other = Echo.request(identifier: 0xABCD, sequence: 7, isIPv6: true)
+        #expect(other[0] == 128 && other[2] == 0 && other[3] == 0 && Echo.answer(other, identifier: 0xABCD, isIPv6: true) == nil)
+        other[0] = 129
+        #expect(Echo.answer(other, identifier: 0xABCD, isIPv6: true) == 7 && Echo.answer(pong, identifier: 0xABCD, isIPv6: true) == nil)
         let header: [UInt8] = [0x45] + [UInt8](repeating: 0, count: 19)
         #expect(Echo.answer(header + pong, identifier: 0xABCD) == 7)
         #expect(Echo.answer(header, identifier: 0) == nil && Echo.answer([], identifier: 0) == nil && Echo.answer([0x4F], identifier: 0) == nil)

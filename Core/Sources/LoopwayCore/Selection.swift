@@ -9,6 +9,8 @@ public enum Reason: Hashable, Sendable, Codable {
     case chosenServer
     /// Nothing answered the measurement, so the nearest by rough distance is tried.
     case nearest
+    /// Nothing answered, and nobody knows where it is either. It is only tried.
+    case untested
     /// The server before it, named here, didn't answer.
     case instead(of: String)
 }
@@ -28,6 +30,8 @@ public struct Selection: Sendable {
 
     /// More would take longer than it helps.
     public static let mostCities = 8
+    /// Of servers whose place nobody knows. Only measuring says which one is near, so it's more.
+    public static let mostUnknown = 24
 
     public var servers: [Server]
     public var facts: [String: ServerFacts]
@@ -59,14 +63,35 @@ public struct Selection: Sendable {
         case .city(let city): codes = Set(servers.lazy.filter { $0.city == city }.map(\.city))
         case .server(let id): codes = Set(servers.lazy.filter { $0.id == id }.map(\.city))
         }
-        let sorted = codes.map { ($0, distance($0)) }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map(\.0)
-        return Array(sorted.prefix(Self.mostCities))
+        // The ones that are or could be the nearest. A country without a city could be just over
+        // the border, so it's measured, but it doesn't come first for that.
+        let placed = codes.compactMap { city in
+            Places.distances(from: position, to: city).map { (city: city, likely: $0.likely, least: $0.least) }
+        }
+        let near = placed.sorted { ($0.least, $0.city) < ($1.least, $1.city) }.prefix(Self.mostCities)
+            .sorted { ($0.likely, $0.city) < ($1.likely, $1.city) }.map(\.city)
+        return near + spread(codes.filter { code in !placed.contains { $0.city == code } })
     }
 
-    private func distance(_ city: String) -> Double {
-        // One that isn't in the table yet comes last, not never.
-        guard let place = Places.place(city) else { return 30_000 }
-        return Places.distance(position, (place.latitude, place.longitude))
+    /// Places nobody knows, after all others and besides them. If there are too many, from as many
+    /// networks as possible: servers with addresses close to each other often stand together.
+    private func spread(_ codes: Set<String>) -> [String] {
+        guard !codes.isEmpty else { return [] }
+        var hosts: [String: String] = [:]
+        for server in servers where codes.contains(server.city) { hosts[server.city] = server.host }
+        var networks: [String: Int] = [:]
+        let turns = codes.sorted().map { city -> (turn: Int, city: String) in
+            let network = Self.network(of: hosts[city] ?? "")
+            defer { networks[network, default: 0] += 1 }
+            return (networks[network, default: 0], city)
+        }
+        return turns.sorted { $0 < $1 }.prefix(Self.mostUnknown).map(\.city)
+    }
+
+    /// The first half of an IPv4 address, the first two groups of an IPv6 one, or the whole name.
+    private static func network(of host: String) -> String {
+        guard let range = IPRange(host) else { return host }
+        return host.split(separator: range.isIPv6 ? ":" : ".").prefix(2).joined(separator: ".")
     }
 
     // MARK: Which servers
@@ -94,7 +119,7 @@ public struct Selection: Sendable {
     }
 
     /// Who answers a measurement for a city.
-    public func probe(for city: String) -> Server? { servers(in: city).first }
+    public func probe(for city: String) -> Server? { servers(in: city).first { !$0.isHere } }
 
     /// The servers to try, best first. `latencies` holds milliseconds for the cities that answered.
     public func queue(for choice: Choice, latencies: [String: Double], seed: UInt64 = 0) -> [Candidate] {
@@ -109,10 +134,12 @@ public struct Selection: Sendable {
             return servers(in: city, seed: seed).prefix(6).map { Candidate(server: $0, reason: .chosenCity) }
         case .smart, .country:
             let cities = cities(for: choice)
-            let measured = cities.filter { latencies[$0] != nil }.sorted { latencies[$0]! < latencies[$1]! }
+            let latencies = latencies.filter { $0.value.isTime }
+            let measured = cities.filter { latencies[$0] != nil }.sorted { (latencies[$0]!, $0) < (latencies[$1]!, $1) }
             guard let best = measured.first else {
-                return cities.flatMap { servers(in: $0, seed: seed).prefix(2) }
-                    .map { Candidate(server: $0, reason: .nearest) }
+                return cities.flatMap { city in
+                    servers(in: city, seed: seed).prefix(2).map { Candidate(server: $0, reason: Places.isKnown(city) ? .nearest : .untested) }
+                }
             }
             let reason = { (city: String) in
                 Reason.quickest(milliseconds: Self.shown(latencies[city]!), of: measured.count)
@@ -121,12 +148,17 @@ public struct Selection: Sendable {
             let rest = measured.dropFirst().flatMap { city in
                 servers(in: city, seed: seed).prefix(2).map { Candidate(server: $0, reason: .instead(of: first[0].server.id)) }
             }
-            return first + rest
+            // Some never answer a ping and work all the same. When all others were tried, they are
+            // what is left. One of each, or it would take too long to come back to the first.
+            let silent = cities.filter { latencies[$0] == nil }.compactMap { city in
+                servers(in: city, seed: seed).first.map { Candidate(server: $0, reason: .instead(of: first[0].server.id)) }
+            }
+            return first + rest + silent
         }
     }
 
     /// Less than a millisecond is still one.
-    public static func shown(_ milliseconds: Double) -> Int { max(1, Int(milliseconds.rounded())) }
+    public static func shown(_ milliseconds: Double) -> Int { milliseconds.isTime ? max(1, Int(min(milliseconds, 99_999).rounded())) : 1 }
 
     /// Why this one, for the live log. Never where the phone is.
     public func note(for candidate: Candidate) -> String {
@@ -136,10 +168,16 @@ public struct Selection: Sendable {
         case .chosenCity: "you picked this city"
         case .chosenServer: "you picked this server"
         case .nearest: "nearest, nothing measured, \(source)"
+        case .untested: "nothing measured, and its place isn't known"
         case .instead(let id): "\(id) didn't answer"
         }
         return "Trying \(candidate.server.id): \(why)"
     }
+}
+
+extension Double {
+    /// Whether it can be a time that was measured. Anything else would win or lose every comparison.
+    var isTime: Bool { isFinite && self >= 0 }
 }
 
 /// When the user asks for the best server right now. One fresh look is enough then, but a
@@ -150,8 +188,8 @@ public enum RefreshRule {
     /// The city to go to, or nothing if the one in use is as good. Without a number for both
     /// there is nothing to compare.
     public static func city(current: String, latencies: [String: Double]) -> String? {
-        guard let own = latencies[current],
-            let best = latencies.min(by: { ($0.value, $0.key) < ($1.value, $1.key) }), own - best.value >= leastGain
+        guard let own = latencies[current], own.isTime,
+            let best = latencies.filter({ $0.value.isTime }).min(by: { ($0.value, $0.key) < ($1.value, $1.key) }), own - best.value >= leastGain
         else { return nil }
         return best.key
     }
@@ -193,6 +231,19 @@ public struct SwitchRule: Sendable, Equatable {
     public static let earlyRounds = 2
     public static let earlyPause: TimeInterval = 10
 
+    /// Seconds in which a city whose server didn't connect isn't gone back to. A server can answer
+    /// pings for years after the subscription ended. Each time it fails again, it is twice as long.
+    public static let distrust: TimeInterval = 3600
+    public static let longestDistrust: TimeInterval = 8 * 3600
+    /// If it didn't answer pings either, a number for it means that something has changed.
+    public static let silentDistrust: TimeInterval = 600
+
+    private struct Failure: Equatable, Sendable {
+        var last: Date
+        var count: Int
+        var isSilent: Bool
+    }
+    private var failures: [String: Failure] = [:]
     private var challenger: String?
     private var streak = 0
     private var last: Date?
@@ -221,7 +272,23 @@ public struct SwitchRule: Sendable, Equatable {
         (challenger, streak, last, began) = (nil, 0, now, nil)
     }
 
-    private func isEarly(at now: Date) -> Bool {
+    /// The server of this city didn't answer, and another city is next. `isSilent`: nobody there
+    /// answered a ping either.
+    public mutating func failed(_ city: String, isSilent: Bool = false, at now: Date) {
+        switched(at: now)
+        failures[city] = Failure(last: now, count: (failures[city]?.count ?? 0) + 1, isSilent: isSilent)
+    }
+
+    /// Whether a good number for this city says that it would connect.
+    public func trusts(_ city: String, at now: Date) -> Bool {
+        guard let failure = failures[city] else { return true }
+        let pause = min(Self.longestDistrust, (failure.isSilent ? Self.silentDistrust : Self.distrust) * pow(2, Double(failure.count - 1)))
+        // `abs`, because a clock can be put back.
+        return abs(now.timeIntervalSince(failure.last)) >= pause
+    }
+
+    /// Whether the user connected or chose just now, and nothing has switched since.
+    public func isEarly(at now: Date) -> Bool {
         guard let began else { return false }
         return now >= began && now.timeIntervalSince(began) < Self.early
     }
@@ -236,8 +303,8 @@ public struct SwitchRule: Sendable, Equatable {
         lastRound = now
         // Without a number for the own city there is nothing to compare. If the server is
         // down, `HealthRule` notices.
-        guard let own = latencies[current],
-            let best = latencies.filter({ $0.key != current }).min(by: { ($0.value, $0.key) < ($1.value, $1.key) }),
+        guard let own = latencies[current], own.isTime,
+            let best = latencies.filter({ $0.key != current && $0.value.isTime && trusts($0.key, at: now) }).min(by: { ($0.value, $0.key) < ($1.value, $1.key) }),
             own - best.value >= max(gain, own * part),
             !isBusy || own - best.value >= Self.gainWhileBusy
         else {
@@ -247,7 +314,7 @@ public struct SwitchRule: Sendable, Equatable {
         streak = challenger == best.key ? streak + 1 : 1
         challenger = best.key
         guard streak >= (isEarly ? Self.earlyRounds : Self.rounds) else { return nil }
-        if let last, now.timeIntervalSince(last) < Self.rest { return nil }
+        if let last, now >= last, now.timeIntervalSince(last) < Self.rest { return nil }
         return best.key
     }
 }
@@ -279,6 +346,16 @@ public struct HealthRule: Sendable, Equatable {
     /// Since when real data has been without an answer.
     private var asked: Date?
     private var lastCheck: Date?
+    /// The last handshake, and how many in a row came early with nothing else after the one before.
+    private var shaken: Int64 = 0
+    private var early = 0
+    /// What an answer to a handshake counts, and a handshake that the server began.
+    private static let handshakeSizes: Set<Int64> = [92, 148]
+    /// Without a need for it, WireGuard makes new keys after 120 seconds. Sooner only if data had no
+    /// answer for 15 seconds.
+    private static let earliestKeys: Int64 = 100
+    /// So many of those mean that handshakes get through and data doesn't.
+    private static let mostEarly = 2
     /// A longer time without a check means that the phone was asleep.
     static let longestPause: TimeInterval = 20
 
@@ -289,12 +366,12 @@ public struct HealthRule: Sendable, Equatable {
         defer { lastCheck = now }
         if let lastCheck, abs(now.timeIntervalSince(lastCheck)) > Self.longestPause {
             // Nothing was sent or heard meanwhile, and the keys got old. That's no one's fault.
-            since = now
+            (since, early) = (now, 0)
             (asked, self.received, sentBefore) = (nil, received, sent)
         }
         guard isOnline else {
             // Without a network nobody can answer. Start counting when it is back.
-            since = now
+            (since, early) = (now, 0)
             (asked, self.received, sentBefore) = (nil, received, sent)
             return hasAnswered ? .healthy : .waiting
         }
@@ -305,10 +382,14 @@ public struct HealthRule: Sendable, Equatable {
         }
         // Less than before: the backend was started again and counts from zero.
         if received != self.received || sent < sentBefore {
+            let isOnlyHandshake = handshake > shaken && shaken > 0 && Self.handshakeSizes.contains(received - self.received)
+            early = isOnlyHandshake && handshake - shaken < Self.earliestKeys ? early + 1 : 0
             (asked, self.received, sentBefore) = (nil, received, sent)
         } else if sent - sentBefore > Self.realData, asked == nil {
             asked = now
         }
+        shaken = max(shaken, handshake)
+        if early >= Self.mostEarly { return .dead }
         if let asked, now.timeIntervalSince(asked) >= Self.silence { return .dead }
         // After being offline, the time counts from when the network came back.
         let renewed = max(since, Date(timeIntervalSince1970: TimeInterval(handshake)))

@@ -51,7 +51,7 @@
             guard let payload else { return }
             work?.cancel()
             guard payload.settings.mode.hasVPN else {
-                status = Status(phase: .connected, mode: .loopbackOnly, since: since, turned: 214)
+                status = Status(phase: .connected, mode: payload.settings.mode, since: since, turned: payload.settings.mode.hasLoopback ? 214 : 0)
                 changed()
                 return
             }
@@ -124,7 +124,7 @@
             case .apply(let new):
                 let old = payload
                 payload = new
-                if old?.choice != new.choice || old?.settings.mode.hasVPN != new.settings.mode.hasVPN {
+                if old?.choice != new.choice || old?.settings.mode.way != new.settings.mode.way {
                     connect(since: .now)
                 } else {
                     status?.mode = new.settings.mode
@@ -148,6 +148,7 @@
         func remove() async throws {
             await stop()
             isInstalled = false
+            changed()
         }
     }
 
@@ -168,12 +169,45 @@
             let servers = cities.enumerated().flatMap { place, city in
                 (1...(3 + place % 4)).map { number in
                     let id = "\(city)-wg-\(String(format: "%03d", number))"
-                    return Server(id: id, publicKey: key(id), host: "192.0.2.\(place * 6 + number)", port: 51820)
+                    return Server(id: id, publicKey: key(id), host: "192.0.2.\(place * 6 + number)", port: 51820, file: "servers.zip")
                 }
             }
             return Import(
-                identity: Identity(key: SecretKey(base64: key("demo"))!, addresses: ["10.99.1.2/32"], dns: ["10.64.0.1"]), servers: servers)
+                identities: [Identity(key: SecretKey(base64: key("demo"))!, addresses: ["10.99.1.2/32"], dns: ["10.64.0.1"])], servers: servers)
         }()
+
+        /// From a file with other names: some with a city, some with a country, most with neither.
+        static let configuration = unplaced(12, left: [
+            Import.Left(.servers("vmess"), count: 3), Import.Left(.servers("trojan"), count: 1), Import.Left(.rules, count: 312),
+            Import.Left(.groups, count: 6),
+        ])
+
+        private static func unplaced(_ count: Int, left: [Import.Left] = []) -> Import {
+            let known = [("ca-tor", "Toronto 01"), ("ca-xxx", "Canada 01"), ("ca-xxx", "Canada 02"), ("de-xxx", "Germany 01")]
+            let all = known + (1...count).map { ("zz", "Relay \(String(format: "%02d", $0))") }
+            let servers = all.enumerated().map { number, one in
+                let id = one.1.lowercased().replacing(" ", with: "-")
+                return Server(
+                    id: id, publicKey: key(id), host: "198.51.100.\(number % 250 + 1)", port: 51820, identity: 0, place: one.0, name: one.1, file: "home.yaml")
+            }
+            return Import(identities: [Identity(key: SecretKey(base64: key("configuration"))!, addresses: ["10.98.1.2/32"], dns: [])], servers: servers, left: left)
+        }
+
+        /// `-servers mixed` has both files, `configuration` only that one, `many` hundreds of servers without a place, `old` what
+        /// was imported before files had names, `files` a file for each server, `none` nothing.
+        static func servers(_ name: String?) -> Import? {
+            switch name {
+            case "none": return nil
+            case "configuration": return configuration
+            case "mixed": return configuration.added(to: made)
+            case "many": return unplaced(600).added(to: made)
+            case "old", "files":
+                var all = made
+                for place in all.servers.indices { all.servers[place].file = name == "old" ? nil : "\(all.servers[place].id).conf" }
+                return all
+            default: return made
+            }
+        }
 
         static let facts = Dictionary(
             uniqueKeysWithValues: made.servers.map { ($0.id, ServerFacts(isActive: $0.number != "003", gigabits: $0.number == "002" ? 20 : 10)) })

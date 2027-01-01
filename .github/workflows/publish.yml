@@ -1,5 +1,5 @@
-# Puts the tested IPA into a public release, and then into feather.json, the list Feather looks
-# at. Only starts when someone presses "Run workflow".
+# Puts the tested IPA into a public release and, in the same run, into feather.json, the list
+# Feather looks at. Then loads both as Feather would. Only starts when someone presses "Run workflow".
 name: Publish
 
 on:
@@ -17,7 +17,7 @@ jobs:
     name: Publish
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write # the release and feather.json
       actions: read # the IPA of the build

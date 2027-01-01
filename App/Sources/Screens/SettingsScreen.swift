@@ -78,17 +78,18 @@ private struct SettingsHeader: View {
         let settings = model.settings
         switch page {
         case .mode: return t("mode.\(settings.mode.rawValue)")
-        case .location: return Sentences.whereabouts(model)
+        // Without a VPN there is no server to look for.
+        case .location: return settings.mode.hasVPN ? Sentences.whereabouts(model) : t("protection.without")
         case .dns: return dns
         case .nextdns:
             guard model.nextDNS.hasKey else { return t("nextdns.none") }
             let profile = model.nextDNS.profiles.first { $0.id == model.nextDNS.profile }
             return profile?.name ?? t("nextdns.connected")
         case .auto:
-            let on = [(model.auto.onWiFi, "wifi"), (model.auto.onMobileData, "mobile")].filter(\.0).map { t("auto.\($0.1)") }
-            return on.isEmpty ? t("off") : on.formatted(.list(type: .and).locale(Words.locale))
-        case .protection: return t(settings.blocksWithoutVPN ? "protection.on" : "protection.off")
-        case .look: return "\(t("color.\(model.look.color.rawValue)")), \(t("look.\(model.look.mode.rawValue)").lowercased(with: Words.locale))"
+            if model.auto.onWiFi, model.auto.onMobileData { return t("auto.both") }
+            return t(model.auto.onWiFi ? "auto.wifi" : model.auto.onMobileData ? "auto.mobile" : "off")
+        case .protection: return t(!settings.mode.hasVPN ? "protection.without" : settings.blocksWithoutVPN ? "protection.on" : "protection.off")
+        case .look: return "\(t("color.\(model.look.color.rawValue)")), \(t("look.\(model.look.mode.rawValue).inside"))"
         case .files:
             let count = model.imported?.servers.count ?? 0
             return count == 0 ? t("files.none") : count == 1 ? t("servers.one") : t("servers.count", count)
@@ -99,9 +100,11 @@ private struct SettingsHeader: View {
 
     private var dns: String {
         let choice = model.settings.dns
-        guard model.settings.mode.hasVPN else { return t("dns.loopback") }
-        guard !choice.isOverriding else { return Sentences.dns(model) }
-        let on = [(choice.ads, "ads"), (choice.trackers, "trackers"), (choice.malware, "malware")].filter(\.0).map { t("blocking.\($0.1)") }
+        guard model.settings.mode.way != .loopback else { return t("dns.loopback") }
+        guard model.settings.mode.hasVPN, !choice.isOverriding else { return Sentences.dns(model) }
+        // A file of a provider without filters leaves the choice alone, but it does nothing there.
+        let hasFilters = model.imported?.identities.contains(where: \.hasFilters) ?? true
+        let on = !hasFilters ? [] : [(choice.ads, "ads"), (choice.trackers, "trackers"), (choice.malware, "malware")].filter(\.0).map { t("blocking.\($0.1)") }
         return on.isEmpty ? Sentences.dns(model) : on.formatted(.list(type: .and).locale(Words.locale))
     }
 }
@@ -109,9 +112,10 @@ private struct SettingsHeader: View {
 struct SettingsPageView: View {
     var page: SettingsPage
     var stage: Stage
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        ExpandedPage(stage: stage) {
+        ExpandedPage(stage: stage, news: page == .files ? model.told : 0) {
             SettingsHeader(page: page)
         } content: {
             VStack(alignment: .leading, spacing: 3) {
@@ -139,11 +143,22 @@ private struct ModePage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ForEach(Mode.allCases.indexed, id: \.element) { place, mode in
-            ChoiceCard(title: t("mode.\(mode.rawValue)"), text: t("mode.\(mode.rawValue).text"), isOn: model.settings.mode == mode, place: place, count: 3) {
-                model.change { $0.mode = mode }
+        let mode = model.settings.mode
+        ForEach(Mode.Way.allCases.indexed, id: \.element) { place, way in
+            ChoiceCard(title: t("way.\(way.rawValue)"), text: t("way.\(way.rawValue).text"), isOn: mode.way == way, place: place, count: Mode.Way.allCases.count) {
+                model.change { $0.mode = Mode(way, hasLoopback: mode.hasLoopback) }
             }
+            .accessibilityIdentifier("way.\(way.rawValue)")
         }
+        SwitchRow(
+            title: t("home.switch"), text: t("way.switch.text"),
+            isOn: Binding { mode.hasLoopback } set: { isOn in model.change { $0.mode = Mode(mode.way, hasLoopback: isOn) } }
+        )
+        .accessibilityIdentifier("way.switch")
+        .padding(.top, 9)
+        // On its own it can't be off.
+        .disabled(mode.way == .loopback)
+        .opacity(mode.way == .loopback ? 0.45 : 1)
         Note(t("mode.note"))
     }
 }
@@ -199,6 +214,7 @@ private struct ProtectionPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if !model.settings.mode.hasVPN { Note(t("protection.vpn")) }
         SwitchRow(title: t("protection.block"), text: t("protection.block.text"), isOn: Binding { model.settings.blocksWithoutVPN } set: { isOn in model.change { $0.blocksWithoutVPN = isOn } })
         Note(t("protection.block.note"))
         SwitchRow(title: t("protection.local"), text: t("protection.local.text"), isOn: Binding { model.settings.allowsLocalNetwork } set: { isOn in model.change { $0.allowsLocalNetwork = isOn } })
@@ -253,25 +269,6 @@ private struct LookPage: View {
         .buttonStyle(Soft(scale: 0.94))
         .sensoryFeedback(.selection, trigger: isOn)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-private struct FilesPage: View {
-    var stage: Stage
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ImportButton(words: t(model.imported == nil ? "import.choose" : "import.more"))
-        Note(t("files.note"))
-        HowTo()
-        Heading(words: t("files.delete"))
-        Note(t("files.delete.note"))
-        AskedTwice(words: t("files.delete"), question: t("files.delete.sure"), yes: t("files.delete.yes")) {
-            Task {
-                await model.deleteAll()
-                if model.trouble == nil { stage.close() }
-            }
-        }
     }
 }
 

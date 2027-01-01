@@ -43,27 +43,41 @@ func t(_ key: String, _ values: any CVarArg...) -> String {
 
 /// Names of places, in the language of the app.
 enum Names {
-    static func city(_ code: String) -> String { Places.name(code, french: Words.isFrench) }
+    /// Of `ca-xxx` only the country is known, so that is its name.
+    static func city(_ code: String) -> String {
+        if isUnplaced(code) { return t("servers.unplaced") }
+        return hasCity(code) ? Places.name(code, french: Words.isFrench) : country(String(code.prefix(2)))
+    }
+
+    private static func hasCity(_ code: String) -> Bool { !code.hasSuffix("-\(Server.unknownCity)") }
+    private static func isUnplaced(_ code: String) -> Bool { code.hasPrefix(Server.unknownPlace) }
+
+    /// What people call a server: its name in the file, or `us-lax-wg-002`.
+    static func server(_ server: Server) -> String { server.name ?? server.id }
+
+    /// For the large line on Home: its city, its country, or its own name if nobody knows more.
+    static func place(_ server: Server) -> String { isUnplaced(server.city) ? self.server(server) : city(server.city) }
+
+    /// Below the name of a server, where its own city has to be said.
+    static func whole(_ city: String) -> String {
+        guard !isUnplaced(city), hasCity(city) else { return self.city(city) }
+        let (name, about) = (self.city(city), about(city))
+        // Singapore is both.
+        return name == about ? name : "\(name), \(about)"
+    }
 
     static func country(_ code: String) -> String {
+        if isUnplaced(code) { return t("servers.unplaced") }
         let region = code == "uk" ? "GB" : code.uppercased()
         return Words.locale.localizedString(forRegionCode: region) ?? region
     }
 
     /// The state in full. "CA" could be California or Canada.
-    static func region(_ city: String) -> String? {
-        guard let short = Places.place(city)?.region, let names = states[short] else { return nil }
-        return Words.isFrench ? names.1 : names.0
-    }
+    static func region(_ city: String) -> String? { Places.region(city, french: Words.isFrench) }
 
     /// Where a city is: its state in the USA, its country elsewhere.
-    static func about(_ city: String) -> String { region(city) ?? country(String(city.prefix(2))) }
-
-    private static let states = [
-        "AZ": ("Arizona", "Arizona"), "CA": ("California", "Californie"), "CO": ("Colorado", "Colorado"), "FL": ("Florida", "Floride"),
-        "GA": ("Georgia", "Géorgie"), "IL": ("Illinois", "Illinois"), "MA": ("Massachusetts", "Massachusetts"), "MI": ("Michigan", "Michigan"),
-        "MO": ("Missouri", "Missouri"), "NC": ("North Carolina", "Caroline du Nord"), "NJ": ("New Jersey", "New Jersey"),
-        "NY": ("New York", "New York"), "OK": ("Oklahoma", "Oklahoma"), "OR": ("Oregon", "Oregon"), "TX": ("Texas", "Texas"),
-        "UT": ("Utah", "Utah"), "VA": ("Virginia", "Virginie"), "WA": ("Washington", "Washington"),
-    ]
+    static func about(_ city: String) -> String {
+        guard isUnplaced(city) || hasCity(city) else { return t("servers.cityless") }
+        return region(city) ?? country(String(city.prefix(2)))
+    }
 }

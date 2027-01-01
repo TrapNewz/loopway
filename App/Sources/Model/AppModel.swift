@@ -18,8 +18,11 @@ final class AppModel {
     private(set) var imported: Import?
     private(set) var facts: [String: ServerFacts] = [:]
     private var factsDate: Date?
-    /// The same servers, sorted into cities once instead of at every look.
+    /// The same servers, sorted into cities once instead of at every look. Without `unplaced`.
     private(set) var cities: [City] = []
+    /// Servers whose place nobody knows, by name. There can be hundreds.
+    private(set) var unplaced: [City] = []
+    private var byID: [String: Server] = [:]
 
     private(set) var phase = Phase.off { didSet { if phase != oldValue { checkNames() } } }
     private(set) var status: Status?
@@ -32,10 +35,15 @@ final class AppModel {
     private(set) var log: [LogLine] = []
 
     var trouble: Trouble?
-    /// The result of an import, good or bad.
+    /// The result of an import, good or bad. This one goes away by itself.
     var notice: Notice?
-    /// Counts up when something was imported, so that the start can go on.
-    private(set) var imports = 0
+    /// The same, for the page with the files. It stays until that page was closed.
+    var result: Notice?
+    /// Counts up with every result. The same file can fail twice for the same reason.
+    private(set) var told = 0
+    /// How many imports run: a file may be shared from another app while one is read.
+    private var reading = 0
+    var isReading: Bool { reading > 0 }
 
     var hasStarted: Bool { didSet { shelf.save(hasStarted, "started") } }
     private(set) var choice: Choice
@@ -49,10 +57,13 @@ final class AppModel {
         var id: String
         var country: String
         var servers: [Server]
+
+        var isUnplaced: Bool { country == Server.unknownPlace }
     }
 
     enum Notice: Equatable {
-        case imported(servers: Int, skipped: Int)
+        /// `other` is what the file was, if another kind was asked for.
+        case imported(servers: Int, left: [Import.Left], other: Import.Kind?, loopback: Bool = false)
         case failed(Import.Problem)
         case unreadable
     }
@@ -75,10 +86,13 @@ final class AppModel {
             locator = Locator()
         #endif
         usesLocation = shelf.load("location", true)
+        showsNextDNSTab = shelf.load("nextdns.tab", true)
         hasAskedPlace = shelf.load("asked", false)
         owes = shelf.load("owes", false)
+        tookInternet = shelf.load("internet", Bool?.none)
         shelf.save(seed, "seed")
         if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
+        if dropLostChoice() { pass() }
         if usesLocation { position = PlaceFile.load() } else { try? PlaceFile.delete() }
         tellPlace()
         nextDNS.note = { [weak self] in self?.tunnel.note($0, isError: false) }
@@ -87,7 +101,7 @@ final class AppModel {
             return resolver.profile
         }
         dns.tunnelWorks = { [weak self] in
-            guard let self, case .works = await VPNCheck.run(settings, imported?.identity) else { return false }
+            guard let self, case .works = await VPNCheck.run(settings, identityInUse, among: imported?.identities ?? []) else { return false }
             return true
         }
         tunnel.changed = { [weak self] in self?.tunnelChanged() }
@@ -102,9 +116,13 @@ final class AppModel {
     func live() async {
         await tunnel.load()
         checkPlace()
-        // Not `phase`: right after the start of the app that is "off", even if the VPN runs.
-        if tunnel.state == .off { await measure() }
-        await refreshFacts()
+        // Beside the rest: both can take many seconds, and someone may connect meanwhile.
+        let quiet = Task {
+            // Not `phase`: right after the start of the app that is "off", even if the VPN runs.
+            if tunnel.state == .off { await measure() }
+            await refreshFacts()
+        }
+        defer { quiet.cancel() }
         while !Task.isCancelled {
             await look(atLog: false)
             try? await Task.sleep(for: .seconds(1))
@@ -125,8 +143,9 @@ final class AppModel {
     private var wantedAt = Date.distantPast
     private var isExpected: Bool { wasWanted && !hasBegun && Date.now.timeIntervalSince(wantedAt) < 5 }
     /// While the app starts or removes the VPN, iOS may still say "off" or report an end that
-    /// was wanted.
-    private var isBusy = false
+    /// was wanted. A number, because one of these can begin before another has ended.
+    private var busy = 0
+    private var isBusy: Bool { busy > 0 }
 
     /// Asks the tunnel how it is. iOS only knows whether the extension runs, which is not the
     /// same as being connected.
@@ -146,7 +165,13 @@ final class AppModel {
             await tryVPN()
             // That took a while.
             state = tunnel.state
-        } else { (loopback, hasTried, vpn, vpnReason, vpnTried) = (nil, false, nil, "", .distantPast) }
+        } else { (loopback, loopbackReason, loopbackTried, vpn, vpnReason, vpnTried) = (nil, "", .distantPast, nil, "", .distantPast) }
+        // The VPN was chosen, but there is no file, and iOS started what was chosen before. "Connected"
+        // would say that this is the VPN.
+        if let answer, !answer.mode.hasVPN, !canConnect, !isBusy {
+            wasWanted = false
+            return await tunnel.stop()
+        }
         let new: Phase
         switch state {
         case .off, .stopping: new = phase == .connecting && (isBusy || isExpected) ? .connecting : .off
@@ -156,9 +181,9 @@ final class AppModel {
             case .connected: new = .connected
             case .offline: new = .waiting
             // Without an answer the loopback alone can still be judged: it was just tried.
-            case nil where !settings.mode.hasVPN && loopback != nil: new = .connected
-            // And so can the VPN.
-            case nil where settings.mode.hasVPN && vpn != nil: new = .connected
+            case nil where settings.mode.way == .loopback && loopback != nil: new = .connected
+            // And so can the VPN, and our own DNS.
+            case nil where settings.mode.way != .loopback && vpn != nil: new = .connected
             default: new = .connecting
             }
         }
@@ -170,7 +195,10 @@ final class AppModel {
             if isElsewhere { checkNames() }
         }
         // Something changed that the VPN part hasn't heard of, maybe because iOS started it alone.
-        if answer != nil, owes, deliveries == 0, !isBusy { deliver(isAgain: true) }
+        // Without the servers there is nothing to tell: it has to go on with its own.
+        if answer != nil, owes, deliveries == 0, !isBusy, canConnect {
+            if isStartedWrong { startAgain() } else { deliver(isAgain: true) }
+        }
         // It runs, but says nothing. Turning forever would only hide that.
         if state == .on, answer == nil, new != .connected { silentSince = silentSince ?? .now } else { silentSince = nil }
         if let since = silentSince, Date.now.timeIntervalSince(since) > 15, trouble == nil {
@@ -214,18 +242,21 @@ final class AppModel {
 
     /// Milliseconds, if the app reached itself through the loopback.
     private var loopback: Int?
-    private var hasTried = false
+    private var loopbackReason = ""
+    private var loopbackTried = Date.distantPast
 
-    /// Once for each connection, when the VPN part says nothing.
+    /// When the VPN part says nothing: until it works, because the first try may be too early.
     private func tryLoopback() async {
-        guard !hasTried, settings.mode.hasLoopback else { return }
-        hasTried = true
+        guard loopback == nil, settings.mode.hasLoopback, Date.now.timeIntervalSince(loopbackTried) > 3 else { return }
         switch await LoopbackCheck.run() {
         case .works(let milliseconds):
             loopback = milliseconds
             tunnel.note("Tried the loopback myself: it works, \(milliseconds) ms", isError: false)
-        case .failed(let why): tunnel.note("Tried the loopback myself: \(why)", isError: true)
+        case .failed(let why):
+            if why != loopbackReason { tunnel.note("Tried the loopback myself: \(why)", isError: true) }
+            loopbackReason = why
         }
+        loopbackTried = .now
     }
 
     private var hasToldNobody = false
@@ -235,13 +266,13 @@ final class AppModel {
 
     /// Again and again while the VPN part says nothing: it may connect later, or stop.
     private func tryVPN() async {
-        guard settings.mode.hasVPN, Date.now.timeIntervalSince(vpnTried) > (vpn == nil ? 3 : 15) else { return }
+        guard settings.mode.way != .loopback, Date.now.timeIntervalSince(vpnTried) > (vpn == nil ? 3 : 15) else { return }
         let old = (vpn == nil, vpnReason)
-        switch await VPNCheck.run(settings, imported?.identity) {
+        switch await VPNCheck.run(settings, identityInUse, among: imported?.identities ?? []) {
         case .works(let milliseconds): (vpn, vpnReason) = (milliseconds, "it works, \(milliseconds) ms")
         case .failed(let why): (vpn, vpnReason) = (nil, why)
         }
-        if vpn == nil ? old.1 != vpnReason : old.0 { tunnel.note("Tried the VPN myself: \(vpnReason)", isError: vpn == nil) }
+        if vpn == nil ? old.1 != vpnReason : old.0 { tunnel.note("Tried the \(settings.mode.hasVPN ? "VPN" : "tunnel") myself: \(vpnReason)", isError: vpn == nil) }
         vpnTried = .now
     }
 
@@ -256,28 +287,38 @@ final class AppModel {
 
     // MARK: Connecting
 
+    /// The one that belongs to the server the VPN part named last.
+    private var identityInUse: Identity? {
+        let named = status?.server.flatMap { server($0) }
+        return named.flatMap { imported?.identity(of: $0) } ?? imported?.identities.first
+    }
+
     var canConnect: Bool { imported != nil || !settings.mode.hasVPN }
 
     private var payload: Payload {
         // Numbers from another place would choose the wrong city.
         let fresh = Date.now.timeIntervalSince(measured) < 120 ? latencies : [:]
         return Payload(
-            identity: imported?.identity, servers: imported?.servers ?? [], facts: facts, settings: settings, choice: choice,
+            identities: imported?.identities ?? [], servers: imported?.servers ?? [], facts: facts, settings: settings, choice: choice,
             latencies: fresh, seed: seed, position: usesLocation ? position : nil)
     }
 
     func toggle() {
         Task {
             if phase == .off { return await connect() }
+            // Also if it is only off for a moment, to start again.
+            restarts += 1
             wasWanted = false
             await tunnel.stop()
         }
     }
 
+    private var isStarting = false
+
     func connect() async {
-        guard canConnect else { return }
-        isBusy = true
-        defer { isBusy = false }
+        guard canConnect, !isDeleting, !isStarting else { return }
+        (isStarting, busy) = (true, busy + 1)
+        defer { (isStarting, busy) = (false, busy - 1) }
         (wasWanted, hasBegun, wantedAt) = (true, false, .now)
         withAnimation(Motion.slow) { phase = .connecting }
         // iOS asks about the VPN the first time. Its two questions shouldn't lie on each other.
@@ -286,29 +327,38 @@ final class AppModel {
         // Someone may have tapped again meanwhile.
         guard wasWanted else { return withAnimation(Motion.slow) { phase = .off } }
         wantedAt = .now
-        let mine = changes
+        let (mine, payload) = (changes, payload)
         do { try await tunnel.start(payload, auto) } catch {
             wasWanted = false
             withAnimation(Motion.slow) { phase = .off }
             trouble = error as? Trouble ?? .other(error.localizedDescription)
             return
         }
+        // Turned off while iOS was still saving: then there was nothing to stop yet.
+        guard wasWanted else { return await tunnel.stop() }
         wantedAt = .now
+        tookInternet = payload.takesInternet
         if mine == changes { owes = false }
         if asksLater { Task { await waitForPlace() } }
     }
 
-    /// The question iOS asks once.
+    private var isAsking = false
+
+    /// The question iOS asks once. A second tap would add a second VPN.
     func allow() async {
+        guard !isAsking, !isDeleting else { return }
+        isAsking = true
+        defer { isAsking = false }
         do { try await tunnel.install(settings, auto) } catch {
             trouble = error as? Trouble ?? .other(error.localizedDescription)
         }
     }
 
     func choose(_ new: Choice) {
+        let old = payload.cutsOff
         withAnimation(Motion.spatial) { choice = new }
         shelf.save(new.text, "choice")
-        pass()
+        pass(cutOff: old)
     }
 
     func change(_ work: (inout TunnelSettings) -> Void) {
@@ -316,7 +366,12 @@ final class AppModel {
         withAnimation(Motion.spatial) { work(&settings) }
         guard settings != old else { return }
         shelf.save(settings, "settings")
-        if settings.dns != old.dns {
+        // Nobody looked while there was no VPN.
+        if settings.mode.hasVPN, !old.mode.hasVPN {
+            checkPlace()
+            Task { await refreshFacts() }
+        }
+        if settings.dns != old.dns || settings.mode.way != old.mode.way {
             #if targetEnvironment(simulator)
                 isNamesPosed = false
             #endif
@@ -324,7 +379,7 @@ final class AppModel {
         }
         // These belong to the VPN as iOS keeps it, not to the running tunnel.
         let isDeeper = old.blocksWithoutVPN != settings.blocksWithoutVPN || old.allowsLocalNetwork != settings.allowsLocalNetwork || old.mode.hasVPN != settings.mode.hasVPN
-        if isDeeper, isInstalled { Task { await restart() } } else { pass() }
+        if isDeeper, isInstalled { startAgain() } else { pass() }
     }
 
     // MARK: DNS
@@ -332,21 +387,28 @@ final class AppModel {
     /// The switch "override": off means that the DNS of the VPN file answers. The choice is kept.
     func overrideDNS(_ isOn: Bool) { change { $0.dns.overrides = isOn } }
 
-    /// Picks a server and turns the override on.
+    /// Picks a server and turns the override on. Without a VPN there is nothing to override, so
+    /// that only decides it if nobody did.
     func chooseDNS(_ server: DNSServer) {
         change {
             $0.dns.server = server
-            $0.dns.overrides = true
+            if $0.mode.way == .vpn || $0.dns.overrides == nil { $0.dns.overrides = true }
         }
     }
 
     func chooseDNSWay(_ way: DNSWay) { change { $0.dns.way = way } }
 
-    /// True while lookups are sent to NextDNS, whatever its answer is.
-    var usesNextDNS: Bool {
-        guard settings.mode.hasVPN, settings.dns.isOverriding, case .nextDNS = settings.dns.chosen else { return false }
-        return true
+    /// Who answers lookups, or nothing if that is left to the VPN or the iPhone.
+    var ownDNS: DNSServer? {
+        switch settings.mode.way {
+        case .vpn: settings.dns.isOverriding ? settings.dns.chosen : nil
+        case .dns: settings.dns.alone
+        case .loopback: nil
+        }
     }
+
+    /// True while lookups are sent to NextDNS, whatever its answer is.
+    var usesNextDNS: Bool { if case .nextDNS = ownDNS { true } else { false } }
 
     /// The profile whose numbers are shown. If NextDNS is in use, lookups go there as well.
     func chooseNextDNS(profile: String) {
@@ -354,6 +416,14 @@ final class AppModel {
         // Also while the override is off: it would come back with the old one otherwise.
         guard case .nextDNS = settings.dns.chosen, let resolver = NextDNS.Resolver(profile: profile) else { return }
         change { $0.dns.server = .nextDNS(resolver) }
+    }
+
+    /// NextDNS has a place in the bar at the bottom once there is an account.
+    private(set) var showsNextDNSTab = true
+
+    func showNextDNSTab(_ isOn: Bool) {
+        withAnimation(Motion.spatial) { showsNextDNSTab = isOn }
+        shelf.save(isOn, "nextdns.tab")
     }
 
     /// Deletes the API key. NextDNS stays the DNS if it was.
@@ -376,10 +446,14 @@ final class AppModel {
         namesCheck = nil
         dns.reset()
         nextDNS.connectionChanged()
-        guard phase == .connected, settings.mode.hasVPN else { return }
+        guard phase == .connected, settings.mode.way != .loopback else { return }
+        dns.expect()
         namesCheck = Task {
             // The VPN part waits half a second for more taps, and iOS needs a moment for a new DNS.
             try? await Task.sleep(for: .seconds(2))
+            // Sometimes several seconds. Until then the one from before answers, and would count as
+            // the new one.
+            while deliveries > 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)) }
             guard !Task.isCancelled else { return }
             await dns.check()
             guard !Task.isCancelled, usesNextDNS else { return }
@@ -398,6 +472,8 @@ final class AppModel {
         case searching
         /// `city` is a code like `us-lax`: the nearest city with a server, not the user's own.
         case near(city: String, at: Date)
+        /// Found, but no file says in which city a server is.
+        case found(at: Date)
         /// iOS doesn't allow it. Only the iPhone's settings can change that.
         case denied
         case failed
@@ -420,12 +496,8 @@ final class AppModel {
         guard isOn != usesLocation else { return }
         usesLocation = isOn
         shelf.save(isOn, "location")
-        if isOn {
-            // Whoever turns it on may be asked again.
-            hasAskedPlace = false
-            shelf.save(false, "asked")
-            checkPlace()
-        } else {
+        // Not a reason to ask by itself once more. The button beside it does.
+        if isOn { checkPlace() } else {
             forgetPlace()
             tellPlace()
         }
@@ -436,11 +508,15 @@ final class AppModel {
         guard !isRefreshing else { return }
         withAnimation(Motion.color) { isRefreshing = true }
         defer { withAnimation(Motion.color) { isRefreshing = false } }
-        if usesLocation { await seekPlace(asks: true).value }
+        if usesLocation { await seekPlace(.tapped).value }
         guard imported != nil, settings.mode.hasVPN else { return }
         // Numbers from another place would choose the wrong city.
         dropNumbers()
-        guard phase != .off else { return await measure(isRefresh: true) }
+        guard phase != .off else {
+            // For the next time iOS starts the VPN by itself.
+            pass()
+            return await measure(isRefresh: true)
+        }
         guard await tunnel.send(.refresh(payload)) != nil else { return pass() }
         // A look that was on its way still brought the old ones.
         dropNumbers()
@@ -468,7 +544,7 @@ final class AppModel {
         if locator.permission == .denied { forgetPlace() }
         tellPlace()
         guard usesLocation, settings.mode.hasVPN, locator.permission == .allowed, position?.isOld() ?? true else { return }
-        seekPlace(asks: false)
+        seekPlace(.other)
     }
 
     /// Before connecting, if the place helps to choose. It never takes long: without a place the
@@ -481,28 +557,36 @@ final class AppModel {
         }
         switch locator.permission {
         case .denied: return
-        case .unasked: if hasAskedPlace { return }
+        case .unasked: guard AskRule.asks(.connecting, hasAsked: hasAskedPlace, hasPlace: hasPlace) else { return }
         case .allowed: break
         }
-        seekPlace(asks: true)
+        seekPlace(.connecting)
         for _ in 0..<40 where seeking != nil && wasWanted { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
+    /// It was allowed once, and iOS has forgotten that. So every tap on the arrow brings its question
+    /// back, and only a choice in the iPhone's settings ends that.
+    /// Only with a place from then: while the question is open, or without an answer, nothing was allowed.
+    var isAllowedOnce: Bool { usesLocation && hasPlace && locator.permission == .unasked }
+
+    /// Whether connecting brings up iOS's question, to say so before.
+    var asksForPlace: Bool { usesLocation && locator.permission == .unasked && AskRule.asks(.connecting, hasAsked: hasAskedPlace, hasPlace: hasPlace) }
+
     /// One search at a time. Whoever comes later waits for the same one.
-    @discardableResult private func seekPlace(asks: Bool) -> Task<Void, Never> {
+    @discardableResult private func seekPlace(_ reason: AskRule.Reason) -> Task<Void, Never> {
         if let seeking { return seeking }
         let mine = placeWave
         let task = Task {
-            await findPlace(asks: asks, mine)
+            await findPlace(reason, mine)
             if mine == placeWave { seeking = nil }
         }
         seeking = task
         return task
     }
 
-    private func findPlace(asks: Bool, _ mine: Int) async {
+    private func findPlace(_ reason: AskRule.Reason, _ mine: Int) async {
         var permission = locator.permission
-        if permission == .unasked, asks {
+        if permission == .unasked, AskRule.asks(reason, hasAsked: hasAskedPlace, hasPlace: hasPlace) {
             hasAskedPlace = true
             shelf.save(true, "asked")
             permission = await locator.ask()
@@ -513,14 +597,17 @@ final class AppModel {
             return tellPlace()
         }
         // Without a place yet, or when asked for one, it says that it is looking.
-        if asks || position == nil { withAnimation(Motion.color) { whereabouts = .searching } }
+        if reason != .other || !hasPlace { withAnimation(Motion.color) { whereabouts = .searching } }
         let found = await locator.find()
         guard mine == placeWave else { return }
         // A quiet look that found nothing changes nothing: the place from before still counts.
-        hasFailedPlace = found == nil && (asks || position == nil)
+        hasFailedPlace = found == nil && (reason != .other || !hasPlace)
         if let found { keepPlace(found) } else { tunnel.note("iOS didn't say where the phone is", isError: false) }
         tellPlace()
     }
+
+    /// One from before a journey is none.
+    private var hasPlace: Bool { position?.isUsable() == true }
 
     private func keepPlace(_ new: Position) {
         let isElsewhere = new.isFar(from: position)
@@ -546,8 +633,10 @@ final class AppModel {
     }
 
     private func tellPlace() {
-        let near = position.flatMap { place in
-            place.isUsable() ? Places.nearest(place, among: cities.map(\.id)).map { Whereabouts.near(city: $0, at: place.date) } : nil
+        let known = position.flatMap { place -> Whereabouts? in
+            guard place.isUsable() else { return nil }
+            let city = Places.nearest(place, among: cities.map(\.id))
+            return city.map { .near(city: $0, at: place.date) } ?? .found(at: place.date)
         }
         let new: Whereabouts
         switch locator.permission {
@@ -555,21 +644,46 @@ final class AppModel {
         case .denied: new = .denied
         // An old answer doesn't hide that the last look found nothing.
         case .allowed where hasFailedPlace: new = .failed
-        case .allowed, .unasked: new = near ?? .unasked
+        case .allowed where known == nil && seeking != nil: new = .searching
+        case .allowed, .unasked: new = known ?? .unasked
         }
         if new != whereabouts { withAnimation(Motion.color) { whereabouts = new } }
     }
 
     /// iOS only looks at some settings when it starts the VPN.
+    private func startAgain() {
+        // Until it has started with the newest, it is owed. If the VPN is off now, iOS may start
+        // it later with the old copy.
+        changes += 1
+        owes = true
+        Task { await restart() }
+    }
+
+    /// Counts up when an older restart must not go on: a newer one does, or it was turned off.
+    private var restarts = 0
+
     private func restart() async {
         guard phase != .off else { return saveVPN() }
-        guard canConnect else { return await tunnel.stop() }
-        isBusy = true
+        restarts += 1
+        let mine = restarts
+        busy += 1
+        defer { busy -= 1 }
+        // iOS would ignore a second start, and with it what is new.
+        while isStarting, mine == restarts { try? await Task.sleep(for: .milliseconds(50)) }
+        guard mine == restarts, phase != .off else { return }
         wasWanted = false
+        guard canConnect else { return await tunnel.stop() }
         withAnimation(Motion.slow) { phase = .connecting }
         await tunnel.stop()
-        for _ in 0..<60 where tunnel.state != .off { try? await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<60 where tunnel.state != .off && mine == restarts { try? await Task.sleep(for: .milliseconds(50)) }
+        guard mine == restarts else { return }
         await connect()
+    }
+
+    /// Before the VPN is removed: what was on its way would bring it back.
+    private func endStarts() async {
+        (wasWanted, restarts) = (false, restarts + 1)
+        for _ in 0..<200 where isStarting { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     func change(_ work: (inout AutoConnect) -> Void) {
@@ -581,6 +695,7 @@ final class AppModel {
     }
 
     private func saveVPN() {
+        guard !isDeleting else { return }
         Task { do { try await tunnel.install(settings, auto) } catch { trouble = error as? Trouble } }
     }
 
@@ -589,6 +704,14 @@ final class AppModel {
     private var owes = false { didSet { if owes != oldValue { shelf.save(owes, "owes") } } }
     private var changes = 0
     private var deliveries = 0
+    /// Whether the server led into the whole internet when the app last started the VPN. iOS starts
+    /// it the same way by itself, whatever was chosen since.
+    private var tookInternet: Bool? { didSet { shelf.save(tookInternet, "internet") } }
+    /// Told the newest only, it would cut the phone off, or let something out around the VPN.
+    private var isStartedWrong: Bool {
+        guard settings.mode.hasVPN, settings.blocksWithoutVPN, let tookInternet else { return false }
+        return payload.takesInternet != tookInternet
+    }
     private var hasOverlapped = false
 
     /// Tells the running tunnel. Also saves its copy, for the next time iOS starts it.
@@ -596,6 +719,12 @@ final class AppModel {
         changes += 1
         owes = true
         if phase != .off { deliver() }
+    }
+
+    /// The same after a change that may decide whether iOS lets something out around the VPN. iOS
+    /// only looks at that when it starts the VPN. `cutOff` is how it was before.
+    private func pass(cutOff: Bool) {
+        if phase != .off, payload.cutsOff != cutOff { startAgain() } else { pass() }
     }
 
     private func deliver(isAgain: Bool = false) {
@@ -626,54 +755,149 @@ final class AppModel {
         shelf.save(favourites, "favourites")
     }
 
+    func server(_ id: String) -> Server? { byID[id] }
+
     private func take(_ what: Import, _ facts: [String: ServerFacts], _ date: Date?) {
         (imported, self.facts, factsDate) = (what, facts, date)
-        cities = Dictionary(grouping: what.servers, by: \.city)
-            .map { City(id: $0.key, country: String($0.key.prefix(2)), servers: $0.value) }
-            .sorted { $0.id < $1.id }
+        byID = Dictionary(what.servers.map { ($0.id, $0) }) { $1 }
+        let all = Dictionary(grouping: what.servers, by: \.city)
+            .map { City(id: $0.key, country: $0.value[0].country, servers: $0.value) }
+        cities = all.filter { !$0.isUnplaced }.sorted { $0.id < $1.id }
+        // Sorted once here: "Relay 2" comes before "Relay 10".
+        unplaced = all.filter(\.isUnplaced).map { ($0, Names.server($0.servers[0])) }
+            .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }.map(\.0)
     }
 
-    func add(_ urls: [URL]) async {
+    /// `wanted` is what the button asked for. What is in the file decides, whatever that was.
+    func add(_ urls: [URL], as wanted: Import.Kind? = nil) async {
+        let mine = deletions
+        withAnimation(Motion.color) { reading += 1 }
+        defer { withAnimation(Motion.color) { reading -= 1 } }
         // Read and unpacked away from the screen.
         let result = await Task.detached { () -> Result<Import, Import.Problem>? in
+            // The picker and the share sheet leave copies with us. They hold keys, so all of them
+            // go, also when one can't be read. Files that lie elsewhere are never touched.
+            defer { for url in urls where AppModel.isCopy(url) { try? FileManager.default.removeItem(at: url) } }
             var files: [(name: String, data: Data)] = []
-            for url in urls.prefix(1000) {
+            // One that can't be used doesn't stop the others, but it is told.
+            var skipped: [Import.Left] = []
+            var (total, isTooLarge) = (0, false)
+            for url in urls {
                 let isOpen = url.startAccessingSecurityScopedResource()
                 defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
-                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32 << 20,
-                    let data = try? Data(contentsOf: url)
-                else { return nil }
-                files.append((url.lastPathComponent, data))
-                // The picker and the share sheet leave a copy with us. It holds the key, so it
-                // goes at once. Files that lie elsewhere are never touched.
-                if url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/") { try? FileManager.default.removeItem(at: url) }
+                let name = url.lastPathComponent
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                if let size, size > 32 << 20 || total + size > 128 << 20 {
+                    isTooLarge = true
+                } else if size != nil, let data = try? Data(contentsOf: url) {
+                    total += data.count
+                    files.append((name, data))
+                    continue
+                }
+                skipped.append(Import.Left(.file(.notText), name: name))
             }
-            do throws(Import.Problem) { return .success(try Import.read(files)) } catch { return .failure(error) }
+            guard !files.isEmpty else { return isTooLarge ? .failure(.tooLarge) : nil }
+            do throws(Import.Problem) {
+                var found = try Import.read(files)
+                found.left += skipped
+                return .success(found)
+            } catch { return .failure(error) }
         }.value
+        // Removing takes seconds. What was imported meanwhile would go with it.
+        while isDeleting { try? await Task.sleep(for: .milliseconds(50)) }
+        // "Delete everything" came after this file, so it counts for it too.
+        guard mine == deletions else { return }
         switch result {
-        case nil: notice = .unreadable
-        case .failure(let problem): notice = .failed(problem)
-        case .success(let new): keep(new)
+        case nil: tell(.unreadable)
+        case .failure(let problem): tell(.failed(problem))
+        case .success(let new): keep(new, other: wanted == nil || new.kind == wanted ? nil : new.kind)
         }
     }
 
-    private func keep(_ new: Import) {
-        let all = new.added(to: imported)
+    nonisolated private static func isCopy(_ url: URL) -> Bool {
+        url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/")
+    }
+
+    private func tell(_ new: Notice) {
+        told += 1
+        withAnimation(Motion.spatial) { (notice, result) = (new, new) }
+    }
+
+    private func keep(_ new: Import, other: Import.Kind? = nil) {
+        guard store(new.added(to: imported)) else { return }
+        // It was in the file, so it was wanted. The result says so, and it can be turned off again.
+        if new.asksForLoopback, !settings.mode.hasLoopback { change { $0.mode = Mode($0.mode.way, hasLoopback: true) } }
+        tell(.imported(servers: new.servers.count, left: new.left, other: other, loopback: new.asksForLoopback))
+        Task {
+            await refreshFacts()
+            // There may be numbers from a moment ago, but none for the new cities.
+            await measure(isRefresh: phase == .off)
+        }
+    }
+
+    /// A choice whose servers are gone would never connect. True if it was one.
+    @discardableResult private func dropLostChoice() -> Bool {
+        guard let imported, Selection(servers: imported.servers).queue(for: choice, latencies: [:]).isEmpty else { return false }
+        withAnimation(Motion.spatial) { choice = .smart }
+        shelf.save(choice.text, "choice")
+        return true
+    }
+
+    /// Saves it, shows it and tells the VPN part. False if it couldn't be saved: then all stays as it was.
+    private func store(_ all: Import) -> Bool {
         do { try shelf.save(all, facts: facts, date: factsDate) } catch {
+            trouble = error as? Trouble ?? .other(error.localizedDescription)
+            return false
+        }
+        let old = payload.cutsOff
+        withAnimation(Motion.spatial) { take(all, facts, factsDate) }
+        tellPlace()
+        dropLostChoice()
+        pass(cutOff: old)
+        return true
+    }
+
+    /// Takes out the servers of one file. If the VPN runs, it goes on with what is left.
+    func remove(file: String?) async {
+        guard let imported, !isDeleting else { return }
+        guard let rest = imported.without(file: file) else { return await removeLast() }
+        guard store(rest) else { return }
+        withAnimation(Motion.spatial) { result = nil }
+    }
+
+    /// Without servers there is no VPN, so it is as after the first start. Settings and
+    /// favourites stay for the next file. Whoever only uses the loopback notices nothing.
+    private func removeLast() async {
+        (isDeleting, busy) = (true, busy + 1)
+        defer { (isDeleting, busy) = (false, busy - 1) }
+        let goesOn = !settings.mode.hasVPN && phase != .off
+        do {
+            // This also deletes the copy of the keys in the VPN part. A loopback that runs
+            // gets a new copy without them instead.
+            if !goesOn {
+                await endStarts()
+                try await tunnel.remove()
+            }
+            try shelf.deleteServers()
+        } catch {
             trouble = error as? Trouble ?? .other(error.localizedDescription)
             return
         }
-        withAnimation(Motion.spatial) { take(all, facts, factsDate) }
-        tellPlace()
-        // A choice that no longer exists would never connect.
-        if Selection(servers: all.servers).queue(for: choice, latencies: [:]).isEmpty { choose(.smart) }
-        notice = .imported(servers: all.servers.count, skipped: new.skipped)
-        imports += 1
-        pass()
-        Task {
-            await refreshFacts()
-            await measure()
+        era += 1
+        withAnimation(Motion.slow) {
+            dropServers()
+            choice = .smart
+            if !goesOn { (status, phase, owes) = (nil, .off, false) }
+            if settings.mode.hasVPN { hasStarted = false }
         }
+        shelf.save(choice.text, "choice")
+        tellPlace()
+        if goesOn { pass() }
+    }
+
+    private func dropServers() {
+        (imported, facts, factsDate, cities, unplaced, byID) = (nil, [:], nil, [], [], [:])
+        (latencies, measured, notice, result) = ([:], .distantPast, nil, nil)
     }
 
     /// Times for the cities people are likely to want. While connected, the tunnel measures
@@ -716,18 +940,27 @@ final class AppModel {
         #endif
     }
 
-    /// Mullvad's public list, at most twice a day. Nothing about the user is in the request.
+    private var isAskingFacts = false
+
+    /// The public list of one provider, at most twice a day, and only with its servers. Nothing about the
+    /// user is in the request.
     private func refreshFacts() async {
-        guard let imported, settings.mode.hasVPN, Date.now.timeIntervalSince(factsDate ?? .distantPast) > 43200 else { return }
+        guard let imported, ServerList.isNeeded(for: imported.servers), settings.mode.hasVPN, !isAskingFacts,
+            Date.now.timeIntervalSince(factsDate ?? .distantPast) > 43200
+        else { return }
         #if !targetEnvironment(simulator)
+            isAskingFacts = true
+            defer { isAskingFacts = false }
             let quiet = URLSessionConfiguration.ephemeral
             quiet.httpCookieStorage = nil
             quiet.timeoutIntervalForRequest = 15
             guard let (data, response) = try? await URLSession(configuration: quiet).data(from: URL(string: ServerList.address)!),
                 (response as? HTTPURLResponse)?.statusCode == 200, let new = ServerList.read(data)
             else { return }
+            // Meanwhile another file may have come, or everything was deleted.
+            guard let now = self.imported else { return }
             (facts, factsDate) = (new, .now)
-            try? shelf.save(imported, facts: facts, date: factsDate)
+            try? shelf.save(now, facts: facts, date: factsDate)
         #endif
     }
 
@@ -739,10 +972,17 @@ final class AppModel {
         Words.use(new)
     }
 
+    /// It takes seconds, and a second tap would get in the way of the first.
+    private(set) var isDeleting = false
+    /// Counts up when everything is deleted.
+    private var deletions = 0
+
     func deleteAll() async {
-        wasWanted = false
-        isBusy = true
-        defer { isBusy = false }
+        guard !isDeleting else { return }
+        (isDeleting, busy) = (true, busy + 1)
+        deletions += 1
+        defer { (isDeleting, busy) = (false, busy - 1) }
+        await endStarts()
         do {
             try await tunnel.remove()
             try nextDNS.forget()
@@ -750,16 +990,19 @@ final class AppModel {
             try PlaceFile.delete()
             try shelf.deleteAll()
         } catch {
+            deletions -= 1
             // Saying "deleted" when it isn't would be the worst answer.
             trouble = error as? Trouble ?? .other(error.localizedDescription)
             return
         }
         withAnimation(Motion.slow) {
-            (imported, facts, factsDate, cities, latencies, log) = (nil, [:], nil, [], [:], [])
-            tunnelLog = []
+            dropServers()
+            (log, tunnelLog) = ([], [])
             (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
-            (measured, hasStarted) = (.distantPast, false)
+            hasStarted = false
             (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
+            tookInternet = nil
+            showsNextDNSTab = true
         }
         era += 1
         tellPlace()
@@ -774,7 +1017,7 @@ final class AppModel {
             if let language = wanted.string(forKey: "language").flatMap(Words.Language.init) { speak(language) }
             look.isBlack = wanted.bool(forKey: "black")
             guard let state = wanted.string(forKey: "state"), let demo = tunnel as? DemoTunnel else { return }
-            (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:us-lax-wg-002"], AutoConnect())
+            (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:gone-wg-001", "server:us-lax-wg-002"], AutoConnect())
             pose(place: wanted.string(forKey: "place") ?? (state == "welcome" ? "unasked" : "near"))
             if let server = Self.server(wanted.string(forKey: "dns")) { settings.dns = DNSChoice(overrides: true, server: server) }
             isNamesPosed = wanted.string(forKey: "dnsstate") != nil
@@ -785,10 +1028,14 @@ final class AppModel {
             default: break
             }
             if state == "welcome" {
-                (imported, cities, hasStarted) = (nil, [], false)
+                dropServers()
+                hasStarted = false
+                pose(result: wanted.string(forKey: "import"))
                 return
             }
-            take(Demo.made, Demo.facts, .now)
+            if let all = Demo.servers(wanted.string(forKey: "servers")) { take(all, Demo.facts, .now) } else { dropServers() }
+            if let chosen = wanted.string(forKey: "chosen").flatMap(Choice.init) { choice = chosen }
+            pose(result: wanted.string(forKey: "import"))
             tellPlace()
             hasStarted = state != "step2" && state != "step3"
             (latencies, measured) = (Demo.latencies, .now)
@@ -798,8 +1045,8 @@ final class AppModel {
                 demo.isStuck = true
                 demo.begin(payload, since: .now)
             case "connected": demo.begin(payload, since: .now.addingTimeInterval(-4322))
-            case "loopback":
-                settings.mode = .loopbackOnly
+            case "loopback", "dns":
+                settings.mode = state == "dns" ? .dnsAndLoopback : .loopbackOnly
                 demo.begin(payload, since: .now.addingTimeInterval(-752))
             case "noEntitlement": trouble = .noEntitlement
             case "noExtension": trouble = .noExtension
@@ -807,15 +1054,15 @@ final class AppModel {
             }
         }
 
-        /// `-place near`, `unasked`, `searching`, `failed`, `denied` or `off`, and `-refreshing YES`.
+        /// `-place near`, `unasked`, `once`, `searching`, `failed`, `denied` or `off`, and `-refreshing YES`.
         private func pose(place: String) {
             guard let demo = locator as? DemoLocator else { return }
-            (usesLocation, hasAskedPlace, hasFailedPlace) = (place != "off", false, place == "failed")
-            demo.permission = place == "unasked" ? .unasked : place == "denied" ? .denied : .allowed
+            (usesLocation, hasAskedPlace, hasFailedPlace) = (place != "off", place == "once", place == "failed")
+            demo.permission = ["unasked", "once"].contains(place) ? .unasked : place == "denied" ? .denied : .allowed
             demo.findsNothing = place == "failed"
             // Longer than anyone looks at a picture.
             demo.pace = place == "searching" ? 1000 : 1
-            position = place == "near" ? DemoLocator.made : nil
+            position = ["near", "once"].contains(place) ? DemoLocator.made : nil
             isRefreshing = UserDefaults.standard.bool(forKey: "refreshing")
             tellPlace()
         }
@@ -830,7 +1077,20 @@ final class AppModel {
             }
         }
 
+        /// `-import left`, `good`, `later`, `nothing`, `damaged` or `file`: what came of one.
+        private func pose(result name: String?) {
+            switch name {
+            case "good": result = .imported(servers: 1, left: [], other: nil)
+            case "left": result = .imported(servers: Demo.configuration.servers.count, left: Demo.configuration.left, other: .configuration, loopback: true)
+            case "later": result = .failed(.notYet(.openVPN))
+            case "nothing": result = .failed(.nothingUsable([Import.Left(.servers("vmess"), count: 12), Import.Left(.downloads)]))
+            case "damaged": result = .failed(.damaged)
+            case "file": result = .failed(.unreadable("notes.conf", .noKey))
+            default: break
+            }
+        }
+
         /// What a file picker would bring, for trying the start in the simulator.
-        func addDemo() { keep(Demo.made) }
+        func addDemo(_ kind: Import.Kind?) { keep(kind == .configuration ? Demo.configuration : Demo.made) }
     #endif
 }

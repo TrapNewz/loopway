@@ -84,6 +84,91 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
     }
 }
 
+/// Servers of which only the country is known, or not even that.
+@Suite struct UnclearPlaceTests {
+    private func server(_ name: String, _ place: String, host: String = "192.0.2.1") -> Server {
+        Server(id: name, publicKey: Made.key("s"), host: host, port: 51820, place: place, name: name)
+    }
+
+    private func unknown(_ count: Int) -> [Server] {
+        (0..<count).map { server("home-\($0)", Server.unknownPlace, host: "\(20 + $0 / 4).0.0.\($0)") }
+    }
+
+    @Test func theQuickestOfManyUnknownOnes() {
+        let selection = Selection(servers: unknown(20), zone: toronto)
+        let cities = selection.cities(for: .smart)
+        #expect(cities.count == 20, "all of them, or the quickest may never be measured")
+        var latencies = Dictionary(uniqueKeysWithValues: cities.map { ($0, 90.0) })
+        latencies["zz-home-17"] = 8
+        let queue = selection.queue(for: .smart, latencies: latencies)
+        #expect(queue[0].server.id == "home-17" && queue[0].reason == .quickest(milliseconds: 8, of: 20))
+        #expect(selection.queue(for: .country(Server.unknownPlace), latencies: latencies).first?.server.id == "home-17")
+    }
+
+    @Test func farTooManyComeFromDifferentNetworks() {
+        let cities = Selection(servers: unknown(96), zone: toronto).cities(for: .smart)
+        #expect(cities.count == Selection.mostUnknown)
+        // 96 servers in 24 networks: one of each.
+        #expect(Set(cities.map { Int($0.dropFirst(8))! / 4 }).count == 24)
+        #expect(cities == Selection(servers: unknown(96).reversed(), zone: toronto).cities(for: .smart), "the same every time")
+    }
+
+    @Test func theyDoNotHideTheNearOnes() {
+        let known = Made.servers("ca-mtr", "ca-tor", "us-nyc", "us-chi", "us-qas", "us-atl", "us-mia", "us-dal", "us-lax", "jp-tyo", each: 1)
+        let selection = Selection(servers: unknown(50) + known, zone: toronto)
+        #expect(Array(selection.cities(for: .smart).prefix(8)) == Selection(servers: known, zone: toronto).cities(for: .smart))
+        // Nothing measured: what is known to be near goes first, and only that is called near.
+        let queue = selection.queue(for: .smart, latencies: [:])
+        #expect(queue[0].server.city == Selection(servers: known, zone: toronto).cities(for: .smart)[0] && queue[0].reason == .nearest)
+        #expect(queue.allSatisfy { ($0.reason == .nearest) == ($0.server.country != "zz") })
+        #expect(selection.queue(for: .smart, latencies: ["zz-home-0": 9, "ca-mtr": 20])[0].server.id == "home-0")
+    }
+
+    @Test func onlyTheCountry() {
+        let servers = [server("Canada 1", "ca-xxx"), server("USA 1", "us-xxx"), server("Japan 1", "jp-xxx"), server("Lyon", "fr-lys"), server("home", "zz")]
+        let selection = Selection(servers: servers, zone: toronto)
+        #expect(selection.cities(for: .smart) == ["ca-xxx", "us-xxx", "fr-lys", "jp-xxx", "zz-home"])
+        #expect(selection.cities(for: .country("ca")) == ["ca-xxx"] && selection.queue(for: .country("jp"), latencies: [:]).map(\.server.id) == ["Japan 1"])
+        #expect(selection.queue(for: .smart, latencies: ["us-xxx": 30, "ca-xxx": 12])[0].server.id == "Canada 1")
+        // A country isn't near or far as such.
+        #expect(selection.queue(for: .smart, latencies: [:]).map(\.reason) == [.untested, .untested, .nearest, .untested, .untested])
+        #expect(selection.note(for: .init(server: servers[4], reason: .untested)) == "Trying home: nothing measured, and its place isn't known")
+    }
+
+    /// In Los Angeles with eight cities in the west: a server that is only known to be in the USA
+    /// could be next door, so it is measured. It takes the place of the farthest.
+    @Test func aCountryCouldBeNextDoor() {
+        let west = Made.servers("us-lax", "us-sjc", "us-sfo", "us-phx", "us-las", "us-slc", "us-pdx", "us-sea", "us-den", each: 1)
+        let cities = Selection(servers: west + [server("USA", "us-xxx")], zone: california).cities(for: .smart)
+        #expect(cities.count == 8 && cities.contains("us-xxx") && cities.contains("us-lax"))
+    }
+
+    @Test func strangeNumbersNeverWin() {
+        let selection = Selection(servers: Made.servers("ca-mtr", "ca-tor", "us-nyc"), zone: toronto)
+        for strange in [Double.nan, -.nan, .infinity, -.infinity, -3] {
+            let queue = selection.queue(for: .smart, latencies: ["ca-mtr": strange, "ca-tor": 9])
+            #expect(queue[0].server.city == "ca-tor" && queue[0].reason == .quickest(milliseconds: 9, of: 1))
+            #expect(selection.queue(for: .smart, latencies: ["ca-mtr": strange])[0].reason == .nearest)
+            #expect(RefreshRule.city(current: "ca-tor", latencies: ["ca-tor": 90, "ca-mtr": strange, "us-nyc": 10]) == "us-nyc")
+            #expect(RefreshRule.city(current: "ca-mtr", latencies: ["ca-mtr": strange, "us-nyc": 10]) == nil)
+            #expect(Selection.shown(strange) == 1)
+        }
+        #expect(selection.queue(for: .smart, latencies: ["ca-mtr": 0, "ca-tor": 9])[0].reason == .quickest(milliseconds: 1, of: 2))
+        #expect(Selection.shown(1e300) == 99_999)
+    }
+
+    @Test func theSameNumberAlwaysChoosesTheSame() {
+        let selection = Selection(servers: Made.servers("ca-mtr", "ca-tor", "us-nyc", "us-chi"), zone: toronto)
+        for _ in 0..<20 { #expect(selection.queue(for: .smart, latencies: ["us-nyc": 20, "ca-tor": 20, "ca-mtr": 20, "us-chi": 20])[0].server.city == "ca-mtr") }
+    }
+
+    @Test func thePublicListIsOnlyAskedForItsOwn() {
+        #expect(ServerList.isNeeded(for: Made.servers("ca-mtr") + unknown(3)))
+        #expect(!ServerList.isNeeded(for: unknown(3)) && !ServerList.isNeeded(for: []))
+        #expect(!ServerList.isNeeded(for: [server("us-lax-1", "us-lax")]))
+    }
+}
+
 @Suite struct SwitchRuleTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -119,6 +204,17 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
     @Test func twoThatTakeTurnsDoNotCount() {
         let (a, b) = (["ca-mtr": 90.0, "us-lax": 10, "us-sjc": 12], ["ca-mtr": 90.0, "us-lax": 12, "us-sjc": 10])
         #expect(play([a, b, a, b, a, b, a, b]) == [:])
+    }
+
+    @Test func onlyOneChangeIsEarly() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var rule = SwitchRule()
+        #expect(!rule.isEarly(at: now))
+        rule.connected(at: now)
+        #expect(rule.isEarly(at: now) && rule.isEarly(at: now + 179) && !rule.isEarly(at: now + 180) && !rule.isEarly(at: now - 1))
+        // One change is enough. After that every city gets its time.
+        rule.switched(at: now + 20)
+        #expect(!rule.isEarly(at: now + 20))
     }
 
     @Test func noisyNumbersDoNotMoveIt() {
@@ -220,6 +316,21 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         #expect(switches < 5)
     }
 
+    /// Whoever answered pings but let nobody in may do that for years. Whoever was gone is back.
+    @Test func aCityThatWasGoneCountsAgainSooner() {
+        var rule = SwitchRule()
+        rule.failed("us-lax", isSilent: true, at: start)
+        rule.failed("us-sjc", isSilent: false, at: start)
+        let soon = start.addingTimeInterval(SwitchRule.silentDistrust)
+        #expect(!rule.trusts("us-lax", at: soon.addingTimeInterval(-1)) && rule.trusts("us-lax", at: soon) && !rule.trusts("us-sjc", at: soon))
+        // It takes clear numbers all the same, and it is twice as long each time.
+        let numbers = ["us-sjc": 40.0, "us-lax": 15]
+        let rounds = (0..<3).map { rule.round(current: "us-sjc", latencies: numbers, at: soon.addingTimeInterval(Double($0) * 40)) }
+        #expect(rounds == [nil, nil, "us-lax"])
+        rule.failed("us-lax", isSilent: true, at: soon)
+        #expect(!rule.trusts("us-lax", at: soon.addingTimeInterval(1199)) && rule.trusts("us-lax", at: soon.addingTimeInterval(1200)))
+    }
+
     @Test func looksAgainInTime() {
         var rule = SwitchRule()
         #expect(rule.wait(at: start) == 600)
@@ -241,6 +352,22 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         }
         #expect(rule.round(current: "ca-mtr", latencies: ["ca-mtr": 90, "us-lax": 10], at: start.addingTimeInterval(30)) == nil)
         #expect(rule.round(current: "ca-mtr", latencies: ["ca-mtr": 90, "us-lax": 10], at: start.addingTimeInterval(60)) == "us-lax")
+    }
+
+    @Test func aClockThatWasPutBackDoesNotStopIt() {
+        var rule = SwitchRule()
+        rule.switched(at: start)
+        let back = start.addingTimeInterval(-86_400)
+        let rounds = (0..<20).map { rule.round(current: "ca-mtr", latencies: ["ca-mtr": 90, "us-lax": 10], at: back.addingTimeInterval(Double($0) * 60)) }
+        #expect(rounds.contains("us-lax"))
+    }
+
+    @Test func strangeNumbersMoveNothing() {
+        for strange in [Double.nan, .infinity, -.infinity, -1] {
+            #expect(play(Array(repeating: ["ca-mtr": 90, "us-lax": strange], count: 5)) == [:])
+            #expect(play(Array(repeating: ["ca-mtr": strange, "us-lax": 10], count: 5)) == [:])
+            #expect(play(Array(repeating: ["ca-mtr": 90, "us-lax": 10, "us-sjc": strange], count: 3)) == [2: "us-lax"])
+        }
     }
 
     @Test func doesNothingWithoutNumbers() {
@@ -281,6 +408,24 @@ private let california = TimeZone(identifier: "America/Los_Angeles")!
         #expect(rule.check(received: 5000, sent: 6500, handshake: shake(1), isOnline: true, at: at(14)) == .healthy)
         #expect(rule.check(received: 5000, sent: 7000, handshake: shake(1), isOnline: true, at: at(26)) == .healthy)
         #expect(rule.check(received: 5000, sent: 8000, handshake: shake(1), isOnline: true, at: at(27)) == .dead)
+    }
+
+    /// Some networks let handshakes through and nothing else. WireGuard shakes hands again every 16
+    /// seconds then, and each answer looks like life. The numbers are from a real run.
+    @Test func handshakesAloneAreNoConnection() {
+        func dies(_ extra: Int64) -> Int? {
+            var rule = HealthRule(at: start)
+            for second in 1...120 {
+                let shakes = Int64((second - 1) / 16)
+                let received = 92 + shakes * (92 + extra)
+                let verdict = rule.check(received: received, sent: 148 + Int64(second) * 64, handshake: shake(1 + shakes * 16), isOnline: true, at: at(Double(second)))
+                if verdict == .dead { return second }
+            }
+            return nil
+        }
+        #expect(dies(0) == 33)
+        // One small packet each time is an answer.
+        #expect(dies(32) == nil)
     }
 
     @Test func anAnswerStartsOver() {

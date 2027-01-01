@@ -1,5 +1,5 @@
+import LoopwayCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Three short steps: import, allow the VPN, connect.
 struct WelcomeScreen: View {
@@ -14,12 +14,13 @@ struct WelcomeScreen: View {
 
     var body: some View {
         GeometryReader { area in
+            let isSmall = isTight(area.size)
             ScrollView {
                 VStack(spacing: 0) {
                     NameMark().padding(.top, 20)
-                    Spacer(minLength: 24)
+                    Spacer(minLength: isSmall ? 16 : 24)
                     picture(area.size)
-                    Spacer(minLength: 28)
+                    Spacer(minLength: isSmall ? 18 : 28)
                     VStack(spacing: 14) {
                         Text(t("welcome.\(name).title")).font(.headline1).accessibilityAddTraits(.isHeader)
                             .accessibilityLabel("\(t("welcome.step", step.rawValue + 1)). \(t("welcome.\(name).title"))")
@@ -28,7 +29,10 @@ struct WelcomeScreen: View {
                     .multilineTextAlignment(.center)
                     .id(step)
                     .transition(Motion.isReduced ? .opacity : .asymmetric(insertion: .offset(x: 60).combined(with: .opacity), removal: .offset(x: -60).combined(with: .opacity)))
-                    Spacer(minLength: 28)
+                    if step == .bring, let result = model.result {
+                        ResultCard(report: Report(result, model)).id(model.told).padding(.top, 20).transition(.opacity)
+                    }
+                    Spacer(minLength: isSmall ? 18 : 28)
                     buttons
                     steps.padding(.top, 8)
                 }
@@ -49,17 +53,27 @@ struct WelcomeScreen: View {
                 withAnimation(Motion.slow) { model.hasStarted = true }
             }
         }
+        // A file shared from another app comes while this is open. What came of it is said below it.
+        .onChange(of: model.told) { isShowingHow = false }
+        .onChange(of: model.trouble) { isShowingHow = false }
         .sheet(isPresented: $isShowingHow) {
             Themed(look: model.look) {
                 ScrollView {
                     VStack(spacing: 12) {
-                        HowTo()
+                        Text(t("how.title"))
+                            .font(.title1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .accessibilityAddTraits(.isHeader)
+                        // What comes of it is said on the first step, so that has to be in sight.
+                        ImportKinds { isShowingHow = false }
+                        Note(t("files.key"))
                         Button(t("close")) { isShowingHow = false }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("closeHow")
                     }
                     .padding(20)
                     .padding(.top, 12)
                 }
-                .background(HowTo.ground)
+                .background { palette[.surface].ignoresSafeArea() }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -68,10 +82,13 @@ struct WelcomeScreen: View {
 
     private var text: String {
         guard step == .connect else { return t("welcome.\(name).text") }
-        guard model.settings.mode.hasVPN else { return t("welcome.connect.loopback") }
+        switch model.settings.mode.way {
+        case .vpn: break
+        case .dns: return t("welcome.connect.dns", Sentences.dns(model))
+        case .loopback: return t("welcome.connect.loopback")
+        }
         // Said before iOS asks, so that the question doesn't come out of nowhere.
-        let asks = model.usesLocation && model.whereabouts == .unasked
-        return t("welcome.connect.text") + (asks ? " " + t("welcome.connect.location") : "")
+        return t("welcome.connect.text") + (model.asksForPlace ? " " + t("welcome.connect.location") : "")
     }
 
     private var name: String {
@@ -82,9 +99,13 @@ struct WelcomeScreen: View {
         }
     }
 
+    /// The first step has four buttons. On a small iPhone the last ones would be out of sight, and
+    /// nothing would say that there are more.
+    private func isTight(_ area: CGSize) -> Bool { step == .bring && area.height - insets.top - insets.bottom < 700 }
+
     /// One shape through all steps. It ends as the connect button.
     @ViewBuilder private func picture(_ area: CGSize) -> some View {
-        let size = min(area.width * 0.52, area.height * 0.28, 240)
+        let size = isTight(area) ? 96 : min(area.width * 0.52, area.height * 0.28, 240)
         if step == .connect {
             ConnectButton().frame(width: size, height: size).transition(.opacity)
         } else {
@@ -108,14 +129,27 @@ struct WelcomeScreen: View {
             case .bring:
                 ImportButton(words: t("import.choose"))
                 Button(t("welcome.how")) { isShowingHow = true }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("how")
-                Button(t("welcome.loopback")) { model.change { $0.mode = .loopbackOnly } }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justLoopback")
+                Button(t("welcome.dns")) { goWithout(.dns) }
+                    .buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justDNS")
+                Button(t("welcome.loopback")) { goWithout(.loopback) }
+                    .buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("justLoopback")
             case .allow:
                 Button(t("welcome.allow.button")) { Task { await model.allow() } }.buttonStyle(MaterialButton(isWide: true)).accessibilityIdentifier("allow")
+                // Whoever took the other way by mistake can still turn around.
+                if model.imported == nil {
+                    Button(t("welcome.back")) { model.change { $0.mode = .vpnAndLoopback } }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("back")
+                }
             case .connect:
                 Button(t("welcome.later")) { withAnimation(Motion.slow) { model.hasStarted = true } }.buttonStyle(MaterialButton(kind: .text, isWide: true)).accessibilityIdentifier("later")
             }
         }
         .frame(minHeight: 188, alignment: .bottom)
+    }
+
+    /// Without a VPN no file is needed.
+    private func goWithout(_ way: Mode.Way) {
+        model.result = nil
+        model.change { $0.mode = Mode(way, hasLoopback: true) }
     }
 
     private var steps: some View {
@@ -127,88 +161,5 @@ struct WelcomeScreen: View {
         .frame(minHeight: 44)
         // The title says it.
         .accessibilityHidden(true)
-    }
-}
-
-/// Opens the file picker. The same in the first launch and in Settings.
-struct ImportButton: View {
-    var words: String
-    @Environment(AppModel.self) private var model
-    @State private var isPicking = false
-
-    var body: some View {
-        Button {
-            #if targetEnvironment(simulator)
-                model.addDemo()
-            #else
-                isPicking = true
-            #endif
-        } label: { Label(words, systemImage: "folder.fill") }
-            .buttonStyle(MaterialButton(isWide: true))
-            .accessibilityIdentifier("import")
-            .fullScreenCover(isPresented: $isPicking) {
-                FilePicker { urls in
-                    isPicking = false
-                    // Closing the picker is no mistake, so nothing is said then.
-                    if !urls.isEmpty { Task { await model.add(urls) } }
-                }
-                .ignoresSafeArea()
-            }
-    }
-}
-
-/// Apple's picker, asked for a copy. SwiftUI's `fileImporter` opens the file where it lies, and
-/// apps that were signed again often have no right to that: the picker closes and nothing comes.
-/// The copy lies in the app's own folder and is deleted once it was read.
-private struct FilePicker: UIViewControllerRepresentable {
-    var done: ([URL]) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        // Everything can be tapped: iOS doesn't know `.conf` on every phone and would grey it
-        // out. The app says itself when a file is the wrong one.
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
-        picker.allowsMultipleSelection = true
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let done: ([URL]) -> Void
-
-        init(done: @escaping ([URL]) -> Void) { self.done = done }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(urls) }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done([]) }
-    }
-}
-
-/// How to get the zip from a VPN provider.
-struct HowTo: View {
-    @Environment(\.palette) private var palette
-
-    static var ground: some View { Ground() }
-
-    private struct Ground: View {
-        @Environment(\.palette) private var palette
-        var body: some View { palette[.surface].ignoresSafeArea() }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Heading(words: t("how.title"))
-            ForEach(1...4, id: \.self) { number in
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text("\(number)").font(.title2).foregroundStyle(palette[.primary]).frame(minWidth: 18)
-                    Text(t("how.\(number)")).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(18)
-                .card(number - 1, of: 4)
-            }
-            Text(t("how.note")).font(.label1).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(3).padding(8).padding(.top, 4)
-        }
     }
 }

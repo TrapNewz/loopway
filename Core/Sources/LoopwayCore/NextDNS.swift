@@ -222,9 +222,14 @@ extension NextDNS {
     }
 
     /// One strange entry doesn't spoil the others.
-    private struct Maybe<Value: Decodable>: Decodable {
+    struct Maybe<Value: Decodable>: Decodable {
         var value: Value?
         init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
+    }
+
+    /// With or without parts of a second.
+    static func date(_ text: String) -> Date? {
+        (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(text, strategy: .iso8601))
     }
 
     private struct Body: Decodable {
@@ -241,18 +246,20 @@ extension NextDNS {
         let body = answer.data.count <= mostBytes ? try? JSONDecoder().decode(Body.self, from: answer.data) : nil
         // Errors come with status 200 as well.
         let codes = body?.errors?.map { $0.value?.code ?? "" } ?? []
-        guard answer.status == 200, codes.isEmpty else { throw problem(answer.status, codes) }
+        guard answer.status == 200, codes.isEmpty else { throw problem(answer.status, codes, isTheirs: body?.errors != nil) }
         guard let rows = body?.data else { throw .other("answer") }
         return (rows.prefix(1000).compactMap(\.value), body?.meta?.value?.series?.times?.prefix(1000).map(\.value) ?? [])
     }
 
-    private static func problem(_ status: Int, _ codes: [String]) -> Problem {
+    /// `isTheirs`: NextDNS's own words. A filter or a Wi-Fi page on the way can refuse as well, and
+    /// that says nothing about the key or the profile.
+    static func problem(_ status: Int, _ codes: [String], isTheirs: Bool) -> Problem {
         if codes.contains("authRequired") { return .wrongKey }
         if codes.contains("insufficientRole") || codes.contains("notFound") { return .noProfile }
         if codes.contains("rateLimit") { return .tooMany }
         switch status {
-        case 401, 403: return .wrongKey
-        case 404: return .noProfile
+        case 401 where isTheirs, 403 where isTheirs: return .wrongKey
+        case 404 where isTheirs: return .noProfile
         case 429: return .tooMany
         default:
             // Shown to people, so only something that is a plain word. Never a repeated key.
@@ -266,8 +273,9 @@ extension NextDNS.Dashboard {
     /// Everything that was answered. A part that wasn't stays as it was, if the old numbers are of
     /// the same range. Nothing at all if even the sum is missing: zero would be a lie.
     /// `isNew` says whether the sum was answered, and the problem is the one that matters most.
+    /// `zone` is the one the bars were asked for.
     public static func made(
-        from parts: [NextDNS.Part: Result<NextDNS.Answer, NextDNS.Problem>], range: NextDNS.Range, old: Self?
+        from parts: [NextDNS.Part: Result<NextDNS.Answer, NextDNS.Problem>], range: NextDNS.Range, old: Self?, now: Date = Date(), zone: TimeZone = .current
     ) -> (board: Self?, isNew: Bool, problem: NextDNS.Problem?) {
         let old = old?.range == range ? old : nil
         var new = old ?? Self(range: range)
@@ -276,7 +284,7 @@ extension NextDNS.Dashboard {
         for part in NextDNS.Part.allCases {
             guard let result = parts[part] else { continue }
             do throws(NextDNS.Problem) {
-                try new.take(part, NextDNS.read(result.get()))
+                try new.take(part, NextDNS.read(result.get()), now, zone)
                 if part == .status { hasSum = true }
                 if part == .slots { hasBars = true }
             } catch { problems.append(error) }
@@ -286,22 +294,25 @@ extension NextDNS.Dashboard {
             new.blocked = new.slots.reduce(0) { $0 + $1.blocked }
         }
         let isNew = hasSum || hasBars
+        // With numbers there, the key and the profile are right, and only this part was refused.
+        if isNew { problems = problems.map { $0 == .wrongKey ? .other("authRequired") : $0 == .noProfile ? .other("insufficientRole") : $0 } }
         return (isNew ? new : old, isNew, problems.first { $0 == .wrongKey } ?? problems.first)
     }
 
-    private mutating func take(_ part: NextDNS.Part, _ answer: (data: [NextDNS.Row], times: [String?])) {
+    private mutating func take(_ part: NextDNS.Part, _ answer: (data: [NextDNS.Row], times: [String?]), _ now: Date, _ zone: TimeZone) {
         let rows = answer.data
         switch part {
         case .status:
             total = rows.reduce(0) { $0 + $1.queries }
             blocked = rows.reduce(0) { $0 + ($1.status == "blocked" ? $1.queries : 0) }
         case .slots:
-            slots = answer.times.enumerated().compactMap { place, time in
-                guard let start = time.flatMap(Self.date) else { return nil }
+            let found: [NextDNS.Slot] = answer.times.enumerated().compactMap { place, time in
+                guard let start = time.flatMap(NextDNS.date) else { return nil }
                 let sum = { (rows: [NextDNS.Row]) in rows.reduce(0) { $0 + ($1.series.indices.contains(place) ? $1.series[place] : 0) } }
                 return NextDNS.Slot(start: start, total: sum(rows), blocked: sum(rows.filter { $0.status == "blocked" }))
             }
             .sorted { $0.start < $1.start }
+            slots = Self.filled(found, range, now, zone)
         case .domains: topDomains = Self.counts(rows) { $0.domain.map { ($0, $0) } }
         case .blocked: topBlocked = Self.counts(rows) { $0.domain.map { ($0, $0) } }
         case .reasons: reasons = Self.counts(rows) { row in row.id.map { ($0, row.name ?? $0) } }
@@ -313,16 +324,34 @@ extension NextDNS.Dashboard {
         }
     }
 
+    /// One bar for every hour or day of the range. Without the quiet ones the others would stand
+    /// beside each other as if no time had passed. If the times aren't on the hour or at midnight,
+    /// they stay as they came.
+    private static func filled(_ slots: [NextDNS.Slot], _ range: NextDNS.Range, _ now: Date, _ zone: TimeZone) -> [NextDNS.Slot] {
+        guard let first = slots.first, let last = slots.last else { return [] }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let days = range == .day ? 1 : range == .week ? 7 : 30
+        let begin = now.addingTimeInterval(Double(-days) * 86_400)
+        // Counted in days of the calendar: one has 23 or 25 hours when the clocks change.
+        // And in a few places a day begins at one, because midnight is left out.
+        let start = { (place: Int) -> Date? in
+            guard range != .day else { return calendar.date(byAdding: .hour, value: place, to: first.start) }
+            return calendar.date(byAdding: .day, value: place, to: first.start).map(calendar.startOfDay)
+        }
+        var places = 0...0
+        while places.count <= 60, let one = start(places.lowerBound), one > begin { places = places.lowerBound - 1...places.upperBound }
+        while places.count <= 60, let one = start(places.upperBound + 1), one <= max(now, last.start) { places = places.lowerBound...places.upperBound + 1 }
+        let known = Dictionary(slots.map { ($0.start, $0) }) { old, _ in old }
+        let all = places.compactMap(start).map { known[$0] ?? NextDNS.Slot(start: $0, total: 0, blocked: 0) }
+        return places.count <= 60 && known.keys.allSatisfy(Set(all.map(\.start)).contains) ? all : slots
+    }
+
     /// The ten biggest, as NextDNS sorted them. Each ID once: lists on the screen need that.
     private static func counts(_ rows: [NextDNS.Row], _ names: (NextDNS.Row) -> (id: String, name: String)?) -> [NextDNS.Count] {
         var seen: Set<String> = []
         let all = rows.compactMap { row in names(row).map { NextDNS.Count(id: $0.id, name: $0.name, queries: row.queries) } }
         return Array(all.filter { seen.insert($0.id).inserted }.prefix(10))
-    }
-
-    /// With or without parts of a second.
-    private static func date(_ text: String) -> Date? {
-        (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(text, strategy: .iso8601))
     }
 }
 
@@ -339,8 +368,10 @@ extension NextDNS {
         guard data.count <= mostBytes, let found = try? JSONDecoder().decode(Found.self, from: data) else { return .unclear }
         guard found.status == "ok" else { return found.status == "unconfigured" ? .inactive : .unclear }
         guard let arrived = found.profile?.value, !arrived.isEmpty else { return .otherProfile }
-        if arrived != profile {
-            let mine = known.first { $0.id == profile }?.fingerprint
+        // Some keyboards begin with a capital letter.
+        let profile = profile?.lowercased()
+        if arrived.lowercased() != profile {
+            let mine = known.first { $0.id.lowercased() == profile }?.fingerprint
             // Another one for sure, or one that can't be compared.
             if mine != nil || profile == nil || known.contains(where: { $0.fingerprint == arrived || $0.id == arrived }), mine != arrived { return .otherProfile }
         }

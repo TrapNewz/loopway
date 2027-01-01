@@ -35,7 +35,6 @@ struct TroubleScreen: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .background { palette[.surface].ignoresSafeArea() }
-        .sensoryFeedback(.error, trigger: trouble, condition: { _, _ in true })
     }
 
     /// What iOS said, word for word.

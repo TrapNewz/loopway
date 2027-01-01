@@ -35,6 +35,7 @@ jobs:
           go vet ./...
           go test -race ./...
           go test -run '^$' -fuzz FuzzRead -fuzztime 15s ./loopback
+          go test -run '^$' -fuzz FuzzPackets -fuzztime 15s ./dns
 
   core:
     name: Swift tests
@@ -158,7 +159,7 @@ jobs:
     name: Taps and accessibility
     needs: app
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -214,7 +215,7 @@ jobs:
   test-pictures:
     name: Pictures to look at
     needs: [pictures, taps]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && needs.pictures.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

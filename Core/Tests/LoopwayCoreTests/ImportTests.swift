@@ -38,7 +38,7 @@ import Testing
         let text = Data("hello hello hello hello".utf8)
         let zip = Made.zip([("folder/a.conf", text), ("b.conf", text), ("folder/", Data()), ("__MACOSX/._a.conf", text), (".hidden", text)],
             packed: ["b.conf": [UInt8](Data(base64Encoded: Packed.fixed)!)])
-        #expect(try ZipReader.read(zip, isWanted: all) == [.init(name: "a.conf", data: text), .init(name: "b.conf", data: text)])
+        #expect(try ZipReader.read(zip, isWanted: all) == [.init(name: "a.conf", data: text, folder: "folder"), .init(name: "b.conf", data: text)])
     }
 
     @Test func onlyTheNameCounts() throws {
@@ -90,7 +90,7 @@ import Testing
         try ConfReader.read(name: name, data: Data(text.utf8))
     }
 
-    @Test func readsAMullvadFile() throws {
+    @Test func readsAFileWithAPlaceInItsName() throws {
         let result = try read(Made.conf())
         #expect(result.server == Server(id: "ca-mtr-wg-301", publicKey: Made.key("s"), host: "192.0.2.1", port: 51820))
         #expect(result.server.country == "ca" && result.server.city == "ca-mtr" && result.server.number == "301")
@@ -107,12 +107,12 @@ import Testing
 
     @Test(arguments: [
         ("ca-mtr-wg-301.conf", "ca-mtr-wg-301"), ("ca-mtr-wg-301 (1).conf", "ca-mtr-wg-301"), ("US-LAX-WG-002.CONF", "us-lax-wg-002"),
-        ("mullvad_se-sto-wg-1.conf", "se-sto-wg-1"),
+        ("any_se-sto-wg-1.conf", "se-sto-wg-1"),
     ])
     func findsTheName(_ file: String, _ id: String) { #expect(ConfReader.serverName(in: file) == id) }
 
     @Test(arguments: ["home.conf", "xca-mtr-wg-301.conf", "ca-mtr-wg-.conf", "ca-mtr-wg-12345.conf", "", "ça-mtr-wg-1"])
-    func refusesOtherNames(_ file: String) { #expect(ConfReader.serverName(in: file) == nil) }
+    func otherNamesAreNotLikeThat(_ file: String) { #expect(ConfReader.serverName(in: file) == nil) }
 
     @Test func saysWhatIsWrong() {
         let good = Made.conf()
@@ -123,9 +123,9 @@ import Testing
             (good.replacingOccurrences(of: "Address", with: "Adress"), .noAddress),
             (good.replacingOccurrences(of: "10.99.1.2/32", with: "10.99.1.2/33"), .badAddress),
             (good.replacingOccurrences(of: "10.99.1.2/32", with: "10.99.1.256"), .badAddress),
-            (good.replacingOccurrences(of: "[Peer]", with: "[Pear]"), .noServer), (good + "\n" + good, .noServer),
+            (good.replacingOccurrences(of: "[Peer]", with: "[Pear]"), .noServer), (good + "\n" + good, .severalServers),
             (Made.conf(endpoint: "192.0.2.1"), .badServer), (Made.conf(endpoint: "192.0.2.1:0"), .badServer),
-            (Made.conf(endpoint: "192.0.2.1:70000"), .badServer), (Made.conf(endpoint: "evil.example:51820"), .badServer),
+            (Made.conf(endpoint: "192.0.2.1:70000"), .badServer), (Made.conf(endpoint: "nowhere:51820"), .badServer),
             (Made.conf(endpoint: "2001:db8::1:51820"), .badServer), (Made.conf(endpoint: "[192.0.2.1]:51820"), .badServer),
             (good.replacingOccurrences(of: Made.key("s"), with: "short"), .badServer),
         ]
@@ -133,7 +133,6 @@ import Testing
             #expect(throws: problem) { try read(text) }
         }
         #expect(throws: ConfReader.Problem.notText) { try ConfReader.read(name: "ca-mtr-wg-301.conf", data: Data([0xFF, 0xFE, 0x00])) }
-        #expect(throws: ConfReader.Problem.unknownName) { try read(good, name: "home.conf") }
     }
 
     @Test func neverRunsAnything() throws {
@@ -165,31 +164,65 @@ extension String {
     @Test func aWholeZip() throws {
         // As many as in a real one.
         let files = (1...524).map { file("ca-mtr-wg-\($0)") }
-        let result = try Import.read([(name: "mullvad.zip", data: Made.zip(files + [("readme.txt", Data("hi".utf8))]))])
-        #expect(result.servers.count == 524 && result.skipped == 0)
-        #expect(result.identity.key.base64 == Made.key("p"))
+        let result = try Import.read([(name: "servers.zip", data: Made.zip(files + [("readme.txt", Data("hi".utf8))]))])
+        #expect(result.servers.count == 524 && result.left.isEmpty)
+        #expect(result.identities.map(\.key.base64) == [Made.key("p")])
+        #expect(Set(result.servers.map(\.file)) == ["servers.zip"])
     }
 
     @Test func singleFilesAddUp() throws {
         let old = try Import.read([file("ca-mtr-wg-301")])
         let new = try Import.read([file("us-lax-wg-002"), file("ca-mtr-wg-301")])
         #expect(new.added(to: old).servers.map(\.id) == ["ca-mtr-wg-301", "us-lax-wg-002"])
-        // Another device: its key doesn't fit the old servers.
-        let other = try Import.read([file("us-nyc-wg-001", key: "q")])
-        #expect(other.added(to: old).servers.map(\.id) == ["us-nyc-wg-001"])
         #expect(new.added(to: nil) == new)
+    }
+
+    @Test func eachServerKeepsItsOwnKey() throws {
+        let both = try Import.read([file("ca-mtr-wg-301"), file("us-nyc-wg-001", key: "q")])
+        #expect(both.servers.map { both.identity(of: $0)?.key.base64 } == [Made.key("p"), Made.key("q")])
+        // The same in two steps, and in the other order.
+        let more = try Import.read([file("us-nyc-wg-001", key: "q")]).added(to: try Import.read([file("ca-mtr-wg-301")]))
+        #expect(more.servers.map { more.identity(of: $0)?.key.base64 } == [Made.key("p"), Made.key("q")])
+    }
+
+    @Test func aNewKeyForAServerEndsTheOldOne() throws {
+        let old = try Import.read([file("ca-mtr-wg-301"), file("ca-tor-wg-001"), file("us-nyc-wg-001", key: "r")])
+        let all = try Import.read([file("ca-mtr-wg-301", key: "q")]).added(to: old)
+        #expect(all.servers.map(\.id) == ["ca-mtr-wg-301", "us-nyc-wg-001"], "Toronto had the key that is gone")
+        #expect(all.identities.count == 2)
+    }
+
+    @Test func oneFileCanGo() throws {
+        let zip = Made.zip([file("ca-mtr-wg-301"), file("ca-tor-wg-001")])
+        let all = try Import.read([("one.zip", zip), file("us-nyc-wg-001", key: "q")])
+        #expect(all.without(file: "one.zip")?.servers.map(\.id) == ["us-nyc-wg-001"])
+        #expect(all.without(file: "one.zip")?.identities.map(\.key.base64) == [Made.key("q")])
+        #expect(all.without(file: "us-nyc-wg-001.conf")?.without(file: "one.zip") == nil)
+    }
+
+    /// Saved by 0.2.x: nothing about identities, places or files.
+    @Test func oldServersStillFit() throws {
+        let json = #"[{"id":"ca-mtr-wg-301","publicKey":"\#(Made.key("s"))","host":"192.0.2.1","port":51820}]"#
+        let servers = try JSONDecoder().decode([Server].self, from: Data(json.utf8))
+        let old = Import(identities: [Identity(key: SecretKey(base64: Made.key("p"))!, addresses: ["10.99.1.2/32"], dns: [])], servers: servers)
+        #expect(servers[0].city == "ca-mtr" && servers[0].number == "301" && old.identity(of: servers[0]) == old.identities[0])
+        #expect(try Import.read([file("us-lax-wg-002")]).added(to: old).servers.count == 2)
+    }
+
+    @Test func aPlaceNobodyKnowsIsOneOfItsOwn() {
+        let server = Server(id: "home", publicKey: Made.key("s"), host: "192.0.2.1", port: 51820, place: Server.unknownPlace, name: "Home")
+        #expect(server.city == "zz-home" && server.country == "zz" && server.number == "Home")
     }
 
     @Test func leavesOutWhatItCannotRead() throws {
         let result = try Import.read([file("ca-mtr-wg-301"), ("us-lax-wg-002.conf", Data("nonsense".utf8))])
-        #expect(result.servers.count == 1 && result.skipped == 1)
+        #expect(result.servers.count == 1 && result.left.count == 1)
     }
 
     @Test func saysWhatIsWrong() {
         #expect(throws: Import.Problem.nothingFound) { try Import.read([]) }
         #expect(throws: Import.Problem.nothingFound) { try Import.read([("a.zip", Made.zip([("readme.txt", Data())]))]) }
         #expect(throws: Import.Problem.notAZip) { try Import.read([("a.zip", Data("hello".utf8))]) }
-        #expect(throws: Import.Problem.severalKeys) { try Import.read([file("ca-mtr-wg-301"), file("ca-mtr-wg-302", key: "q")]) }
-        #expect(throws: Import.Problem.unreadable("home.conf", .unknownName)) { try Import.read([("home.conf", Data(Made.conf().utf8))]) }
+        #expect(throws: Import.Problem.unreadable("home.conf", .noKey)) { try Import.read([("home.conf", Data("nonsense".utf8))]) }
     }
 }

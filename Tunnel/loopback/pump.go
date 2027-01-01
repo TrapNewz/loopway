@@ -18,17 +18,20 @@ const (
 	bufferSize = headroom + 65535
 )
 
-// Pump runs a Device without any VPN: what isn't for the loopback is dropped. Nothing
-// else is routed into the tunnel then, so nothing else should come.
+// Pump runs a Device without any VPN. What isn't for the loopback goes to `others`, and is
+// dropped if there is nobody. Nothing else is routed into the tunnel then, so nothing else
+// should come.
 type Pump struct {
 	*Device
-	done chan struct{}
-	once sync.Once
+	done   chan struct{}
+	once   sync.Once
+	others func(packet []byte)
 }
 
-// Start reads until Close or until the device fails, which it tells `failed`.
-func Start(inner tun.Device, failed func(error)) *Pump {
-	pump := &Pump{Device: Wrap(inner, true), done: make(chan struct{})}
+// Start reads until Close or until the device fails, which it tells `failed`. `others` must not
+// keep the packet or wait.
+func Start(inner tun.Device, on bool, others func(packet []byte), failed func(error)) *Pump {
+	pump := &Pump{Device: Wrap(inner, on), done: make(chan struct{}), others: others}
 	// The device stops when nobody takes its news.
 	go func() {
 		for range inner.Events() {
@@ -46,7 +49,13 @@ func (p *Pump) run(failed func(error)) {
 		bufs[i] = make([]byte, bufferSize)
 	}
 	for {
-		if _, err := p.Read(bufs, sizes, headroom); err != nil {
+		kept, err := p.Read(bufs, sizes, headroom)
+		if p.others != nil {
+			for i := range kept {
+				p.others(bufs[i][headroom : headroom+sizes[i]])
+			}
+		}
+		if err != nil {
 			if errors.Is(err, tun.ErrTooManySegments) {
 				continue
 			}
@@ -56,6 +65,13 @@ func (p *Pump) run(failed func(error)) {
 			return
 		}
 	}
+}
+
+// Send hands one packet to iOS. If that fails, the next Read says why.
+func (p *Pump) Send(packet []byte) {
+	buf := make([]byte, headroom+len(packet))
+	copy(buf[headroom:], packet)
+	p.Write([][]byte{buf}, headroom)
 }
 
 // Done is closed when the pump has ended, also by itself.

@@ -5,19 +5,27 @@ struct DNSPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let hasVPN = model.settings.mode.hasVPN
-        if hasVPN { DNSState() } else { Note(t("dns.loopback.note")) }
+        let way = model.settings.mode.way
+        if way != .loopback { DNSState() } else { Note(t("dns.loopback.note")) }
         Group {
-            SwitchRow(
-                title: t("dns.override"), text: t("dns.override.text"),
-                isOn: Binding { model.settings.dns.isOverriding } set: { model.overrideDNS($0) }
-            )
-            .accessibilityIdentifier("dns.override")
-            .padding(.top, 9)
-            if model.settings.dns.isOverriding { DNSServers() } else { Filters() }
+            // Without a VPN there is no other DNS to go back to.
+            if way != .dns {
+                SwitchRow(
+                    title: t("dns.override"), text: t("dns.override.text"),
+                    isOn: Binding { model.settings.dns.isOverriding } set: { model.overrideDNS($0) }
+                )
+                .accessibilityIdentifier("dns.override")
+                .padding(.top, 9)
+            }
+            if way == .dns || model.settings.dns.isOverriding {
+                DNSServers()
+            } else if model.imported?.identities.contains(where: \.hasFilters) ?? true {
+                // Only some providers have a DNS that filters. Elsewhere these would do nothing.
+                Filters()
+            }
         }
-        .disabled(!hasVPN)
-        .opacity(hasVPN ? 1 : 0.45)
+        .disabled(way == .loopback)
+        .opacity(way == .loopback ? 0.45 : 1)
     }
 }
 
@@ -64,7 +72,10 @@ private struct DNSState: View {
         }
         .animation(Motion.spatial, value: model.dns.state)
         .task(id: Moment(phase: model.phase, dns: model.settings.dns)) {
-            if model.phase == .connected, model.dns.state == .unknown { await model.dns.check() }
+            // After a change the server from before still answers for a moment, and would count as
+            // the new one. The model looks by itself then, so this is only for when nobody did.
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled, model.phase == .connected, model.dns.state == .unknown { await model.dns.check() }
         }
     }
 
@@ -77,6 +88,8 @@ private struct DNSState: View {
         return switch model.dns.state {
         case .works(let milliseconds): t("dns.works", milliseconds)
         case .unknown, .checking, .fails: t("dns.checking")
+        // Not knowing isn't a no, and it isn't "wait a moment" either.
+        case .unclear: t("nextdns.usage.unclear")
         }
     }
 }
@@ -90,7 +103,7 @@ struct DNSProblem: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Label(t("dns.fails", name), systemImage: "exclamationmark.triangle.fill").font(.title2)
-                Text(t(canGoBack ? "dns.fails.text" : "dns.fails.vpn")).font(.label1).lineSpacing(2)
+                Text(t(canGoBack ? "dns.fails.text" : model.settings.mode.hasVPN ? "dns.fails.vpn" : "dns.fails.alone")).font(.label1).lineSpacing(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -108,20 +121,20 @@ struct DNSProblem: View {
         .onAppear { AccessibilityNotification.Announcement(t("dns.fails", name)).post() }
     }
 
-    private var canGoBack: Bool { model.settings.dns.isOverriding }
-    private var name: String { canGoBack ? Sentences.dns(model) : t("dns.vpn.inside") }
+    /// With the override on but nothing chosen, it is the VPN's own already.
+    private var canGoBack: Bool { model.settings.mode.hasVPN && model.ownDNS != nil }
+    private var name: String { model.ownDNS == nil ? t("dns.vpn.inside") : Sentences.dns(model) }
 }
 
 extension AppModel {
-    /// Only while a VPN is on. Otherwise the iPhone's own DNS answers.
-    var dnsFails: Bool { settings.mode.hasVPN && phase == .connected && dns.state == .fails }
+    /// Not with the loopback alone: then the iPhone's own DNS answers.
+    var dnsFails: Bool { settings.mode.way != .loopback && phase == .connected && dns.state == .fails }
 }
 
 extension Sentences {
     /// Whose DNS is set right now.
     static func dns(_ model: AppModel) -> String {
-        guard model.settings.dns.isOverriding else { return t("dns.vpn") }
-        return switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case nil: t("dns.vpn")
         case .nextDNS: "NextDNS"
         case .known(let known): name(known)
@@ -174,7 +187,7 @@ private struct DNSServers: View {
     private enum Row: Hashable { case pick(Pick), detail(Pick) }
 
     var body: some View {
-        Heading(words: t("dns.choose"))
+        Heading(words: t(model.settings.mode.way == .dns ? "dns.choose.alone" : "dns.choose"))
             .onAppear {
                 #if targetEnvironment(simulator)
                     // For pictures of the fields: `-open own`.
@@ -193,7 +206,8 @@ private struct DNSServers: View {
         }
         if isEncrypted {
             DNSWays()
-            Note(t("dns.siri"))
+            // Without a VPN iOS isn't told how lookups travel: Loopway encrypts them itself.
+            if model.settings.mode.hasVPN { Note(t("dns.siri")) }
         }
     }
 
@@ -204,7 +218,7 @@ private struct DNSServers: View {
     private var current: Pick? { opened ?? chosen }
 
     private var chosen: Pick? {
-        switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case nil: nil
         case .nextDNS: .nextDNS
         case .known(let known): .known(known)
@@ -220,7 +234,7 @@ private struct DNSServers: View {
     }
 
     private var isEncrypted: Bool {
-        switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case nil: false
         case .typed(let typed): typed.kind != .plain
         case .nextDNS, .known: true
@@ -304,7 +318,7 @@ private struct DNSWays: View {
     private var current: DNSWay { model.settings.dns.way ?? .https }
 
     private var canChoose: Bool {
-        switch model.settings.dns.chosen {
+        switch model.ownDNS {
         case .nextDNS, .known: true
         case .typed, nil: false
         }
@@ -335,7 +349,7 @@ private struct NextDNSProfile: View {
     private var profiles: some View {
         Flow {
             ForEach(model.nextDNS.profiles) { profile in
-                Chip(words: profile.name ?? profile.id, isOn: used == profile.id) { use(profile.id) }
+                Chip(words: profile.name ?? profile.id, isOn: used?.lowercased() == profile.id.lowercased()) { use(profile.id) }
             }
         }
     }
@@ -396,15 +410,22 @@ private struct OwnDNS: View {
 
     private func save() {
         guard !isLooking, !typed.isEmpty else { return }
+        let (asked, before) = (typed, model.settings.dns)
         isLooking = true
         Task {
             defer { isLooking = false }
             do throws(TypedServer.Problem) {
-                let server = try await TypedServer.read(typed)
+                let server = try await TypedServer.read(asked)
+                // It can take seconds. Whoever picked or typed another one meanwhile must not get
+                // this one after all.
+                guard typed == asked, model.settings.dns == before else { return }
                 model.chooseDNS(.typed(server))
                 typed = Sentences.text(server)
                 done()
-            } catch { withAnimation(Motion.fast) { problem = error } }
+            } catch {
+                guard typed == asked else { return }
+                withAnimation(Motion.fast) { problem = error }
+            }
         }
     }
 }

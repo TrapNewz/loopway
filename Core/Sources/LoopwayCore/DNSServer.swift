@@ -109,7 +109,7 @@ extension TypedDNS {
     /// Up to four addresses, `https://…`, or `tls://…`, which may also be only the name. Nothing if
     /// it is anything else. Without addresses, `host` has to be looked up before it can be used.
     public static func read(_ text: String) -> TypedDNS? {
-        let parts = text.split(whereSeparator: { ", ;\n\t\r".contains($0) }).map(String.init)
+        let parts = text.split(whereSeparator: { $0.isWhitespace || ",;".contains($0) }).map(String.init)
         guard let first = parts.first, text.utf8.count <= 500 else { return nil }
         if parts.allSatisfy(isUsable) {
             let addresses = parts.enumerated().filter { parts.firstIndex(of: $1) == $0 }.map(\.element)
@@ -155,7 +155,7 @@ extension TypedDNS {
     }
 
     /// A full name, like `dns.example`, in small letters.
-    private static func name(_ text: String) -> String? {
+    static func name(_ text: String) -> String? {
         let name = (text.hasSuffix(".") ? String(text.dropLast()) : text).lowercased()
         let labels = name.split(separator: ".", omittingEmptySubsequences: false)
         guard name.utf8.count <= 253, labels.count > 1, labels.last?.allSatisfy(\.isNumber) == false,
@@ -171,7 +171,7 @@ extension TypedDNS {
     }
 
     private static let nowhere = [
-        "0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3", "\(NetworkPlan.loopback)/32", "\(NetworkPlan.ownAddress)/32", "::/127", "ff00::/8", "fe80::/10",
+        "0.0.0.0/8", "127.0.0.0/8", "224.0.0.0/3", "\(NetworkPlan.loopback)/32", "\(NetworkPlan.ownDNS)/32", "\(NetworkPlan.ownAddress)/32", "::/127", "ff00::/8", "fe80::/10",
         // IPv4 written as IPv6. The second kind is made up by mobile networks and only works there.
         "::ffff:0:0/96", "64:ff9b::/96",
     ].compactMap(IPRange.init)

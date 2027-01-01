@@ -1,5 +1,20 @@
 # News
 
+## 0.3.0
+More files, only a DNS if you like, and NextDNS with its own place and a live log. Tested automatically, but not yet on an iPhone.
+
+- Only a DNS: works without a VPN and without a file. Your IP address isn't hidden then, and Loopway says so.
+- NextDNS has its own place in the bar, with a log that shows new lookups live, what was blocked and why.
+- Configuration files (.yaml): Loopway takes their WireGuard servers, turns the loopback on if the file asks for it, and tells you what it left out.
+- WireGuard files of more providers, and of your own server at home. The names no longer matter.
+- Importing is sorted by kind of file, and you can take out a single one. OpenVPN files don't work yet.
+- Smart still takes the lowest ms, but a short network gap no longer leaves you on a slower server. The live log names both times.
+- Your location: Loopway asks once, keeps the last place longer, and explains what "Allow Once" does.
+- The first row in Settings is called Connection now.
+- Many fixes: switching to a server with another key could lock up, IPv6 could go around the VPN, wrong "not working" messages, and more.
+
+Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.
+
 ## 0.2.1
 Fixed: the NextDNS page said "NextDNS can't be reached" on an iPhone that was using it. Loopway got NextDNS's web page instead of the plain answer, because it asked in the wrong way. Now it asks like NextDNS's own test tool.
 

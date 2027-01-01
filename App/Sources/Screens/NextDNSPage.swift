@@ -1,11 +1,90 @@
 import LoopwayCore
 import SwiftUI
 
+/// In Settings: the account, and everything about it.
 struct NextDNSPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.nextDNS.hasKey { Account() } else { KeyEntry() }
+        if model.nextDNS.hasKey {
+            NextDNSParts()
+            Heading(words: t("nextdns.account"))
+            SwitchRow(
+                title: t("nextdns.tab"), text: t("nextdns.tab.text"),
+                isOn: Binding { model.showsNextDNSTab } set: { model.showNextDNSTab($0) }
+            )
+            .accessibilityIdentifier("nextdns.tab")
+            Note(t("nextdns.disconnect.note"))
+            AskedTwice(words: t("nextdns.disconnect"), question: t("nextdns.disconnect.sure"), yes: t("nextdns.disconnect.yes")) {
+                withAnimation(Motion.spatial) { model.forgetNextDNSKey() }
+            }
+        } else {
+            KeyEntry()
+        }
+    }
+}
+
+/// The same with a place of its own in the bar at the bottom.
+struct NextDNSScreen: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var palette
+    @Environment(\.insets) private var insets
+
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: "NextDNS")
+                        .font(.display)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.top, insets.top + 28)
+                        .padding(.bottom, 12)
+                        .accessibilityAddTraits(.isHeader)
+                        .id("top")
+                    NextDNSParts()
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, insets.bottom + 110)
+            }
+            .scrollDismissesKeyboard(.immediately)
+            .overlay(alignment: .top) {
+                let held = model.nextDNS.log.held
+                if held > 0 {
+                    Button(t(held == 1 ? "nextdns.log.new.one" : "nextdns.log.new", held)) { withAnimation(Motion.spatial) { reader.scrollTo("top", anchor: .top) } }
+                        .buttonStyle(MaterialButton())
+                        .padding(.top, insets.top + 8)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("nextdns.log.new")
+                }
+            }
+        }
+    }
+}
+
+/// The numbers or the log.
+private struct NextDNSParts: View {
+    @State private var part = Part.dashboard
+
+    enum Part: String, CaseIterable { case dashboard, log }
+
+    var body: some View {
+        Flow {
+            ForEach(Part.allCases, id: \.self) { one in
+                Chip(words: t("nextdns.part.\(one.rawValue)"), isOn: part == one) { withAnimation(Motion.color) { part = one } }
+                    .accessibilityIdentifier("nextdns.part.\(one.rawValue)")
+            }
+        }
+        .padding(.bottom, 8)
+        .onAppear {
+            #if targetEnvironment(simulator)
+                if let wanted = UserDefaults.standard.string(forKey: "part").flatMap(Part.init) { part = wanted }
+            #endif
+        }
+        switch part {
+        case .dashboard: Dashboard()
+        case .log: LookupLog()
+        }
     }
 }
 
@@ -18,7 +97,7 @@ extension NextDNSModel {
 }
 
 /// What went wrong with NextDNS, in words.
-private func words(for problem: NextDNS.Problem) -> String {
+func words(for problem: NextDNS.Problem) -> String {
     switch problem {
     case .wrongKey: t("nextdns.problem.key")
     case .noProfile: t("nextdns.problem.profile")
@@ -73,25 +152,23 @@ private struct KeyEntry: View {
 
 // MARK: With a key
 
-private struct Account: View {
+private struct Dashboard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scene
 
     var body: some View {
         let account = model.nextDNS
         UsageCard()
-        if account.profiles.count > 1 { ProfileChips() }
+        // Also a single one, if the chosen one is gone. There would be no way out otherwise.
+        if account.profiles.count > 1 || (account.problem == .noProfile && !account.profiles.isEmpty) { ProfileChips() }
         RangeChips()
         if let problem = account.problem { FieldProblem(words(for: problem)) }
         Numbers(dashboard: account.dashboard ?? NextDNS.Dashboard(range: account.range), isLoaded: account.dashboard != nil)
             // The old numbers stay until the new ones are here, but they look old.
             .opacity(isOld ? 0.5 : 1)
             .animation(Motion.color, value: isOld)
-        Loaded()
-        Heading(words: t("nextdns.disconnect"))
-        Note(t("nextdns.disconnect.note"))
-        AskedTwice(words: t("nextdns.disconnect"), question: t("nextdns.disconnect.sure"), yes: t("nextdns.disconnect.yes")) {
-            withAnimation(Motion.spatial) { model.forgetNextDNSKey() }
-        }
+        // Which websites were looked up is nobody's business in the overview of open apps.
+        Group { Loaded() }.opacity(scene == .background ? 0 : 1)
     }
 
     private var isOld: Bool {
@@ -103,11 +180,15 @@ private struct Account: View {
 /// Whether this iPhone's lookups arrive at NextDNS.
 private struct UsageCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scene
+    /// Not only covered for a moment, like by the Control Center.
+    @State private var wasAway = false
 
     /// Asked again when one of these changes.
     private struct Moment: Hashable {
         var phase: AppModel.Phase
         var isUsed: Bool
+        var profile: String?
     }
 
     var body: some View {
@@ -116,12 +197,19 @@ private struct UsageCard: View {
             RefreshButton(words: t("nextdns.usage.check"), isTurning: account.usage == .checking) { await account.checkUsage() }
         }
         .animation(Motion.color, value: account.usage)
-        .task(id: Moment(phase: model.phase, isUsed: model.usesNextDNS)) {
-            guard model.phase == .connected || model.phase == .off else { return }
-            await account.checkUsage()
+        .task(id: Moment(phase: model.phase, isUsed: model.usesNextDNS, profile: account.profile)) {
+            await check()
+        }
+        // Meanwhile another app may answer lookups, and the numbers are from before.
+        .onChange(of: scene) { _, new in
+            if new == .background { wasAway = true }
+            guard new == .active, wasAway else { return }
+            wasAway = false
+            Task { await account.refresh() }
+            Task { await check() }
         }
         if canUse, let resolver = account.resolver {
-            Button(t("nextdns.use")) { model.chooseDNS(.nextDNS(resolver)) }
+            Button(t(model.settings.mode.hasVPN ? "nextdns.use" : "nextdns.use.alone")) { model.chooseDNS(.nextDNS(resolver)) }
                 .buttonStyle(MaterialButton(kind: .tonal, isWide: true))
                 .accessibilityIdentifier("nextdns.use")
                 .padding(.top, 9)
@@ -129,7 +217,12 @@ private struct UsageCard: View {
         }
     }
 
-    private var canUse: Bool { model.settings.mode.hasVPN && !model.usesNextDNS }
+    private func check() async {
+        guard model.phase == .connected || model.phase == .off else { return }
+        await model.nextDNS.checkUsage()
+    }
+
+    private var canUse: Bool { model.settings.mode.way != .loopback && !model.usesNextDNS }
 
     private var isActive: Bool { if case .active = model.nextDNS.usage { true } else { false } }
 
@@ -180,7 +273,7 @@ private struct UsageCard: View {
     }
 }
 
-private struct ProfileChips: View {
+struct ProfileChips: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -210,10 +303,7 @@ private struct RangeChips: View {
         }
         .padding(.bottom, 6)
         // Whoever opens the page wants today's numbers, but not at every look.
-        .task {
-            let age = model.nextDNS.loadedAt.map { Date.now.timeIntervalSince($0) } ?? .infinity
-            if age > 60 { await model.nextDNS.load() }
-        }
+        .task { await model.nextDNS.refresh() }
     }
 }
 

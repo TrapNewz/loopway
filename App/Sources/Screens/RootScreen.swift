@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum Tab: String, CaseIterable {
-    case home, servers, settings
+    case home, servers, nextdns, settings
 
     var icon: String {
         switch self {
         case .home: "house.fill"
         case .servers: "globe.americas.fill"
+        case .nextdns: "chart.bar.fill"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -23,19 +24,51 @@ struct RootScreen: View {
 
     var body: some View {
         @Bindable var model = model
+        screens
+            .task(id: model.told) { await tell() }
+            .sensoryFeedback(trigger: model.told) { _, _ in
+                switch model.notice {
+                case .imported: .success
+                case .failed(.notYet): .warning
+                case .failed, .unreadable: .error
+                case nil: nil
+                }
+            }
+            // Here and not on its own screen: that one is new each time, and only a change is felt.
+            .sensoryFeedback(trigger: model.trouble) { _, new in new == nil ? nil : .error }
+            .onChange(of: stage.open) { old, _ in if old == SettingsPage.files.rawValue { (model.result, model.notice) = (nil, nil) } }
+            .onChange(of: model.hasStarted) {
+                // After the first launch, also a second one, it goes on at home.
+                stage.set(nil)
+                tab = .home
+            }
+            // The account can go while its tab is open.
+            .onChange(of: tabs) { _, new in if !new.contains(tab) { go(.home) } }
+            .fullScreenCover(item: $model.trouble) { trouble in
+                Themed(look: model.look) { TroubleScreen(trouble: trouble) }.environment(model)
+            }
+            .onOpenURL { url in Task { await model.add([url]) } }
+            .task(id: scene == .active) { if scene == .active { await model.live() } }
+            // Changing the language draws everything again.
+            .id(model.language)
+            .onAppear(perform: pose)
+    }
+
+    private var screens: some View {
         GeometryReader { area in
             ZStack(alignment: .bottom) {
                 ground.ignoresSafeArea()
                 if model.hasStarted {
                     ZStack {
                         switch tab {
-                        case .home: HomeScreen(shared: shared) { go(.servers) }.transition(.opacity)
-                        case .servers: ServersScreen(stage: stage, shared: shared).transition(.opacity)
+                        case .home: HomeScreen(shared: shared, openServers: { go(.servers) }, openFiles: openFiles, openDNS: { open(.dns) }).transition(.opacity)
+                        case .servers: ServersScreen(stage: stage, shared: shared, openFiles: openFiles).transition(.opacity)
+                        case .nextdns: NextDNSScreen().transition(.opacity)
                         case .settings: SettingsScreen(stage: stage).transition(.opacity)
                         }
                     }
                     .accessibilityHidden(stage.open != nil)
-                    BottomBar(tab: tab, go: go)
+                    BottomBar(tabs: tabs, tab: tab, go: go)
                         .accessibilityHidden(stage.open != nil)
                         .offset(y: stage.progress > 0 && !Motion.isReduced ? stage.progress * 160 : 0)
                         .opacity(stage.open != nil && Motion.isReduced ? 0 : 1)
@@ -44,7 +77,15 @@ struct RootScreen: View {
                 } else {
                     WelcomeScreen().transition(.opacity)
                 }
-                if let notice = model.notice { NoticeBar(notice: notice).zIndex(3) }
+                if let notice = model.notice, !isTold(notice) {
+                    let report = Report(notice, model)
+                    NoticeBar(report: report, isOnTop: !model.hasStarted) {
+                        model.notice = nil
+                        // There is more to read about it there.
+                        if report.mood != .good, model.hasStarted, stage.open == nil { openFiles() }
+                    }
+                    .zIndex(3)
+                }
             }
             .frame(width: area.size.width, height: area.size.height + area.safeAreaInsets.top + area.safeAreaInsets.bottom)
             .coordinateSpace(.named("stage"))
@@ -52,14 +93,6 @@ struct RootScreen: View {
             .ignoresSafeArea()
         }
         .ignoresSafeArea(.keyboard, edges: stage.open == nil ? .all : [])
-        .fullScreenCover(item: $model.trouble) { trouble in
-            Themed(look: model.look) { TroubleScreen(trouble: trouble) }.environment(model)
-        }
-        .onOpenURL { url in Task { await model.add([url]) } }
-        .task(id: scene == .active) { if scene == .active { await model.live() } }
-        // Changing the language draws everything again.
-        .id(model.language)
-        .onAppear(perform: pose)
     }
 
     /// The whole screen changes with the connection, but only where the connection is shown.
@@ -72,8 +105,42 @@ struct RootScreen: View {
         }
     }
 
+    private var tabs: [Tab] { Tab.allCases.filter { $0 != .nextdns || model.nextDNS.hasKey && model.showsNextDNSTab } }
+
     private func go(_ new: Tab) {
         withAnimation(Motion.spatial) { tab = new }
+    }
+
+    private func openFiles() { open(.files) }
+
+    /// The card has to be on the screen before it can grow.
+    private func open(_ page: SettingsPage) {
+        go(.settings)
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            if tab == .settings, stage.open == nil { stage.show(page.rawValue) }
+        }
+    }
+
+    /// The page with the files says it in full, and so does the first step, if it went wrong.
+    private func isTold(_ notice: AppModel.Notice) -> Bool {
+        if model.hasStarted { return stage.open == SettingsPage.files.rawValue }
+        if case .imported = notice { return false }
+        return !model.canConnect
+    }
+
+    /// Says it aloud, and takes the bar away after a while.
+    private func tell() async {
+        guard let notice = model.notice else { return }
+        let report = Report(notice, model)
+        // VoiceOver is still busy with what closed or opened just now.
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled else { return }
+        AccessibilityNotification.Announcement(isTold(notice) ? report.whole : report.short).post()
+        // Whoever has more to read gets longer.
+        try? await Task.sleep(for: .seconds(report.mood == .good ? 4 : 10))
+        guard !Task.isCancelled else { return }
+        withAnimation(Motion.spatial) { model.notice = nil }
     }
 
     @ViewBuilder private func page(_ id: String) -> some View {
@@ -81,6 +148,10 @@ struct RootScreen: View {
             CityPage(city: city, stage: stage)
         } else if let page = SettingsPage(rawValue: id) {
             SettingsPageView(page: page, stage: stage)
+        } else {
+            // Files with a new key can take the servers of an open city away. Without its page
+            // there would be no way back either.
+            Color.clear.onAppear { stage.set(nil) }
         }
     }
 
@@ -99,6 +170,7 @@ extension Trouble: Identifiable {
 
 /// Material's bottom bar: a pill moves to the chosen place.
 private struct BottomBar: View {
+    var tabs: [Tab]
     var tab: Tab
     var go: (Tab) -> Void
     @Environment(\.palette) private var palette
@@ -107,7 +179,7 @@ private struct BottomBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Tab.allCases, id: \.self) { one in
+            ForEach(tabs, id: \.self) { one in
                 Button { go(one) } label: {
                     VStack(spacing: 4) {
                         Image(systemName: one.icon)
@@ -121,6 +193,9 @@ private struct BottomBar: View {
                             }
                         Text(t("tab.\(one.rawValue)"))
                             .font(.small)
+                            // Four of them, with large text on a small iPhone: never a word in two lines.
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(tab == one ? palette[.onSurface] : palette[.onSurfaceVariant])
                     }
                     .frame(maxWidth: .infinity)
@@ -144,56 +219,30 @@ private struct BottomBar: View {
     }
 }
 
-/// What came of an import, for a few seconds.
+/// What came of an import, for a few seconds. A tap takes it away, or shows all of it.
 private struct NoticeBar: View {
-    var notice: AppModel.Notice
-    @Environment(AppModel.self) private var model
+    var report: Report
+    /// In the first launch the buttons are at the bottom.
+    var isOnTop: Bool
+    var tap: () -> Void
     @Environment(\.palette) private var palette
     @Environment(\.insets) private var insets
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 20, weight: .semibold))
-            Text(words).font(.label1).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(18)
-        .foregroundStyle(isGood ? palette[.onTertiaryContainer] : palette[.onErrorContainer])
-        .background(isGood ? palette[.tertiaryContainer] : palette[.errorContainer], in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, insets.bottom + 84)
-        .onTapGesture { hide() }
-        .transition(Motion.isReduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-        .sensoryFeedback(isGood ? .success : .error, trigger: notice, condition: { _, _ in true })
-        .task(id: notice) {
-            AccessibilityNotification.Announcement(words).post()
-            // Whoever has to read why it failed gets longer.
-            try? await Task.sleep(for: .seconds(isGood ? 4 : 9))
-            if !Task.isCancelled { hide() }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("notice")
-    }
-
-    private func hide() { withAnimation(Motion.spatial) { model.notice = nil } }
-
-    private var isGood: Bool { if case .imported = notice { true } else { false } }
-
-    private var words: String {
-        switch notice {
-        case .imported(let servers, let skipped):
-            (servers == 1 ? t("import.one") : t("import.done", servers)) + (skipped > 0 ? " " + t("import.skipped", skipped) : "")
-        case .unreadable: t("import.unreadable")
-        case .failed(let problem):
-            switch problem {
-            case .nothingFound: t("import.nothing")
-            case .notAZip, .damaged: t("import.damaged")
-            case .locked: t("import.locked")
-            case .tooLarge: t("import.large")
-            case .severalKeys: t("import.keys")
-            case .unreadable(_, .unknownName): t("import.name")
-            case .unreadable: t("import.file")
+        Button { withAnimation(Motion.spatial, tap) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: report.mood.icon).font(.system(size: 20, weight: .semibold)).accessibilityHidden(true)
+                Text(report.short).font(.label1).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(18)
+            .foregroundStyle(palette[report.mood.ink])
+            .background(palette[report.mood.paper], in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
+        .buttonStyle(Soft())
+        .padding(.horizontal, 16)
+        .padding(isOnTop ? .top : .bottom, isOnTop ? insets.top + 8 : insets.bottom + 84)
+        .frame(maxHeight: .infinity, alignment: isOnTop ? .top : .bottom)
+        .transition(Motion.isReduced ? .opacity : .offset(y: isOnTop ? -160 : 200).combined(with: .opacity))
+        .accessibilityIdentifier("notice")
     }
 }

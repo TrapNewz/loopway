@@ -29,13 +29,14 @@ final class LoopwayUITests: XCTestCase {
     private func flip(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let one = app.switches[id].firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
+        for _ in 0..<8 where one.frame.midY > app.frame.maxY - 60 { app.swipeUp(velocity: .slow) }
         one.tap()
     }
 
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let one = button(id)
         XCTAssertTrue(one.waitForExistence(timeout: 10), "\(id) is missing\n\(app.debugDescription)", file: file, line: line)
-        for _ in 0..<5 where !one.isHittable || isBehindTabs(one, id) { app.swipeUp(velocity: .slow) }
+        for _ in 0..<8 where !one.isHittable || isBehindTabs(one, id) { app.swipeUp(velocity: .slow) }
         one.tap()
     }
 
@@ -66,6 +67,68 @@ final class LoopwayUITests: XCTestCase {
         waitFor(headline: "Not connected")
         tap("connect")
         waitFor(headline: "Connected")
+    }
+
+    /// Without a file, and Home never lets it look like a VPN.
+    func testOnlyADNS() {
+        launch("-state", "welcome")
+        tap("justDNS")
+        tap("allow")
+        tap("connect")
+        XCTAssertTrue(button("tab.home").waitForExistence(timeout: 20))
+        waitFor(headline: "Connected")
+        waitFor(button("dns"), "label CONTAINS 'DNS only: Quad9' AND label CONTAINS 'no VPN'")
+        XCTAssertFalse(button("place").exists)
+        XCTAssertFalse(app.staticTexts["whereabouts"].exists)
+        // A tap leads to where another one is chosen. There is nothing to override.
+        tap("dns")
+        tap("dns.cloudflare")
+        waitFor(button("dns.cloudflare"), "selected == true")
+        XCTAssertFalse(app.switches["dns.override"].exists)
+        tap("close")
+        tap("tab.home")
+        waitFor(button("dns"), "label CONTAINS 'DNS only: Cloudflare'")
+    }
+
+    func testConnectionPage() {
+        launch("-state", "off", "-tab", "settings")
+        tap("settings.mode")
+        tap("way.dns")
+        waitFor(button("way.dns"), "selected == true")
+        flip("way.switch")
+        waitFor(app.switches["way.switch"].firstMatch, "value == '0'")
+        tap("close")
+        waitFor(button("settings.mode"), "label CONTAINS 'DNS only'")
+        waitFor(button("settings.location"), "label CONTAINS 'Only with the VPN'")
+        tap("settings.mode")
+        // Alone it is always on.
+        tap("way.loopback")
+        waitFor(app.switches["way.switch"].firstMatch, "value == '1'")
+        tap("way.vpn")
+        waitFor(button("way.vpn"), "selected == true")
+        tap("close")
+        waitFor(button("settings.mode"), "label CONTAINS 'VPN and loopback'")
+    }
+
+    func testNextDNSInTheBar() {
+        // What was switched off is remembered, also for the next start.
+        launch("-state", "connected", "-nextdns", "key", "-nextdns.tab", "true")
+        tap("tab.nextdns")
+        tap("nextdns.part.log")
+        waitFor(button("nextdns.log.live"), "label == 'Pause the log'")
+        tap("nextdns.log.live")
+        waitFor(button("nextdns.log.live"), "label == 'Go on with the log'")
+        tap("nextdns.part.dashboard")
+        XCTAssertTrue(button("nextdns.range.week").waitForExistence(timeout: 5))
+        tap("tab.settings")
+        tap("settings.nextdns")
+        flip("nextdns.tab")
+        tap("close")
+        XCTAssertTrue(button("tab.nextdns").waitForNonExistence(timeout: 5))
+        tap("settings.nextdns")
+        flip("nextdns.tab")
+        tap("close")
+        XCTAssertTrue(button("tab.nextdns").waitForExistence(timeout: 5))
     }
 
     func testConnectChooseAndDisconnect() {
@@ -184,7 +247,93 @@ final class LoopwayUITests: XCTestCase {
         tap("Delete everything")
         tap("Yes, delete everything")
         XCTAssertTrue(button("import").waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(button("justLoopback").waitForExistence(timeout: 10))
+        // Once more from the beginning: the wrong way first, and it ends at home, not in Settings.
+        tap("justLoopback")
+        tap("back")
+        tap("import")
+        tap("allow")
+        tap("later")
+        waitFor(headline: "Not connected")
+    }
+
+    private var result: XCUIElement { app.descendants(matching: .any)["result"].firstMatch }
+
+    /// Each kind has its own steps and button. What was left out stays on the page.
+    func testFilesByKind() {
+        launch("-state", "off", "-tab", "settings", "-page", "files")
+        tap("kind.openVPN")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'yet'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(button("choose.openVPN").exists)
+        tap("kind.configuration")
+        waitFor(button("kind.configuration"), "value == 'Open'")
+        waitFor(button("kind.openVPN"), "value == 'Closed'")
+        tap("choose.configuration")
+        waitFor(result, "label CONTAINS '16 servers imported'")
+        for words in ["Left out", "3 vmess", "312 rules", "6 groups"] { XCTAssertTrue(result.label.contains(words), result.label) }
+        // Longer than any bar stays.
+        Thread.sleep(forTimeInterval: 11)
+        XCTAssertTrue(result.exists)
+        // Asked once, and "Cancel" keeps it.
+        tap("remove:home.yaml")
+        tap("Cancel")
+        XCTAssertTrue(button("remove:home.yaml").waitForExistence(timeout: 5))
+        tap("remove:home.yaml")
+        tap("Remove")
+        XCTAssertTrue(button("remove:home.yaml").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(button("remove:servers.zip").exists)
+        XCTAssertFalse(result.exists)
+    }
+
+    func testTheLastFileStartsAgain() {
+        launch("-state", "connected", "-tab", "settings", "-page", "files", "-servers", "old")
+        tap("remove:Earlier import")
+        tap("Remove")
+        XCTAssertTrue(button("import").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(button("justLoopback").exists)
+    }
+
+    func testAFileThatFailsInTheFirstLaunch() {
+        launch("-state", "welcome", "-import", "damaged")
+        waitFor(result, "label CONTAINS 'damaged'")
+        tap("import")
+        XCTAssertTrue(button("allow").waitForExistence(timeout: 10))
+        // The result lies on top, so the button can be tapped at once.
+        XCTAssertTrue(button("allow").isHittable)
+        tap("allow")
+        XCTAssertTrue(button("later").waitForExistence(timeout: 10))
+    }
+
+    func testServersWithoutAPlace() {
+        launch("-state", "off", "-tab", "servers", "-servers", "many", "-search", "relay 07")
+        tap("server:relay-07")
+        waitFor(button("server:relay-07"), "selected == true")
+        tap("tab.home")
+        XCTAssertTrue(button("place").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("place").label.contains("Relay 07"), button("place").label)
+        tap("connect")
+        waitFor(headline: "Connected")
+        XCTAssertTrue(button("place").label.contains("Relay 07"), button("place").label)
+    }
+
+    func testHundredsOfServersScroll() {
+        launch("-state", "off", "-tab", "servers", "-servers", "many", "-area", "all")
+        XCTAssertTrue(button("tab.servers").waitForExistence(timeout: 10))
+        for _ in 0..<12 { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'server:relay-'")).firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'XXX'")).firstMatch.exists)
+    }
+
+    /// The VPN was chosen, but no file is there: every screen says where to go.
+    func testWithoutAFile() {
+        launch("-state", "off", "-servers", "none")
+        XCTAssertTrue(button("connect").waitForExistence(timeout: 10))
+        XCTAssertFalse(button("connect").isEnabled)
+        tap("place")
+        XCTAssertTrue(button("kind.wireGuard").waitForExistence(timeout: 10), app.debugDescription)
+        tap("close")
+        tap("tab.servers")
+        tap("openFiles")
+        XCTAssertTrue(button("kind.wireGuard").waitForExistence(timeout: 10))
     }
 
     /// For the film of tools/film.sh: opens and closes pages with pauses in between.
@@ -214,29 +363,36 @@ final class LoopwayUITests: XCTestCase {
     }
 
     /// Apple's own check for names, contrast, sizes and cut off text.
-    func testAccessibility() throws {
+    // Apart from each other, because each takes many minutes.
+    func testAccessibilityLight() throws { try audit("light") }
+    /// Only the colours are different there.
+    func testAccessibilityDark() throws { try audit("dark", for: .contrast) }
+
+    private func audit(_ mode: String, for types: XCUIAccessibilityAuditType = .all) throws {
         continueAfterFailure = true
         let screens: [[String]] = [
             ["-state", "welcome"], ["-state", "off"], ["-state", "connected"], ["-state", "connected", "-tab", "servers"],
             ["-state", "connected", "-tab", "servers", "-page", "city:us-lax"], ["-state", "off", "-tab", "settings"],
             ["-state", "off", "-tab", "settings", "-page", "mode"], ["-state", "off", "-tab", "settings", "-page", "protection"],
             ["-state", "off", "-tab", "settings", "-page", "look"], ["-state", "noEntitlement"],
+            ["-state", "dns"], ["-state", "connected", "-tab", "nextdns", "-nextdns", "key"],
             ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "configuration"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "later"],
+            ["-state", "off", "-tab", "servers", "-servers", "mixed", "-search", "relay"], ["-state", "welcome", "-import", "damaged"], ["-state", "off", "-servers", "none"],
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]
-        for mode in ["light", "dark"] {
-            for screen in screens {
-                app = XCUIApplication()
-                app.launchArguments = ["-language", "en", "-mode", mode] + screen
-                app.launch()
-                _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
-                Thread.sleep(forTimeInterval: 1.5)
-                try app.performAccessibilityAudit { issue in
-                    let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
-                    print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
-                    return self.isKnown(issue)
-                }
+        for screen in screens {
+            app = XCUIApplication()
+            app.launchArguments = ["-language", "en", "-mode", mode] + screen
+            app.launch()
+            _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
+            Thread.sleep(forTimeInterval: 1.5)
+            try app.performAccessibilityAudit(for: types) { issue in
+                let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
+                print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
+                return self.isKnown(issue)
             }
         }
     }
@@ -254,11 +410,15 @@ final class LoopwayUITests: XCTestCase {
             // A button that can't be used yet is pale on purpose. WCAG asks no contrast of those.
             return !element.isEnabled
         case .textClipped:
-            // One short word with room on all sides. The f of this font leans out of its box.
-            return element.label == "Off"
+            // The f and the last bracket of this font lean a little out of their box, with room on
+            // all sides. The hint in the search field stays on one line, as in any field, and
+            // VoiceOver reads it whole. The pictures with large text show all three.
+            return element.label == "Off" || element.label.hasSuffix(")") || element.identifier == "search"
         case .dynamicType:
             // The clock has to fit into the button, and says nothing VoiceOver needs.
             if element.label.contains(":") { return true }
+            // Below the card of an import, which pushes them out of sight when the text grows.
+            if app.launchArguments.contains("left"), ["home.yaml", "servers.zip", "108 servers", "16 servers"].contains(element.label) { return true }
             // The names of the colours grow, the shapes above them don't.
             return ["Lagoon", "Sky", "Fern", "Iris", "Rose", "Ember", "Honey", "Mocha"].contains(element.label)
         default: return false

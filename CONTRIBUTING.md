@@ -4,7 +4,7 @@ Thank you! Bug reports, tests on real iPhones, corrections to the French, and co
 
 ## Reports
 
-Use the issue forms. **Never attach your Mullvad files or keys.** The live log (Settings › Live log) is cleaned, but read it before you share it.
+Use the issue forms. **Never attach your VPN files or keys.** The live log (Settings › Live log) is cleaned, but read it before you share it.
 
 ## Code
 

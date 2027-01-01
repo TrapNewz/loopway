@@ -86,12 +86,18 @@ func newKey() *ecdh.PrivateKey {
 // server is one out there, on a port of this computer.
 type server struct {
 	key    *ecdh.PrivateKey
+	shared string
 	inside *madeUp
 	device *device.Device
 	port   string
 }
 
 func newServer(t *testing.T, client *ecdh.PrivateKey) server {
+	return newServerWith(t, client, "", device.NewLogger(device.LogLevelSilent, ""))
+}
+
+// newServerWith is one that shares a second secret with the client, and writes a log.
+func newServerWith(t *testing.T, client *ecdh.PrivateKey, shared string, log *device.Logger) server {
 	t.Helper()
 	free, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
@@ -99,10 +105,10 @@ func newServer(t *testing.T, client *ecdh.PrivateKey) server {
 	}
 	_, port, _ := net.SplitHostPort(free.LocalAddr().String())
 	free.Close()
-	s := server{key: newKey(), inside: newMadeUp(), port: port}
-	s.device = device.NewDevice(s.inside, conn.NewStdNetBind(), device.NewLogger(device.LogLevelSilent, ""))
+	s := server{key: newKey(), shared: shared, inside: newMadeUp(), port: port}
+	s.device = device.NewDevice(s.inside, conn.NewStdNetBind(), log)
 	t.Cleanup(s.device.Close)
-	if err := s.device.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%s\npublic_key=%x\nallowed_ip=0.0.0.0/0\n", s.key.Bytes(), port, client.PublicKey().Bytes())); err != nil {
+	if err := s.device.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%s\npublic_key=%x\n%sallowed_ip=0.0.0.0/0\n", s.key.Bytes(), port, client.PublicKey().Bytes(), s.sharedLine())); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.device.Up(); err != nil {
@@ -111,10 +117,17 @@ func newServer(t *testing.T, client *ecdh.PrivateKey) server {
 	return s
 }
 
+func (s server) sharedLine() string {
+	if s.shared == "" {
+		return ""
+	}
+	return "preshared_key=" + s.shared + "\n"
+}
+
 // settings are what the app writes for this server.
 func (s server) settings(client *ecdh.PrivateKey) string {
-	return fmt.Sprintf("private_key=%x\nreplace_peers=true\npublic_key=%x\nendpoint=127.0.0.1:%s\npersistent_keepalive_interval=25\nreplace_allowed_ips=true\nallowed_ip=0.0.0.0/0\n",
-		client.Bytes(), s.key.PublicKey().Bytes(), s.port)
+	return fmt.Sprintf("private_key=%x\nreplace_peers=true\npublic_key=%x\n%sendpoint=127.0.0.1:%s\npersistent_keepalive_interval=25\nreplace_allowed_ips=true\nallowed_ip=0.0.0.0/0\n",
+		client.Bytes(), s.key.PublicKey().Bytes(), s.sharedLine(), s.port)
 }
 
 // calls makes this server ask the client for a new handshake, as it does for two minutes when
@@ -194,6 +207,80 @@ func TestTheOldServerIsNotHeardAnymore(t *testing.T) {
 	new.hears(t, phone, "another packet at the second server")
 }
 
+// Servers of two providers: each knows the phone by another key, and one shares a second secret
+// with it. The one that is left must never be called with the key for the other, also while a lot
+// is being sent.
+func TestAnotherIdentity(t *testing.T) {
+	forFirst, forSecond := newKey(), newKey()
+	heard := &notes{}
+	shared := fmt.Sprintf("%x", newKey().Bytes())
+	first, second := newServerWith(t, forFirst, "", heard.logger()), newServerWith(t, forSecond, shared, heard.logger())
+	phone := newMadeUp()
+	tunnel, err := start(phone, first.settings(forFirst), true, (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.wireguard.Close()
+	first.hears(t, phone, "a packet at the first server")
+
+	phone.endless.Store(true)
+	phone.in <- hello
+	for range 50 {
+		if err := tunnel.set(second.settings(forSecond)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Millisecond)
+		if err := tunnel.set(first.settings(forFirst)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	phone.endless.Store(false)
+	// Two right calls within 20 ms are refused as well.
+	if count := heard.count("Received invalid initiation") - heard.count("handshake flood") - heard.count("handshake replay"); count != 0 {
+		t.Errorf("a server was called %d times with the key for the other", count)
+	}
+
+	// To the one with the second secret, and back to the one without: nothing of it may be left.
+	time.Sleep(100 * time.Millisecond)
+	if err := tunnel.set(second.settings(forSecond)); err != nil {
+		t.Fatal(err)
+	}
+	second.hears(t, phone, "a packet at the server with a second secret")
+	if err := tunnel.set(first.settings(forFirst)); err != nil {
+		t.Fatal(err)
+	}
+	first.hears(t, phone, "a packet at the server without one")
+	settings, _ := tunnel.wireguard.IpcGet()
+	if strings.Contains(settings, shared) {
+		t.Error("the second secret is left")
+	}
+	if strings.Count(settings, "public_key=") != 1 {
+		t.Error("the other server is still there")
+	}
+}
+
+// After a change of the network only the address of the server is written again. If that server is
+// gone by then, it must not come back.
+func TestAnAddressAloneBringsNoServerBack(t *testing.T) {
+	client := newKey()
+	old, new := newServer(t, client), newServer(t, client)
+	tunnel, err := start(newMadeUp(), old.settings(client), true, (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.wireguard.Close()
+	if err := tunnel.set(new.settings(client)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tunnel.set(fmt.Sprintf("public_key=%x\nupdate_only=true\nendpoint=127.0.0.1:%s\n", old.key.PublicKey().Bytes(), old.port)); err != nil {
+		t.Fatal(err)
+	}
+	if settings, _ := tunnel.wireguard.IpcGet(); strings.Count(settings, "public_key=") != 1 {
+		t.Error("the old server is back")
+	}
+}
+
 // iOS takes the interface away for a moment when it gets new settings. WireGuard would stop, and
 // start again with new sockets while it may be getting another server.
 func TestTheInterfaceIsUpToIOS(t *testing.T) {
@@ -233,12 +320,15 @@ func TestAnEndIsNoticed(t *testing.T) {
 		t.Error("it took a server after its end")
 	}
 
-	alone := newMadeUp()
-	pump := loopbackOnly(alone, (&notes{}).logger())
+	only := newMadeUp()
+	pump, err := alone(only, true, "", (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := pump.statistics(); !ok {
 		t.Error("the loopback runs, but there are no numbers")
 	}
-	close(alone.broken)
+	close(only.broken)
 	eventually(t, "no numbers after the end of the loopback", func() bool { _, ok := pump.statistics(); return !ok })
 }
 
@@ -311,4 +401,139 @@ func TestChangesNeverLockUp(t *testing.T) {
 	}
 	servers[0].hears(t, phone, "a packet after all that")
 	inTime(t, "closing", 20*time.Second, tunnel.wireguard.Close)
+}
+
+// Without a VPN server: a lookup gets an answer, the loopback can be changed meanwhile, and the
+// end doesn't wait for anyone.
+func TestDNSAlone(t *testing.T) {
+	server, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
+	if err != nil {
+		t.Skip("this needs port 53")
+	}
+	defer server.Close()
+	go func() {
+		buffer := make([]byte, 1500)
+		for {
+			count, from, err := server.ReadFromUDP(buffer)
+			if err != nil {
+				return
+			}
+			buffer[2] |= 0x80
+			server.WriteToUDP(buffer[:count], from)
+		}
+	}()
+	if _, err := alone(newMadeUp(), true, "kind=other", (&notes{}).logger()); err == nil {
+		t.Error("nonsense was taken")
+	}
+	phone := newMadeUp()
+	tunnel, err := alone(phone, false, "kind=plain\naddress=127.0.0.1\n", (&notes{}).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From 10.7.0.0 to 10.7.0.53, for "a.example".
+	query := []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1}
+	packet := append([]byte{0x45, 0, 0, byte(28 + len(query)), 0, 0, 0, 0, 64, 17, 0, 0, 10, 7, 0, 0, 10, 7, 0, 53, 16, 0, 0, 53, 0, byte(8 + len(query)), 0, 0}, query...)
+	phone.in <- packet
+	eventually(t, "no answer", func() bool { return phone.arrived.Load() == 1 })
+	if err := tunnel.ask("kind=plain\naddress=127.0.0.1\n"); err != nil {
+		t.Error(err)
+	}
+	tunnel.names.Refresh()
+	phone.in <- packet
+	eventually(t, "no answer after a change", func() bool { return phone.arrived.Load() == 2 })
+	loop := tuntest.Ping(netip.MustParseAddr("10.7.0.1"), netip.MustParseAddr("10.7.0.0"))
+	phone.in <- loop
+	time.Sleep(50 * time.Millisecond)
+	if phone.arrived.Load() != 2 {
+		t.Error("the loopback was off")
+	}
+	tunnel.loop.SetOn(true)
+	phone.in <- loop
+	eventually(t, "the loopback doesn't turn packets around", func() bool { return phone.arrived.Load() == 3 })
+	inTime(t, "the end", 5*time.Second, tunnel.close)
+	if _, ok := tunnel.statistics(); ok {
+		t.Error("it still runs")
+	}
+}
+
+// Everything that Swift can call, all at once, while the phone asks and the loopback turns packets
+// around. Then the end, also when the interface broke before it.
+func TestDNSAloneNeverLocksUp(t *testing.T) {
+	server, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
+	if err != nil {
+		t.Skip("this needs port 53")
+	}
+	defer server.Close()
+	go func() {
+		buffer := make([]byte, 1500)
+		for {
+			count, from, err := server.ReadFromUDP(buffer)
+			if err != nil {
+				return
+			}
+			// One in four gets lost.
+			if buffer[1]%4 != 0 {
+				buffer[2] |= 0x80
+				server.WriteToUDP(buffer[:count], from)
+			}
+		}
+	}()
+	query := []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1}
+	question := append([]byte{0x45, 0, 0, byte(28 + len(query)), 0, 0, 0, 0, 64, 17, 0, 0, 10, 7, 0, 0, 10, 7, 0, 53, 16, 0, 0, 53, 0, byte(8 + len(query)), 0, 0}, query...)
+	loop := tuntest.Ping(netip.MustParseAddr("10.7.0.1"), netip.MustParseAddr("10.7.0.0"))
+	before := runtime.NumGoroutine()
+	for round := range 10 {
+		phone := newMadeUp()
+		tunnel, err := alone(phone, true, "kind=plain\naddress=127.0.0.1", (&notes{}).logger())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		var group sync.WaitGroup
+		for part, work := range []func(int){
+			func(i int) {
+				packet := question
+				if i%3 == 0 {
+					packet = loop
+				} else {
+					packet = append([]byte(nil), question...)
+					packet[28], packet[29] = byte(i>>8), byte(i)
+				}
+				select {
+				case phone.in <- packet:
+				case <-stop:
+				}
+			},
+			func(int) { tunnel.ask("kind=plain\naddress=127.0.0.1"); time.Sleep(time.Millisecond) },
+			func(int) { tunnel.names.Refresh(); time.Sleep(time.Millisecond) },
+			func(i int) { tunnel.loop.SetOn(i%2 == 0); tunnel.statistics(); time.Sleep(time.Millisecond) },
+		} {
+			group.Go(func() {
+				for i := part; ; i++ {
+					select {
+					case <-stop:
+						return
+					default:
+						work(i)
+					}
+				}
+			})
+		}
+		time.Sleep(100 * time.Millisecond)
+		if round%2 == 1 {
+			close(phone.broken)
+		}
+		inTime(t, "the end", 5*time.Second, tunnel.close)
+		arrived := phone.arrived.Load()
+		if arrived == 0 {
+			t.Error("nothing arrived")
+		}
+		time.Sleep(20 * time.Millisecond)
+		if phone.arrived.Load() != arrived {
+			t.Error("something was sent after the end")
+		}
+		close(stop)
+		group.Wait()
+	}
+	eventually(t, "something is left running", func() bool { return runtime.NumGoroutine() <= before+2 })
 }
