@@ -359,7 +359,13 @@ public struct HealthRule: Sendable, Equatable {
     /// A longer time without a check means that the phone was asleep.
     static let longestPause: TimeInterval = 20
 
-    public init(at now: Date) { since = now }
+    /// For a server that speaks OpenVPN: `handshake` is the time of now while it is connected, and 0
+    /// while it isn't. Whether the server is still there is watched elsewhere.
+    private let isSteady: Bool
+    /// It connects in several steps, and may try another port in between.
+    public static let steadyPatience: TimeInterval = 30
+
+    public init(at now: Date, isSteady: Bool = false) { (since, self.isSteady) = (now, isSteady) }
 
     /// `handshake` is in seconds since 1970, 0 for none.
     public mutating func check(received: Int64, sent: Int64, handshake: Int64, isOnline: Bool, at now: Date) -> Verdict {
@@ -375,7 +381,13 @@ public struct HealthRule: Sendable, Equatable {
             (asked, self.received, sentBefore) = (nil, received, sent)
             return hasAnswered ? .healthy : .waiting
         }
-        if !hasAnswered {
+        if isSteady {
+            if handshake == 0 {
+                (asked, self.received, sentBefore) = (nil, received, sent)
+                return now.timeIntervalSince(since) >= Self.steadyPatience ? .dead : hasAnswered ? .healthy : .waiting
+            }
+            (hasAnswered, since) = (true, now)
+        } else if !hasAnswered {
             guard handshake > 0 else { return now.timeIntervalSince(since) >= Self.patience ? .dead : .waiting }
             hasAnswered = true
             since = now

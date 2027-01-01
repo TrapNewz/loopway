@@ -47,8 +47,8 @@ void ovpn_resume(ovpn_client *client);
 /// From the beginning with the same server, for example over another network.
 void ovpn_reconnect(ovpn_client *client);
 
-/// Bytes received, bytes sent, and the last time something came, in seconds since 1970. That is 0
-/// as long as it isn't connected. Answers 0 once the connection has ended by itself.
+/// Bytes that came out of the tunnel, bytes that went into it, and 1 while it is connected. What the
+/// connection needs for itself doesn't count. Answers 0 once it has ended by itself.
 int ovpn_stats(ovpn_client *client, int64_t values[3]);
 
 #ifdef __cplusplus

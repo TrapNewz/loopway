@@ -185,12 +185,9 @@ void ovpn_reconnect(ovpn_client *made) { made->client.reconnect(0); }
 int ovpn_stats(ovpn_client *made, int64_t values[3]) {
     values[0] = values[1] = values[2] = 0;
     if (made->client.hasEnded) { return 0; }
-    const auto stats = made->client.transport_stats();
+    const auto stats = made->client.tun_stats();
     values[0] = stats.bytesIn;
     values[1] = stats.bytesOut;
-    if (made->client.isConnected && stats.lastPacketReceived >= 0) {
-        // In parts of 1024 to a second.
-        values[2] = int64_t(time(nullptr)) - stats.lastPacketReceived / 1024;
-    }
+    values[2] = made->client.isConnected;
     return 1;
 }

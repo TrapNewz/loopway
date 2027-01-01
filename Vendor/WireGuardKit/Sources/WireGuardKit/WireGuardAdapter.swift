@@ -34,15 +34,18 @@ public struct TunnelSetup {
     public var isLoopbackOn: Bool
     /// Without WireGuard: whom to ask for names. Nothing if that stays as it is.
     public var lookups: String?
+    /// Without WireGuard: where packets go when someone else does the VPN.
+    public var socket: Int32?
     public var networkSettings: NEPacketTunnelNetworkSettings
     /// Two setups with the same text have the same network settings. Those are only handed
     /// to iOS again when they changed, because that interrupts everything for a moment.
     public var networkKey: String
 
-    public init(wireGuard: TunnelConfiguration?, isLoopbackOn: Bool, lookups: String? = nil, networkSettings: NEPacketTunnelNetworkSettings, networkKey: String) {
+    public init(wireGuard: TunnelConfiguration?, isLoopbackOn: Bool, lookups: String? = nil, socket: Int32? = nil, networkSettings: NEPacketTunnelNetworkSettings, networkKey: String) {
         self.wireGuard = wireGuard
         self.isLoopbackOn = isLoopbackOn
         self.lookups = lookups
+        self.socket = socket
         self.networkSettings = networkSettings
         self.networkKey = networkKey
     }
@@ -54,6 +57,13 @@ public struct TunnelStatistics: Sendable {
     /// Seconds since 1970, 0 for none yet.
     public var handshake: Int64
     public var turnedAround: Int64
+
+    public init(received: Int64, sent: Int64, handshake: Int64, turnedAround: Int64) {
+        self.received = received
+        self.sent = sent
+        self.handshake = handshake
+        self.turnedAround = turnedAround
+    }
 }
 
 /// Enum representing internal state of the `WireGuardAdapter`
@@ -305,7 +315,7 @@ public class WireGuardAdapter {
                     wgDisableSomeRoamingForBrokenMobileSemantics(handle)
                     self.state = .started(handle, settingsGenerator)
 
-                case (.alone(let handle), .none) where (setup.lookups == nil) == (before.lookups == nil):
+                case (.alone(let handle), .none) where (setup.lookups == nil) == (before.lookups == nil) && setup.socket == before.socket:
                     wgSetLoopback(handle, setup.isLoopbackOn ? 1 : 0)
                     if let lookups = setup.lookups, lookups != before.lookups, wgSetLookups(handle, lookups) != 0 {
                         self.turnOff()
@@ -408,7 +418,7 @@ public class WireGuardAdapter {
     /// Starts what the setup asks for. The network settings have to be set already.
     private func turnOn(_ setup: TunnelSetup) throws {
         guard let configuration = setup.wireGuard else {
-            self.state = .alone(try self.startAlone(isLoopbackOn: setup.isLoopbackOn, lookups: setup.lookups))
+            self.state = .alone(try self.startAlone(isLoopbackOn: setup.isLoopbackOn, lookups: setup.lookups, socket: setup.socket))
             return
         }
         let settingsGenerator = try self.makeSettingsGenerator(with: configuration)
@@ -430,11 +440,12 @@ public class WireGuardAdapter {
         self.state = .stopped
     }
 
-    private func startAlone(isLoopbackOn: Bool, lookups: String?) throws -> Int32 {
+    private func startAlone(isLoopbackOn: Bool, lookups: String?, socket: Int32? = nil) throws -> Int32 {
         guard let tunnelFileDescriptor = self.tunnelFileDescriptor else {
             throw WireGuardAdapterError.cannotLocateTunnelFileDescriptor
         }
-        let handle = wgAloneOn(tunnelFileDescriptor, isLoopbackOn ? 1 : 0, lookups)
+        let handle = socket.map { wgCarryOn(tunnelFileDescriptor, isLoopbackOn ? 1 : 0, $0) }
+            ?? wgAloneOn(tunnelFileDescriptor, isLoopbackOn ? 1 : 0, lookups)
         if handle < 0 {
             throw WireGuardAdapterError.startWireGuardBackend(handle)
         }

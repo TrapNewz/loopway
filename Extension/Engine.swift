@@ -27,6 +27,11 @@ actor Engine {
     private static let mostRepeats = 2
     /// True if the last measurement brought no answer from anyone.
     private var isQuiet = false
+    /// The files whose user name and password a server didn't take. They aren't tried again, because
+    /// some servers lock an account after a few times.
+    private var refused: Set<SecretKey> = []
+    /// None is left that could be tried.
+    private var isRefused = false
     /// How often WireGuard had no numbers.
     private var missing = 0
 
@@ -213,7 +218,8 @@ actor Engine {
         Status(
             phase: isOnline || payload?.settings.mode.way == .loopback ? phase : .offline,
             mode: payload?.settings.mode ?? .vpnAndLoopback, server: current?.server.id, reason: current?.reason,
-            latency: current.flatMap { latencies[$0.server.city] }, since: since, latencies: latencies, turned: turned, unanswered: unanswered)
+            latency: current.flatMap { latencies[$0.server.city] }, since: since, latencies: latencies, turned: turned, unanswered: unanswered,
+            isRefused: isRefused ? true : nil)
     }
 
     // MARK: Connecting
@@ -222,6 +228,7 @@ actor Engine {
         guard let payload, !isStopped else { throw CancellationError() }
         attempt += 1
         repeats = 0
+        (refused, isRefused) = ([], false)
         news.forget()
         let mine = attempt
         if payload.settings.mode.hasVPN { (phase, since) = (.choosing, nil) }
@@ -327,7 +334,7 @@ actor Engine {
         (done, address, isLost) = (wish, new, wish.server != nil && new == nil)
         // Whoever chose it may have given up when it went wrong the first time. The time a server
         // gets counts from now, and without a VPN there is none to wait for.
-        if isAgain { health = HealthRule(at: .now) }
+        if isAgain { health = newHealth }
         if wish.server == nil, phase != .connected { (phase, since) = (.connected, .now) }
     }
 
@@ -358,7 +365,9 @@ actor Engine {
     }
 
     private var selection: Selection {
-        Selection(servers: payload?.usable ?? [], facts: payload?.facts ?? [:], position: payload?.position)
+        let servers = payload?.usable ?? []
+        let open = refused.isEmpty ? servers : servers.filter { server in payload?.identity(for: server).map { !refused.contains($0.key) } == true }
+        return Selection(servers: open, facts: payload?.facts ?? [:], position: payload?.position)
     }
 
     /// `isRest`: those that were left the last time, and not chosen from what is there now.
@@ -373,26 +382,44 @@ actor Engine {
         (phase, since) = (.connecting, nil)
         (traffic, isBusy) = (nil, false)
         // Also if the change below goes wrong: the old one says nothing about this server.
-        health = HealthRule(at: .now)
+        health = newHealth
         // A name that is being looked up for somebody else would only hold this up.
         finding?.cancel()
         log.add(selection.note(for: first))
         if let identity = source?.identity(for: first.server), payload?.settings.mode.hasVPN == true {
             if !identity.takesInternet {
                 log.add("Its file names some networks. Everything else goes around the VPN")
-            } else if identity.dns.isEmpty, !identity.hasFilters, payload?.settings.dns.isOverriding != true {
+            } else if identity.openVPN == nil, identity.dns.isEmpty, !identity.hasFilters, payload?.settings.dns.isOverriding != true {
                 log.add("Its file names no DNS server, so Quad9 answers")
             }
         }
         try await settle()
         guard mine == attempt else { return }
         // The wait for iOS doesn't count against the server.
-        health = HealthRule(at: .now)
+        health = newHealth
         // What the app measured, or what was measured a while ago, is checked soon. So is the only
         // look at the start, which can be an odd one. Then a bad choice doesn't last.
         let isFresh = !switching.isEarly(at: .now) && lastMeasured.map { abs($0.timeIntervalSinceNow) < 60 } ?? false
         nap?.cancel()
         nextMeasurement = .now + (isFresh && latencies[first.server.city] != nil ? 600 : 4)
+    }
+
+    private var newHealth: HealthRule {
+        HealthRule(at: .now, isSteady: current.flatMap { source?.identity(for: $0.server) }?.openVPN != nil)
+    }
+
+    /// The server is there, but not for this user name and this password.
+    private func turnedAway() async {
+        guard let old = current, let payload, let key = source?.identity(for: old.server)?.key else { return }
+        log.add("\(old.server.id) didn't take the user name or the password", isError: true)
+        refused.insert(key)
+        since = nil
+        let others = selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed)
+        guard !others.isEmpty else {
+            (phase, isRefused) = (.connecting, true)
+            return log.add("It is the only one that fits, so nothing is tried until someone types them again", isError: true)
+        }
+        do { try await take(others) } catch is CancellationError {} catch { log.add("Could not change the server: \(error)", isError: true) }
     }
 
     /// `cause` is what is told about it later.
@@ -519,7 +546,12 @@ actor Engine {
         }
         traffic = (now, bytes)
 
-        guard phase != .choosing else { return .seconds(1) }
+        guard phase != .choosing, !isRefused else { return .seconds(1) }
+        if let ending = await backend.ending() {
+            guard change == nil, tries == before, isOnline else { return .seconds(1) }
+            if ending == .login { await turnedAway() } else { await moveOn() }
+            return .seconds(1)
+        }
         if isLost {
             if isOnline { await moveOn() }
             return .seconds(1)
@@ -557,7 +589,7 @@ actor Engine {
         do {
             try await settle()
             log.add("The change worked now")
-        } catch is CancellationError {} catch is Backend.Problem where phase != .choosing { await moveOn() } catch {
+        } catch is CancellationError {} catch where (error is Backend.Problem || error is Carrier.Problem) && phase != .choosing { await moveOn() } catch {
             log.add("The change still doesn't work: \(error)", isError: true)
         }
         return .seconds(1)
@@ -655,10 +687,13 @@ actor Engine {
         }
     }
 
-    private func changed(to path: NWPath) {
+    private func changed(to path: NWPath) async {
+        let before = isOnline
         isOnline = path.status != .unsatisfied
         interface = Probe.physicalInterface(of: path)
         let new = "\(interface?.name ?? "none") \(path.gateways)"
+        // At the very start the connection is made over this one anyway.
+        if before != isOnline || new != network, !network.isEmpty || !isOnline { await backend.network(isOnline: isOnline) }
         guard new != network else { return }
         // Old numbers are from another place. Wait a moment until the new network is ready.
         if !network.isEmpty {

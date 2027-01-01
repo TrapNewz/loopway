@@ -3,7 +3,7 @@
 
 // Connects with a file, pings through the tunnel and says what it saw. `test.sh` uses it.
 //   client <file> <user> <password> <address inside> <what to do>
-#include "../openvpn.h"
+#include "openvpn.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -165,7 +165,7 @@ int main(int count, char **words) {
     // As large as the tunnel lets them be.
     if (!ping(world, inside, inside.find(':') != std::string::npos ? 1232 : 1252)) { fail("no answer to a large one"); }
     int64_t values[3];
-    if (ovpn_stats(client, values) != 1 || values[0] < 1252 || values[1] < 1252 || llabs(values[2] - time(nullptr)) > 2) { fail("wrong numbers"); }
+    if (ovpn_stats(client, values) != 1 || values[0] < 1252 || values[1] < 1252 || values[2] != 1) { fail("wrong numbers"); }
     if (story == "pause") {
         for (int i = 2; i < 5; ++i) {
             ovpn_pause(client);
