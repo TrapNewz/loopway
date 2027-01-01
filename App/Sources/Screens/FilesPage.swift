@@ -33,7 +33,7 @@ struct FilesPage: View {
 
 /// A result in words. All that couldn't be used is in it.
 struct Report {
-    enum Mood { case good, partly, later, bad }
+    enum Mood { case good, partly, bad }
 
     var mood: Mood
     var title: String
@@ -71,8 +71,6 @@ struct Report {
             case .notAZip, .damaged: self.init(.bad, title: t("import.damaged"), text: t("import.damaged.text"))
             case .locked: self.init(.bad, title: t("import.locked"), text: t("import.locked.text"))
             case .tooLarge: self.init(.bad, title: t("import.large"), text: t("import.large.text"))
-            case .notYet(let kind):
-                self.init(.later, title: t("import.later", t("kind.\(kind.rawValue).title")), text: t("import.later.text"))
             case .nothingUsable(let left):
                 self.init(.bad, title: t("import.unusable"))
                 fill(left, [])
@@ -80,7 +78,8 @@ struct Report {
             case .unreadable(let name, let problem):
                 // The same file once more only helps if something is wrong with this one.
                 let isOther = problem == .severalServers || problem == .special
-                self.init(.bad, title: t("import.file"), text: t(isOther ? "import.file.other" : "import.file.text", name, Self.words(problem)))
+                let help = problem == .missing ? "import.file.missing" : isOther ? "import.file.other" : "import.file.text"
+                self.init(.bad, title: t("import.file"), text: t(help, name, Self.words(problem)))
             }
         }
     }
@@ -143,6 +142,7 @@ struct Report {
         case .badServer: t("problem.badServer")
         case .severalServers: t("problem.severalServers")
         case .special: t("problem.special")
+        case .missing: t("problem.missing")
         }
     }
 }
@@ -152,13 +152,12 @@ extension Report.Mood {
         switch self {
         case .good: "checkmark.circle.fill"
         case .partly: "checkmark.circle.badge.questionmark.fill"
-        case .later: "clock.fill"
         case .bad: "exclamationmark.triangle.fill"
         }
     }
 
-    var paper: Tone { self == .bad ? .errorContainer : self == .later ? .secondaryContainer : .tertiaryContainer }
-    var ink: Tone { self == .bad ? .onErrorContainer : self == .later ? .onSecondaryContainer : .onTertiaryContainer }
+    var paper: Tone { self == .bad ? .errorContainer : .tertiaryContainer }
+    var ink: Tone { self == .bad ? .onErrorContainer : .onTertiaryContainer }
 }
 
 /// The whole result. It stays, so that nobody has to read against the clock.
@@ -242,7 +241,10 @@ private struct ImportedFiles: View {
 
     private func row(_ file: File, isLast: Bool) -> some View {
         VStack(spacing: 0) {
-            FileRow(name: name(file), count: file.count, isAsking: asked == file) {
+            let about = model.imported?.openVPN(ofFile: file.id)
+            FileRow(name: name(file), count: file.count, login: about.map { .init(user: $0.login?.user ?? "", isMissing: $0.needsLogin) }, isAsking: asked == file) {
+                model.askLogin(file: file.id)
+            } ask: {
                 withAnimation(Motion.spatial) { asked = asked == file ? nil : file }
             }
             if asked == file {
@@ -267,9 +269,14 @@ private struct ImportedFiles: View {
 }
 
 private struct FileRow: View {
+    struct Login { var user: String; var isMissing: Bool }
+
     var name: String
     var count: Int
+    /// Nothing if its servers want none.
+    var login: Login?
     var isAsking: Bool
+    var openLogin: () -> Void
     var ask: () -> Void
     @Environment(\.palette) private var palette
 
@@ -279,9 +286,22 @@ private struct FileRow: View {
                 // The end says what kind it is, so a long name loses its middle.
                 Text(name).font(.title2).lineLimit(2).truncationMode(.middle)
                 Text(count == 1 ? t("servers.one") : t("servers.count", count)).font(.label1).foregroundStyle(palette[.onSurfaceVariant])
+                if let login { Text(login.isMissing ? t("login.missing") : login.user.isEmpty ? t("login.there") : t("login.as", login.user)).font(.label1).foregroundStyle(palette[.onSurfaceVariant]) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
+            if let login, !isAsking {
+                Button(action: openLogin) {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette[login.isMissing ? .onErrorContainer : .onSurfaceVariant])
+                        .frame(width: 48, height: 48)
+                        .background(login.isMissing ? palette[.errorContainer] : .clear, in: Circle())
+                }
+                .buttonStyle(Soft(scale: 0.85))
+                .accessibilityLabel(t("login.change", name))
+                .accessibilityIdentifier("login:\(name)")
+            }
             Button(action: ask) {
                 Image(systemName: isAsking ? "xmark" : "trash.fill")
                     .font(.system(size: 17, weight: .semibold))
@@ -302,19 +322,16 @@ private struct FileRow: View {
 // MARK: What can be added
 
 extension Import.Kind {
-    /// The version that can read OpenVPN only has to change this, and give it steps of its own.
-    var isReady: Bool { self != .openVPN }
-
     fileprivate var icon: String {
         switch self {
         case .wireGuard: "doc.zipper"
         case .configuration: "list.bullet.rectangle.fill"
-        case .openVPN: "clock.fill"
+        case .openVPN: "lock.doc.fill"
         }
     }
 
     /// What is in the strings, `kind.configuration.1` and so on.
-    fileprivate var steps: Int { isReady ? 3 : 0 }
+    fileprivate var steps: Int { 3 }
 }
 
 /// One card for each kind of file. It opens to its own steps and its own button, one at a time.
@@ -367,9 +384,9 @@ private struct KindCard: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Badge(icon: kind.icon).opacity(kind.isReady ? 1 : 0.6)
+            Badge(icon: kind.icon)
             VStack(alignment: .leading, spacing: 2) {
-                Text(t("kind.\(kind.rawValue).title")).font(.title2).foregroundStyle(palette[kind.isReady ? .onSurface : .onSurfaceVariant])
+                Text(t("kind.\(kind.rawValue).title")).font(.title2).foregroundStyle(palette[.onSurface])
                 Text(t("kind.\(kind.rawValue).text")).font(.label1).foregroundStyle(palette[.onSurfaceVariant])
             }
             .multilineTextAlignment(.leading)
@@ -384,22 +401,18 @@ private struct KindCard: View {
         .padding(14)
     }
 
-    @ViewBuilder private var detail: some View {
-        if kind.isReady {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(1...kind.steps, id: \.self) { number in
-                    HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text(verbatim: "\(number)").font(.title2).foregroundStyle(palette[.primary]).frame(minWidth: 18)
-                        Text(t("kind.\(kind.rawValue).\(number)")).font(.label1).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .accessibilityElement(children: .combine)
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(1...kind.steps, id: \.self) { number in
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text(verbatim: "\(number)").font(.title2).foregroundStyle(palette[.primary]).frame(minWidth: 18)
+                    Text(t("kind.\(kind.rawValue).\(number)")).font(.label1).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ImportButton(words: t("import.choose"), kind: kind, picked: picked).padding(.top, 4)
+                .accessibilityElement(children: .combine)
             }
-            .padding(.top, 4)
-        } else {
-            Text(t("kind.later")).font(.label1).foregroundStyle(palette[.onSurfaceVariant]).lineSpacing(3).padding([.horizontal, .bottom], 4)
+            ImportButton(words: t("import.choose"), kind: kind, picked: picked).padding(.top, 4)
         }
+        .padding(.top, 4)
     }
 }
 

@@ -29,6 +29,11 @@ What was open, what was chosen, and why.
 | Files with any name | Taken. Country and city are read from the name where it says them, otherwise the place is unknown and the server is found by measuring | Every provider names its files in its own way. A wrong place would be worse than none. |
 | Where cities are | A table in the app, made from Natural Earth and OurAirports, both in the public domain | Asking someone would send out where one's servers are. |
 | Configuration files (`.yaml`) | Only their WireGuard servers. Rules, groups and other kinds of servers are left out, and the app says so | The rest needs another engine. Nothing is skipped silently. |
+| OpenVPN | [OpenVPN 3 Core](https://github.com/OpenVPN/openvpn3) with Mbed TLS, not changed, behind a few functions of our own (`OpenVPN/`). Packets go through a pair of sockets, so the loopback and all the rest stay as they are with WireGuard | It is the library of OpenVPN itself, and its licence (MPL-2.0) fits. Mbed TLS is small, and iOS gives a VPN about 50 MB. |
+| What is taken from an OpenVPN file | Only settings that are known to be harmless. What the phone can't do is told, the rest is left out | A file can ask for programs to be run. |
+| An OpenVPN server that refuses the login | Nothing is tried again with the same user name and password until someone types them again. Servers from another file may take over | Some servers lock an account after a few tries. |
+| Before an OpenVPN server has answered | Everything already goes into the tunnel, and waits there | Otherwise it would go around the VPN for a few seconds. |
+| Old encryption in OpenVPN | AES and ChaCha20, also in the older CBC way. Not Blowfish and not 3DES | Those two are broken, and Mbed TLS doesn't have them anymore. |
 | What a file is | Read from what is in it, not from its name | Files are renamed on the way. |
 | No DNS in the file | Quad9, inside the VPN | Without one, no website would open. |
 | MTU | 1280, or less if the file says so | Small enough for every network. |

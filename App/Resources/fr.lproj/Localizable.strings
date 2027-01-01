@@ -102,13 +102,12 @@
 "import.locked.text" = "Téléchargez-le à nouveau, sans mot de passe.";
 "import.large" = "Ce fichier est bien trop gros";
 "import.large.text" = "Ce ne peut pas être une liste de serveurs VPN.";
-"import.later" = "%@ ne marche pas encore";
-"import.later.text" = "Demandez plutôt un fichier WireGuard à votre fournisseur VPN. La plupart proposent les deux.";
 "import.unusable" = "Aucun serveur là-dedans ne marche avec Loopway";
 "import.unusable.text" = "Demandez un fichier WireGuard à votre fournisseur VPN.";
 "import.file" = "Ce fichier est inutilisable";
 "import.file.text" = "%1$@ : %2$@. Téléchargez-le à nouveau chez votre fournisseur VPN.";
 "import.file.other" = "%1$@ : %2$@. Demandez un fichier WireGuard ordinaire à votre fournisseur VPN.";
+"import.file.missing" = "%1$@ : %2$@. Choisissez-les tous ensemble, ou le zip d’où ils viennent.";
 
 "problem.notText" = "illisible";
 "problem.noKey" = "pas de clé privée";
@@ -116,7 +115,8 @@
 "problem.noAddress" = "pas d’adresse pour cet iPhone";
 "problem.badAddress" = "adresse illisible";
 "problem.noServer" = "aucun serveur";
-"problem.special" = "une version modifiée de WireGuard";
+"problem.special" = "un type que Loopway ne sait pas utiliser";
+"problem.missing" = "a besoin d’autres fichiers avec ses clés";
 "problem.severalServers" = "plusieurs serveurs qui vont ensemble, ce que Loopway ne peut pas faire";
 "problem.badServer" = "adresse du serveur illisible";
 
@@ -153,8 +153,10 @@
 "kind.configuration.2" = "Enregistrez-le dans l’app Fichiers, puis choisissez-le ici.";
 "kind.configuration.3" = "Loopway prend les serveurs WireGuard qu’il contient. Les règles et les groupes restent de côté.";
 "kind.openVPN.title" = "OpenVPN";
-"kind.openVPN.text" = "Un fichier .ovpn. Pas encore.";
-"kind.later" = "Loopway ne peut pas encore utiliser ces fichiers. La plupart des fournisseurs VPN ont aussi des fichiers WireGuard, et ceux-là marchent déjà.";
+"kind.openVPN.text" = "Des fichiers .ovpn, ou un zip qui en contient plusieurs";
+"kind.openVPN.1" = "Sur le site de votre fournisseur VPN, cherchez les fichiers OpenVPN. S’il propose UDP et TCP, prenez UDP : c’est plus rapide.";
+"kind.openVPN.2" = "Téléchargez-les, puis choisissez-les ici. Un zip peut rester tel quel.";
+"kind.openVPN.3" = "Certains serveurs veulent un nom d’utilisateur et un mot de passe. Loopway vous les demande ensuite.";
 
 "how.title" = "Obtenir votre fichier chez votre fournisseur VPN";
 
@@ -399,6 +401,21 @@
 "files.earlier" = "Importation précédente";
 "files.all" = "Afficher les %d fichiers";
 "files.add" = "Ajouter un fichier";
+"login.title" = "Nom d’utilisateur et mot de passe";
+"login.refused" = "Le serveur ne les a pas acceptés. Vérifiez les deux, puis réessayez.";
+"login.user" = "Nom d’utilisateur";
+"login.password" = "Mot de passe";
+"login.where" = "Ce ne sont souvent pas ceux du site web. Cherchez sur le site de votre fournisseur VPN, près des fichiers OpenVPN.";
+"login.key" = "Mot de passe de la clé";
+"login.key.where" = "La clé privée de ce fichier est verrouillée. La personne qui a fait le fichier connaît son mot de passe.";
+"login.connect" = "Enregistrer et se connecter";
+"login.save" = "Enregistrer";
+"login.later" = "Pas maintenant";
+"login.note" = "Ils restent dans le trousseau de cet iPhone et ne vont qu’aux serveurs de ce fichier.";
+"login.change" = "Nom d’utilisateur et mot de passe pour %@";
+"login.missing" = "Il manque un nom d’utilisateur et un mot de passe";
+"login.there" = "Mot de passe enregistré";
+"login.as" = "Se connecte en tant que %@";
 "files.key" = "Ces fichiers contiennent des clés privées. Loopway les garde uniquement dans le trousseau de cet iPhone. Supprimez ensuite le fichier téléchargé, et ne l’envoyez jamais à personne.";
 "files.remove" = "Retirer %@";
 "files.remove.sure" = "Retirer %@?";

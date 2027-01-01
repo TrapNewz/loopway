@@ -1,5 +1,17 @@
 # News
 
+## 0.5.0
+OpenVPN files work now, next to WireGuard. Tested automatically with real OpenVPN servers, but not yet on an iPhone.
+
+- Import `.ovpn` files, one, many or a zip. Keys beside the file work too, if you choose them together.
+- If the servers want a user name and a password, Loopway asks once and keeps them in the Keychain. You can change them in Settings, under Your files.
+- Smart compares OpenVPN and WireGuard servers by their ms, and moves between them like before.
+- The loopback, your own DNS and the blocking work with both.
+- If a server doesn't accept your password, Loopway says so and doesn't keep trying.
+- What can't work is named: files for `dev tap`, one-time codes, proxies, and very old encryption.
+
+Your settings and servers stay. Needs iOS 26 and a certificate with Network Extensions.
+
 ## 0.4.0
 Loopway tells you when it changes the server by itself. Tested automatically, but not yet on an iPhone.
 

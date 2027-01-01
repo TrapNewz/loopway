@@ -25,11 +25,11 @@ struct RootScreen: View {
     var body: some View {
         @Bindable var model = model
         screens
+            .sheet(item: $model.asksLogin) { LoginSheet(question: $0) }
             .task(id: model.told) { await tell() }
             .sensoryFeedback(trigger: model.told) { _, _ in
                 switch model.notice {
                 case .imported: .success
-                case .failed(.notYet): .warning
                 case .failed, .unreadable: .error
                 case nil: nil
                 }

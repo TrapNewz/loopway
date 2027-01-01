@@ -1,0 +1,7 @@
+openvpn3 https://github.com/OpenVPN/openvpn3.git 268396ca6762d0fbc29f3a5fa619765c3a664fa1 3.11.9
+mbedtls https://github.com/Mbed-TLS/mbedtls.git 82e69999f91126589a28b70dd75b69fbcabe2711 3.6.8
+asio https://github.com/chriskohlhoff/asio.git b06b5eaf695e255bf3e3807a5596118615c76da6 1.40.0
+fmt https://github.com/fmtlib/fmt.git 208219daff58f2a7438f6931cc2ddc358acf33ef 12.2.1
+jsoncpp https://github.com/open-source-parsers/jsoncpp.git 8519b8381f3c741ad1421f88237b1deda0b11412 1.9.8
+lz4 https://github.com/lz4/lz4.git 36f36d0f3e59668936da3d2b3a48e85cd1613062 1.12.0
+xxhash https://github.com/Cyan4973/xxHash.git c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0 0.8.4

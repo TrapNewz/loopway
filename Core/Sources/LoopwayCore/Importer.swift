@@ -87,12 +87,26 @@ public struct Import: Equatable, Sendable {
         return new
     }
 
-    /// With what the user typed for the servers of one file, or for all that are like them.
-    public func with(_ login: OpenVPN.Login, for key: SecretKey) -> Import {
+    /// What the servers of a file want to know from the user, if they are ones for OpenVPN. One that
+    /// still misses something comes first.
+    public func openVPN(ofFile file: String?) -> OpenVPN? {
+        let all = places(ofFile: file).compactMap { identities[$0].openVPN }
+        return all.first(where: \.needsLogin) ?? all.first { $0.wantsLogin || $0.wantsKeyPassword }
+    }
+
+    /// With what the user typed for the servers of one file. Others that came from the same provider
+    /// and share its secret get it as well.
+    public func with(_ login: OpenVPN.Login, forFile file: String?) -> Import {
         var new = self
-        for place in identities.indices where identities[place].key == key { new.identities[place].openVPN?.login = login }
+        let places = places(ofFile: file).filter { identities[$0].openVPN != nil }
+        guard !places.isEmpty else { return self }
+        for place in places { new.identities[place].openVPN?.login = login }
         // Two could have become one.
         return Self.packed(servers.map { ($0, new.identity(of: $0)) }, left: left) ?? new
+    }
+
+    private func places(ofFile file: String?) -> [Int] {
+        Set(servers.filter { $0.file == file }.map { $0.identity ?? 0 }).filter(identities.indices.contains).sorted()
     }
 
     /// Two providers may both call a server "US 1". Then the new one gets another ID, or it would

@@ -182,6 +182,17 @@
             Import.Left(.groups, count: 6),
         ])
 
+        /// From a provider whose servers want a login.
+        static let openVPN: Import = {
+            let servers = [("nl-ams", "Amsterdam"), ("ch-zrh", "Zurich"), ("ca-mtr", "Montreal")].enumerated().map { place, one in
+                var server = Server(
+                    id: "\(one.1.lowercased())-openvpn", publicKey: "", host: "203.0.113.\(place + 1)", port: 1194, identity: 0, place: one.0, name: one.1, file: "openvpn.zip")
+                server.lines = "remote %address% 1194 udp"
+                return server
+            }
+            return Import(identities: [Identity(openVPN: OpenVPN(text: "client\n", wantsLogin: true))], servers: servers)
+        }()
+
         private static func unplaced(_ count: Int, left: [Import.Left] = []) -> Import {
             let known = [("ca-tor", "Toronto 01"), ("ca-xxx", "Canada 01"), ("ca-xxx", "Canada 02"), ("de-xxx", "Germany 01")]
             let all = known + (1...count).map { ("zz", "Relay \(String(format: "%02d", $0))") }
@@ -193,13 +204,16 @@
             return Import(identities: [Identity(key: SecretKey(base64: key("configuration"))!, addresses: ["10.98.1.2/32"], dns: [])], servers: servers, left: left)
         }
 
-        /// `-servers mixed` has both files, `configuration` only that one, `many` hundreds of servers without a place, `old` what
+        /// `-servers mixed` has both files, `configuration` only that one, `many` hundreds of servers without a place, `openvpn` one that
+        /// wants a login, `login` the same with one, `old` what
         /// was imported before files had names, `files` a file for each server, `none` nothing.
         static func servers(_ name: String?) -> Import? {
             switch name {
             case "none": return nil
             case "configuration": return configuration
             case "mixed": return configuration.added(to: made)
+            case "openvpn": return openVPN
+            case "login": return openVPN.with(OpenVPN.Login(user: "made.up", password: "x"), forFile: "openvpn.zip").added(to: made)
             case "many": return unplaced(600).added(to: made)
             case "old", "files":
                 var all = made

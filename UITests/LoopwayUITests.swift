@@ -300,14 +300,38 @@ final class LoopwayUITests: XCTestCase {
         waitFor(headline: "Not connected")
     }
 
+    /// Servers that want a login: asked for after the import, and again when it is still missing.
+    func testLogin() {
+        launch("-state", "off", "-tab", "settings", "-page", "files", "-servers", "openvpn")
+        tap("login:openvpn.zip")
+        XCTAssertTrue(app.staticTexts["login"].waitForExistence(timeout: 5))
+        XCTAssertFalse(button("login.save").isEnabled)
+        tap("login.later")
+        XCTAssertTrue(app.staticTexts["login"].waitForNonExistence(timeout: 5))
+        // Nobody can connect without it, so it is asked for.
+        tap("close")
+        tap("tab.home")
+        tap("connect")
+        XCTAssertTrue(app.staticTexts["login"].waitForExistence(timeout: 5))
+        type("made.up", into: app.textFields["login.user"])
+        type("up word", into: app.secureTextFields["login.password"])
+        tap("login.save")
+        waitFor(headline: "Connected")
+    }
+
+    private func type(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(text)
+    }
+
     private var result: XCUIElement { app.descendants(matching: .any)["result"].firstMatch }
 
     /// Each kind has its own steps and button. What was left out stays on the page.
     func testFilesByKind() {
         launch("-state", "off", "-tab", "settings", "-page", "files")
         tap("kind.openVPN")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'yet'")).firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(button("choose.openVPN").exists)
+        XCTAssertTrue(button("choose.openVPN").waitForExistence(timeout: 5))
         tap("kind.configuration")
         waitFor(button("kind.configuration"), "value == 'Open'")
         waitFor(button("kind.openVPN"), "value == 'Closed'")
@@ -423,7 +447,7 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "off", "-place", "denied"], ["-state", "connected", "-dns", "quad9", "-dnsstate", "fails"],
             ["-state", "connected", "-tab", "settings", "-page", "location"], ["-state", "connected", "-tab", "settings", "-page", "dns", "-dns", "quad9"],
             ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed", "-open", "configuration"],
-            ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "later"],
+            ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "missing"],
             ["-state", "off", "-tab", "servers", "-servers", "mixed", "-search", "relay"], ["-state", "welcome", "-import", "damaged"], ["-state", "off", "-servers", "none"],
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]

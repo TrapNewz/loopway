@@ -7,6 +7,7 @@ Loopway has no server, no account, no analytics and no ads. Nobody who works on 
 | What | Where |
 |---|---|
 | Your private keys and your addresses in the tunnel | In the Keychain of the app, and in the Keychain of its VPN extension. Never in a backup, a log or an export. |
+| The user name and the password for your VPN servers, if an OpenVPN file wants them | The same. They only go to the servers in that file, encrypted. |
 | The list of servers from your files, and the names of these files | In the app and in the extension's Keychain |
 | Settings, favourites, names of Wi-Fi networks you typed | In the app |
 | Roughly where you are, if you allow it: rounded to about 10 km, with the time | In the app, and in the extension's Keychain so that the VPN can choose well when iOS starts it. Never in a backup or a log. |

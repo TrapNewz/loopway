@@ -4,7 +4,7 @@
 
 An iPhone runs only one VPN at a time. If you use a VPN and also refresh sideloaded apps, you have to keep switching. Loopway does both in one connection:
 
-- **Your own VPN, with the best server found for you.** You bring the WireGuard or configuration files (`.yaml`) of your provider. It looks for the cities near you, measures the way to them and takes the quickest. Everywhere, only in Canada, only in the USA, or exactly the server you pick.
+- **Your own VPN, with the best server found for you.** You bring the WireGuard, OpenVPN or configuration files (`.yaml`) of your provider. It looks for the cities near you, measures the way to them and takes the quickest. Everywhere, only in Canada, only in the USA, or exactly the server you pick.
 - **The loopback for sideloading tools.** Traffic for `10.7.0.1` comes straight back to your iPhone and never leaves it. This also works alone, without a VPN and offline.
 - **Your choice of DNS.** Keep the one of your VPN, or override it with NextDNS, Cloudflare, Quad9, AdGuard, Google or your own, encrypted. With a NextDNS API key you also see what was asked and blocked, and the log as it happens.
 - **Only a DNS, if that is all you want.** No VPN and no file needed. Your IP address isn't hidden then, and the app says so.
@@ -15,7 +15,7 @@ Free and open source. No ads, no tracking, no server of its own. For a VPN, you 
 > Loopway isn't made by or connected to any VPN provider.
 
 > [!WARNING]
-> **0.4.0 is a test version.** The VPN, the loopback and other DNS servers work on a real iPhone. Configuration files, files of more providers, *DNS only*, the NextDNS log and the notification about a new server are new, and so far only tested automatically. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
+> **0.5.0 is a test version.** The VPN, the loopback and other DNS servers work on a real iPhone. OpenVPN, configuration files, files of more providers, *DNS only*, the NextDNS log and the notification about a new server are new, and so far only tested automatically. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
 
 | Connected | Servers | A city | Settings |
 |---|---|---|---|
@@ -50,7 +50,7 @@ You can also download `Loopway.ipa` from [Releases](https://github.com/TrapNewz/
 | WireGuard files (`.conf`), one or many, from any provider or your own server | Yes. Country and city are read from the name where it says them, like `us-lax-wg-002.conf`. |
 | A zip full of them | Yes, no need to unpack it |
 | Configuration files (`.yaml`) with a list of servers | Their WireGuard servers, yes. If the file sends `10.7.0.1` back to the phone (`loopback-address`), Loopway turns its loopback on and says so. It also tells you what it left out: servers of other kinds, rules and groups. |
-| OpenVPN files (`.ovpn`) | Not yet. Most providers offer WireGuard files too. |
+| OpenVPN files (`.ovpn`), one, many or in a zip | Yes, with the keys inside the file or beside it. If the servers want a user name and a password, Loopway asks for them. Files for `dev tap`, one-time codes, proxies or hidden connections don't work, and Loopway says so. WireGuard is quicker and easier on the battery, so take that if your provider has both. |
 
 1. Sign in on your provider's website and open the page for WireGuard configurations.
 2. Choose iOS, generate a key, and choose **all countries**, so that Loopway can compare them.
@@ -76,6 +76,7 @@ You need Xcode 27, the Go version in `Tunnel/go.mod` and [XcodeGen](https://gith
 
 ```sh
 ./Tunnel/build.sh           # wireguard-go with the loopback
+./OpenVPN/build.sh iphoneos iphonesimulator
 xcodegen                    # Loopway.xcodeproj
 ./tools/build.sh phone      # build/Loopway.ipa
 ```
@@ -88,13 +89,13 @@ How it works is in [docs/DESIGN.md](docs/DESIGN.md), and why in [docs/DECISIONS.
 
 **Loopway réunit un VPN et le loopback du sideloading dans une seule app pour iPhone.** iOS ne fait marcher qu'un VPN à la fois : d'habitude, il faut choisir entre son VPN et l'outil qui actualise ses apps. Loopway fait les deux.
 
-- Avec les fichiers WireGuard ou les fichiers de configuration (`.yaml`) de votre propre fournisseur VPN, il trouve tout seul la ville la plus rapide près de vous : partout, au Canada ou aux États-Unis. Votre position reste sur l'iPhone.
+- Avec les fichiers WireGuard, OpenVPN ou de configuration (`.yaml`) de votre propre fournisseur VPN, il trouve tout seul la ville la plus rapide près de vous : partout, au Canada ou aux États-Unis. Votre position reste sur l'iPhone.
 - Gardez le DNS de votre VPN ou remplacez-le par NextDNS, Cloudflare, Quad9, AdGuard, Google ou le vôtre. Un DNS seul, sans VPN ni fichier, marche aussi : votre adresse IP n'est alors pas masquée.
 - Le trafic vers `10.7.0.1` revient à l'iPhone, comme les outils de sideloading en ont besoin. Cela marche aussi sans VPN et hors ligne.
 
 **Installer :** il faut iOS 26 et un certificat qui autorise *Network Extensions*, donc un compte développeur payant. Ajoutez la source ci-dessus dans Feather, signez l'app sans retirer ses extensions, puis suivez les trois étapes. Les mises à jour apparaissent ensuite dans Feather. L'app est entièrement en français.
 
-La version 0.4.0 est une version de test. Loopway n'est fait par aucun fournisseur VPN et n'a de lien avec aucun.
+La version 0.5.0 est une version de test. Loopway n'est fait par aucun fournisseur VPN et n'a de lien avec aucun.
 
 ## Licence
 

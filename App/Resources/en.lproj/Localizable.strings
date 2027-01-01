@@ -105,13 +105,12 @@
 "import.locked.text" = "Download it once more without one.";
 "import.large" = "This file is far too large";
 "import.large.text" = "It can’t be a list of VPN servers.";
-"import.later" = "%@ doesn’t work yet";
-"import.later.text" = "Ask your VPN provider for a WireGuard file instead. Most have both.";
 "import.unusable" = "No server in there works with Loopway";
 "import.unusable.text" = "Ask your VPN provider for a WireGuard file.";
 "import.file" = "This file can’t be used";
 "import.file.text" = "%1$@: %2$@. Download it once more from your VPN provider.";
 "import.file.other" = "%1$@: %2$@. Ask your VPN provider for a plain WireGuard file.";
+"import.file.missing" = "%1$@: %2$@. Choose all of them together, or the zip they came in.";
 
 "problem.notText" = "unreadable";
 "problem.noKey" = "no private key";
@@ -119,7 +118,8 @@
 "problem.noAddress" = "no address for this iPhone";
 "problem.badAddress" = "unreadable address";
 "problem.noServer" = "no server in it";
-"problem.special" = "a changed kind of WireGuard";
+"problem.special" = "a kind that Loopway can’t use";
+"problem.missing" = "needs other files with its keys";
 "problem.severalServers" = "several servers that work together, which Loopway can’t do";
 "problem.badServer" = "unreadable server address";
 
@@ -157,8 +157,10 @@
 "kind.configuration.2" = "Save it in the Files app, then choose it here.";
 "kind.configuration.3" = "Loopway takes the WireGuard servers in it. Rules and groups stay out.";
 "kind.openVPN.title" = "OpenVPN";
-"kind.openVPN.text" = "A .ovpn file. Not yet.";
-"kind.later" = "Loopway can’t use these files yet. Most VPN providers also have WireGuard files, and those work today.";
+"kind.openVPN.text" = ".ovpn files, or a zip with many";
+"kind.openVPN.1" = "On your VPN provider’s website, look for OpenVPN files. If it offers UDP and TCP, take UDP: it’s faster.";
+"kind.openVPN.2" = "Download, then choose the files here. A zip can stay as it is.";
+"kind.openVPN.3" = "Some servers want a user name and a password. Loopway asks for them after that.";
 
 "how.title" = "Get your file from your VPN provider";
 
@@ -405,6 +407,21 @@
 "files.earlier" = "Earlier import";
 "files.all" = "Show all %d files";
 "files.add" = "Add a file";
+"login.title" = "User name and password";
+"login.refused" = "The server didn’t accept them. Check both, then try again.";
+"login.user" = "User name";
+"login.password" = "Password";
+"login.where" = "They are often not the ones for the website. Look on your VPN provider’s site, near the OpenVPN files.";
+"login.key" = "Password of the key";
+"login.key.where" = "The private key in this file is locked. Whoever made the file knows its password.";
+"login.connect" = "Save and connect";
+"login.save" = "Save";
+"login.later" = "Not now";
+"login.note" = "They stay in this iPhone’s Keychain, and only go to the servers in this file.";
+"login.change" = "User name and password for %@";
+"login.missing" = "Needs a user name and a password";
+"login.there" = "Password saved";
+"login.as" = "Signs in as %@";
 "files.key" = "These files hold private keys. Loopway keeps them only in this iPhone’s Keychain. Delete the downloaded file afterwards, and never send it to anyone.";
 "files.remove" = "Remove %@";
 "files.remove.sure" = "Remove %@?";

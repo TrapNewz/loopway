@@ -90,7 +90,9 @@ import Testing
     @Test func whatWasTypedStays() throws {
         let text = Self.file("remote 192.0.2.1", "auth-user-pass")
         let (first, other) = (try read(text), try read(Self.file("remote 192.0.2.2", "auth-user-pass\nauth SHA512"), name: "b.ovpn"))
-        let typed = first.with(.init(user: "made", password: "up"), for: first.identities[0].key)
+        let typed = first.with(.init(user: "made", password: "up"), forFile: "home.ovpn")
+        #expect(first.openVPN(ofFile: "home.ovpn")?.needsLogin == true && typed.openVPN(ofFile: "home.ovpn")?.login?.user == "made" && typed.openVPN(ofFile: "x") == nil)
+        #expect(first.with(.init(user: "made", password: "up"), forFile: "x") == first)
         #expect(typed.identities.map { $0.openVPN?.needsLogin } == [false])
         // The same file once more, and one beside it.
         let again = try read(text).added(to: typed)
@@ -155,7 +157,7 @@ import Testing
     }
 
     @Test func whatIsSavedComesBack() throws {
-        let found = try read(Self.file("remote 192.0.2.1", "auth-user-pass")).with(.init(user: "a", password: "b"), for: try read(Self.file("remote 192.0.2.1", "auth-user-pass")).identities[0].key)
+        let found = try read(Self.file("remote 192.0.2.1", "auth-user-pass")).with(.init(user: "a", password: "b"), forFile: "home.ovpn")
         let payload = Payload(identities: found.identities, servers: found.servers, settings: TunnelSettings(), choice: .smart)
         #expect(try JSONDecoder().decode(Payload.self, from: JSONEncoder().encode(payload)) == payload)
         // Saved before there was any of this.

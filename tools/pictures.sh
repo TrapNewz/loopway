@@ -70,7 +70,10 @@ if [ "$set" != more ]; then
   p files-configuration -state off -tab settings -page files -servers mixed -open configuration
   p files-openvpn -state off -tab settings -page files -servers mixed -open openVPN
   p files-left -state off -tab settings -page files -servers mixed -import left
-  p files-later -state off -tab settings -page files -import later
+  p files-missing -state off -tab settings -page files -import missing
+  p files-login -state off -tab settings -page files -servers login
+  p login -state off -tab settings -page files -servers openvpn -login new
+  p login-refused -state off -tab home -servers login -login refused
   p files-unusable -state off -tab settings -page files -import nothing
   p files-many -state off -tab settings -page files -servers files
   p files-end -state off -tab settings -page files -end YES

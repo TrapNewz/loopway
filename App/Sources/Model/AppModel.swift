@@ -62,6 +62,23 @@ final class AppModel {
         var isUnplaced: Bool { country == Server.unknownPlace }
     }
 
+    /// What a file's servers want to know, before or after they were asked.
+    struct LoginQuestion: Identifiable, Equatable {
+        var file: String?
+        var wantsLogin = true
+        var wantsKeyPassword = false
+        var user = ""
+        /// A server said no to what is there.
+        var isRefused = false
+        /// The VPN was wanted, and goes on after the answer.
+        var connects = false
+
+        var id: String { "\(file ?? "") \(isRefused) \(connects)" }
+    }
+    /// The screen takes it from here.
+    var asksLogin: LoginQuestion?
+    private var hasToldRefused = false
+
     enum Notice: Equatable {
         /// `other` is what the file was, if another kind was asked for.
         case imported(servers: Int, left: [Import.Left], other: Import.Kind?, loopback: Bool = false)
@@ -220,6 +237,11 @@ final class AppModel {
                 trouble = .nobody
             }
         }
+        // Before someone types something else nobody tries again.
+        if answer?.isRefused != true { if answer != nil { hasToldRefused = false } } else if !hasToldRefused, trouble == nil, wasWanted {
+            hasToldRefused = true
+            if let server = answer?.server.flatMap({ self.server($0) }) { askLogin(file: server.file, isRefused: true, connects: true) }
+        }
         // It was wanted, and ended by itself.
         if state == .off, wasWanted, !isBusy, !isExpected {
             wasWanted = false
@@ -369,6 +391,7 @@ final class AppModel {
 
     func connect() async {
         guard canConnect, !isDeleting, !isStarting else { return }
+        if settings.mode.hasVPN, let file = fileWithoutLogin { return askLogin(file: file.name, connects: true) }
         (isStarting, busy) = (true, busy + 1)
         defer { (isStarting, busy) = (false, busy - 1) }
         (wasWanted, hasBegun, wantedAt) = (true, false, .now)
@@ -392,6 +415,29 @@ final class AppModel {
         tookInternet = payload.takesInternet
         if mine == changes { owes = false }
         if asksLater { Task { await waitForPlace() } }
+    }
+
+    // MARK: What a file's servers want to know
+
+    /// The file of a server that would be taken now, if all of those still want a login. Nothing if
+    /// there is someone to connect to.
+    private var fileWithoutLogin: (name: String?, Void)? {
+        guard let imported, payload.usable.isEmpty || Selection(servers: payload.usable).queue(for: choice, latencies: [:]).isEmpty else { return nil }
+        let wanted = Selection(servers: imported.servers).queue(for: choice, latencies: [:]).first?.server
+        guard let wanted, imported.identity(of: wanted)?.openVPN?.needsLogin == true else { return nil }
+        return (wanted.file, ())
+    }
+
+    func askLogin(file: String?, isRefused: Bool = false, connects: Bool = false) {
+        guard let about = imported?.openVPN(ofFile: file) else { return }
+        asksLogin = LoginQuestion(
+            file: file, wantsLogin: about.wantsLogin, wantsKeyPassword: about.wantsKeyPassword, user: about.login?.user ?? "", isRefused: isRefused, connects: connects)
+    }
+
+    func answer(_ question: LoginQuestion, with login: OpenVPN.Login) {
+        // It may have been removed meanwhile.
+        guard let imported, !isDeleting, imported.openVPN(ofFile: question.file) != nil, store(imported.with(login, forFile: question.file)) else { return }
+        if question.connects, phase == .off { Task { await connect() } }
     }
 
     private var isAsking = false
@@ -880,6 +926,8 @@ final class AppModel {
         // It was in the file, so it was wanted. The result says so, and it can be turned off again.
         if new.asksForLoopback, !settings.mode.hasLoopback { change { $0.mode = Mode($0.mode.way, hasLoopback: true) } }
         tell(.imported(servers: new.servers.count, left: new.left, other: other, loopback: new.asksForLoopback))
+        // While the file is still at hand. The picker has closed by now, see `ImportButton`.
+        if let file = Set(new.servers.map(\.file)).first(where: { imported?.openVPN(ofFile: $0)?.needsLogin == true }) { askLogin(file: file) }
         Task {
             await refreshFacts()
             // There may be numbers from a moment ago, but none for the new cities.
@@ -1096,6 +1144,8 @@ final class AppModel {
             }
             openedCity = wanted.string(forKey: "opened")
             if let chosen = wanted.string(forKey: "chosen").flatMap(Choice.init) { choice = chosen }
+            // `-login new` or `refused`: what is asked for an OpenVPN file.
+            if let login = wanted.string(forKey: "login") { askLogin(file: "openvpn.zip", isRefused: login == "refused", connects: login == "refused") }
             pose(result: wanted.string(forKey: "import"))
             tellPlace()
             hasStarted = state != "step2" && state != "step3"
@@ -1138,12 +1188,12 @@ final class AppModel {
             }
         }
 
-        /// `-import left`, `good`, `later`, `nothing`, `damaged` or `file`: what came of one.
+        /// `-import left`, `good`, `missing`, `nothing`, `damaged` or `file`: what came of one.
         private func pose(result name: String?) {
             switch name {
             case "good": result = .imported(servers: 1, left: [], other: nil)
             case "left": result = .imported(servers: Demo.configuration.servers.count, left: Demo.configuration.left, other: .configuration, loopback: true)
-            case "later": result = .failed(.notYet(.openVPN))
+            case "missing": result = .failed(.unreadable("home.ovpn", .missing))
             case "nothing": result = .failed(.nothingUsable([Import.Left(.servers("vmess"), count: 12), Import.Left(.downloads)]))
             case "damaged": result = .failed(.damaged)
             case "file": result = .failed(.unreadable("notes.conf", .noKey))
@@ -1152,6 +1202,6 @@ final class AppModel {
         }
 
         /// What a file picker would bring, for trying the start in the simulator.
-        func addDemo(_ kind: Import.Kind?) { keep(kind == .configuration ? Demo.configuration : Demo.made) }
+        func addDemo(_ kind: Import.Kind?) { keep(kind == .configuration ? Demo.configuration : kind == .openVPN ? Demo.openVPN : Demo.made) }
     #endif
 }
