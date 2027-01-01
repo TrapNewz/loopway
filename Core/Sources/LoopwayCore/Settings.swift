@@ -185,7 +185,7 @@ public struct NetworkPlan: Equatable, Sendable {
     ]
 
     public init(settings: TunnelSettings, identity: Identity?) {
-        guard settings.mode.hasVPN, let identity else {
+        guard settings.mode.hasVPN, var identity else {
             // Nothing but these goes into the tunnel. For the loopback alone no DNS either, or
             // lookups would end here.
             addresses = Self.ranges(["\(Self.ownAddress)/32"])
@@ -196,6 +196,9 @@ public struct NetworkPlan: Equatable, Sendable {
             if settings.mode.hasLoopback { included += Self.ranges(["\(Self.loopback)/32"]) }
             return
         }
+        // An OpenVPN server hasn't answered yet, and only it knows the addresses. Until then what
+        // wants out waits in the tunnel, instead of going around it.
+        if identity.openVPN != nil, identity.addresses.isEmpty { identity.addresses = ["\(Self.ownAddress)/32"] }
         let hasLoopback = settings.mode.hasLoopback
         let own = identity.addresses.compactMap(IPRange.init)
         let (hasIPv4, hasIPv6) = (own.contains { !$0.isIPv6 }, own.contains(where: \.isIPv6))
@@ -224,6 +227,7 @@ public struct NetworkPlan: Equatable, Sendable {
                 excluded = Self.ranges(Self.local).filter(\.isIPv6)
             }
         }
+        excluded += IPRange.merged((identity.excluded ?? []).compactMap(IPRange.init)).filter { !included.contains($0) && !excluded.contains($0) }
         let isIn = { (address: String, networks: [IPRange]) in networks.contains { $0.contains(address) } }
         // `10.8.0.2/24` also says who else is there. The most exact route wins, so it comes back in.
         let around = IPRange.merged(own.filter { $0.length < ($0.isIPv6 ? 128 : 32) })

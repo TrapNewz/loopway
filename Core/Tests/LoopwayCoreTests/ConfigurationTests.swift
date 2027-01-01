@@ -357,7 +357,7 @@ import Testing
         let large = Self.profile + "\n" + String(repeating: "  - DOMAIN,example.com,DIRECT\n", count: 5000)
         #expect(try Import.read([("all.zip", Made.zip([("servers.yml", Data(large.utf8))]))]).left.contains(.init(.rules, count: 5002)))
         #expect(try Import.read([("all.zip", Made.zip([("ca-mtr-wg-301.conf.txt", Data(Made.conf().utf8))]))]).servers.count == 1)
-        #expect(throws: Import.Problem.notYet(.openVPN)) { try Import.read([("all.zip", Made.zip([("a.ovpn", Data(Self.openVPN.utf8))]))]) }
+        #expect(throws: Import.Problem.unreadable("a.ovpn", .badKey)) { try Import.read([("all.zip", Made.zip([("a.ovpn", Data(Self.openVPN.utf8))]))]) }
     }
 
     @Test func aMixTakesWhatWorks() throws {
@@ -367,12 +367,11 @@ import Testing
         ]
         let result = try Import.read(files)
         #expect(result.servers.count == 3)
-        #expect(result.left.contains(.init(.servers("openvpn"), count: 2, name: "a.ovpn")))
-        #expect(result.left.compactMap { left in if case .file = left.kind { left.name } else { nil } } == ["bad.zip", "bad.yaml", "photo.jpg"])
+        #expect(result.left.compactMap { left in if case .file = left.kind { left.name } else { nil } } == ["a.ovpn", "b.txt", "bad.zip", "bad.yaml", "photo.jpg"])
     }
 
     @Test func nothingToUse() {
-        #expect(throws: Import.Problem.notYet(.openVPN)) { try Import.read([file(Self.openVPN, name: "home.conf")]) }
+        #expect(throws: Import.Problem.unreadable("home.conf", .badKey)) { try Import.read([file(Self.openVPN, name: "home.conf")]) }
         #expect(throws: Import.Problem.nothingUsable([.init(.servers("ss"), name: "a"), .init(.downloads)])) {
             try Import.read([file("proxies: [{name: a, type: ss}]\nproxy-providers: {x: {type: http, url: 'https://sub.example/x'}}")])
         }

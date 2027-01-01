@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,8 @@ type tunnel struct {
 	loop      *loopback.Device
 	pump      *loopback.Pump
 	names     *dns.Server
+	// Where packets go when someone else does the VPN, see `carry`.
+	other *os.File
 	// Held while WireGuard gets a new configuration or new sockets. Both at the same time
 	// can wait for each other forever inside wireguard-go.
 	changing *sync.Mutex
@@ -103,6 +106,9 @@ func (t tunnel) close() {
 		t.names.Close()
 	}
 	t.pump.Close()
+	if t.other != nil {
+		t.other.Close()
+	}
 }
 
 func start(inner tun.Device, settings string, isLoopbackOn bool, log *device.Logger) (tunnel, error) {

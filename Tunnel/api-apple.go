@@ -136,6 +136,23 @@ func wgAloneOn(tunFd, loopbackOn int32, lookups *C.char) int32 {
 	return keep(t)
 }
 
+// wgCarryOn leaves the VPN to whoever has the other end of `socket`, see `carry`.
+//
+//export wgCarryOn
+func wgCarryOn(tunFd, loopbackOn, socket int32) int32 {
+	opened, err := open(tunFd)
+	if err != nil {
+		logger.Errorf("%v", err)
+		return -1
+	}
+	t, err := carry(opened, loopbackOn != 0, int(socket), logger)
+	if err != nil {
+		logger.Errorf("%v", err)
+		return -1
+	}
+	return keep(t)
+}
+
 // wgSetLookups changes who answers in a tunnel of wgAloneOn that has a DNS. The connection stays.
 //
 //export wgSetLookups

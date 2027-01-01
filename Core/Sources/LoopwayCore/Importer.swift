@@ -6,8 +6,6 @@ public struct Import: Equatable, Sendable {
         /// Nothing in there looked like a file with servers.
         case nothingFound
         case notAZip, damaged, locked, tooLarge
-        /// Known, but it needs another kind of VPN than the one in here.
-        case notYet(Kind)
         /// Servers or files were found, but none that Loopway can use. All of them are told.
         case nothingUsable([Left])
         case unreadable(String, ConfReader.Problem)
@@ -66,6 +64,8 @@ public struct Import: Equatable, Sendable {
 
     public static func read(_ files: [(name: String, data: Data)]) throws(Problem) -> Import {
         var basket = Basket()
+        // Those that were chosen together can belong together.
+        for file in files { basket.keep(file.name, file.data, in: "") }
         for file in files {
             if ZipReader.looksLikeZip(file.data) { basket.unpack(file) } else { basket.add(file.name, file.data, from: file.name) }
         }
@@ -76,7 +76,23 @@ public struct Import: Equatable, Sendable {
     /// another key, the user made a new one, and what is left of the old one can't connect anymore.
     public func added(to old: Import?) -> Import {
         guard let old else { return self }
-        return beside(old).joined(to: old)
+        return withLogins(of: old).beside(old).joined(to: old)
+    }
+
+    /// The same file once more, without what was typed for it. Nobody should have to type it again.
+    private func withLogins(of old: Import) -> Import {
+        var new = self
+        let known = Dictionary(old.identities.compactMap { one in one.openVPN?.login.map { (one.key, $0) } }) { $1 }
+        for place in identities.indices where identities[place].openVPN?.login == nil { new.identities[place].openVPN?.login = known[identities[place].key] }
+        return new
+    }
+
+    /// With what the user typed for the servers of one file, or for all that are like them.
+    public func with(_ login: OpenVPN.Login, for key: SecretKey) -> Import {
+        var new = self
+        for place in identities.indices where identities[place].key == key { new.identities[place].openVPN?.login = login }
+        // Two could have become one.
+        return Self.packed(servers.map { ($0, new.identity(of: $0)) }, left: left) ?? new
     }
 
     /// Two providers may both call a server "US 1". Then the new one gets another ID, or it would
@@ -113,7 +129,7 @@ public struct Import: Equatable, Sendable {
     /// All that makes a server what it is, without its ID and its file.
     private func whole(_ server: Server) -> [String?] {
         let identity = identity(of: server)
-        return [server.name, server.publicKey, server.host, String(server.port), identity?.key.base64] + (identity?.addresses ?? [])
+        return [server.name, server.publicKey, server.host, String(server.port), server.lines, identity?.key.base64] + (identity?.addresses ?? [])
     }
 
     private func joined(to old: Import) -> Import {
@@ -183,6 +199,16 @@ private struct Basket {
     /// The kinds that servers came from.
     private var useful: Set<Import.Kind> = []
     private var asksForLoopback = false
+    /// Keys and certificates that stand in files of their own, by folder and name.
+    private var parts: [String: String] = [:]
+    /// Those that no other file asked for.
+    private var spare: [String] = []
+
+    /// Called for everything before anything is read.
+    mutating func keep(_ name: String, _ data: Data, in folder: String) {
+        guard data.count <= 64 << 10, let text = FileKind.text(of: data), FileKind.of(text) == .part else { return }
+        parts["\(folder)/\(name)".lowercased()] = text
+    }
 
     /// A zip is read by names first: what else is in there is mostly text for people.
     mutating func unpack(_ file: (name: String, data: Data)) {
@@ -195,6 +221,11 @@ private struct Basket {
             let entries = try ZipReader.read(file.data, limits: limits) { name in
                 if isNamed(name, [".zip"]) { zips.append(name) }
                 return isNamed(name, [".conf", ".yaml", ".yml", ".ovpn"])
+            }
+            if entries.contains(where: { isNamed($0.name, [".ovpn", ".conf"]) }) {
+                // Without them the others still say what they need.
+                let parts = try? ZipReader.read(file.data, limits: limits) { isNamed($0, [".crt", ".cer", ".pem", ".key", ".ca"]) }
+                for entry in parts ?? [] { keep(entry.name, entry.data, in: entry.folder) }
             }
             for entry in entries { add(entry.name, entry.data, from: file.name, in: entry.folder) }
             // The names of others may have been changed on the way.
@@ -242,7 +273,13 @@ private struct Basket {
             } catch .tooLarge { skip(name, .tooLarge) } catch { leave(name, .notText) }
         case .openVPN:
             kinds.insert(.openVPN)
-            add(Import.Left(.servers("openvpn"), name: name))
+            do {
+                let parts = parts
+                let found = try OpenVPNReader.read(name: folder.isEmpty ? name : "\(folder)/\(name)", text: text) { parts["\(folder)/\($0)".lowercased()] ?? parts["/\($0)".lowercased()] }
+                for server in found.servers { take(server, found.identity, from: file) }
+                useful.insert(.openVPN)
+            } catch { leave(name, error) }
+        case .part: spare.append(name)
         case .links(let links):
             kinds.insert(.configuration)
             ConfigurationReader.left(links).forEach { add($0) }
@@ -299,7 +336,9 @@ private struct Basket {
         if let place = left.firstIndex(where: { $0.kind == more.kind && $0.kind.isCounted }) { left[place].count += more.count } else { left.append(more) }
     }
 
-    func result() throws(Import.Problem) -> Import {
+    mutating func result() throws(Import.Problem) -> Import {
+        // Beside a file that needs such things they aren't worth a word.
+        if !kinds.contains(.openVPN) { for name in spare { leave(name, .noKey) } }
         // Without the keys of servers that a newer file replaced.
         let all = servers.values.sorted { $0.id < $1.id }.map { ($0, $0.identity.map { identities[$0] }) }
         if var found = Import.packed(all, left: left) {
@@ -307,7 +346,7 @@ private struct Basket {
             found.asksForLoopback = asksForLoopback
             return found
         }
-        if kinds == [.openVPN], left.count == 1 { throw .notYet(.openVPN) }
+        if kinds == [.openVPN], left.count == 1, case .file(let why) = left[0].kind { throw .unreadable(left[0].name ?? "", why) }
         // Something was read, and what is in it is known.
         if !kinds.isEmpty { throw .nothingUsable(left) }
         if let problem { throw problem }

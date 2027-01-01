@@ -8,6 +8,8 @@ public enum ConfReader {
         case severalServers
         /// Made for a changed WireGuard that hides itself. Its server doesn't answer the real one.
         case special
+        /// It names other files with its keys, and those didn't come along.
+        case missing
     }
 
     public struct Result: Equatable, Sendable {
@@ -162,11 +164,15 @@ public enum ConfReader {
 
     /// What people see, and everything that may say where the server is.
     private static func names(of path: String, _ file: File, _ host: String) -> (String, [String]) {
+        names(of: path, titles: file.titles, remark: file.remark, host: host)
+    }
+
+    static func names(of path: String, titles all: [String], remark: String? = nil, host: String) -> (String, [String]) {
         let path = String(path.suffix(300))
         let last = path.split(separator: "/").last.map(String.init) ?? path
-        var name = shown(last.replacing(#/(\.(conf|txt|config))+$/#.ignoresCase(), with: "").replacing(#/\s*(\([0-9]+\)|\bcop(y|ie)( [0-9]+)?)$/#.ignoresCase(), with: ""))
-        let remark = file.remark.map(shown) ?? ""
-        let titles = file.titles.map(shown).filter { !$0.isEmpty }
+        var name = shown(last.replacing(#/(\.(conf|txt|config|ovpn))+$/#.ignoresCase(), with: "").replacing(#/\s*(\([0-9]+\)|\bcop(y|ie)( [0-9]+)?)$/#.ignoresCase(), with: ""))
+        let remark = remark.map(shown) ?? ""
+        let titles = all.map(shown).filter { !$0.isEmpty }
         // `wg0.conf` says nothing. What stands in the file may.
         if PlaceReader.isEmpty(name) { name = "" }
         let title = [titles.first ?? "", name, remark, host].first { !$0.isEmpty } ?? host
