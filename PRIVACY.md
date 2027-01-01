@@ -18,7 +18,7 @@ Loopway has no server, no account, no analytics and no ads. Nobody who works on 
 
 ## Notifications
 
-If you turn them on, the VPN part writes a notification on your iPhone when it changes the server: the city, the server, its time, the one before and why. Nothing is sent for that, and no push service is involved. It stands on your locked screen, where others may read it, unless you hide that in the iPhone's settings. When you open Loopway, it is taken away.
+If you turn them on, the VPN part writes a notification on your iPhone when it changes the server: the city, the server, its time, the one before and why. Nothing is sent for that, and no push service is involved. It stands on your locked screen, where others may read it, unless you hide that in the iPhone's settings. When you open Loopway, it is taken away. If you turn them on or off while the VPN is off, and iOS then connects by itself, that counts from the next time you open Loopway with the VPN on.
 
 ## What leaves your iPhone
 

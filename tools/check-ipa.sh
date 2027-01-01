@@ -24,6 +24,10 @@ reason() { local text; text=$(plutil -extract NSLocationWhenInUseUsageDescriptio
 reason "$app/Info.plist" || fail "the reason for the location is missing"
 for language in en fr; do
   reason "$app/$language.lproj/InfoPlist.strings" || fail "the reason for the location is missing in $language.lproj/InfoPlist.strings"
+  # The VPN part writes notifications, and has to find the words in its own folder.
+  for part in "$app" "$tunnel"; do
+    plutil -extract 'news\.title' raw -o - "$part/$language.lproj/Localizable.strings" > /dev/null 2>&1 || fail "the words are missing in $(basename "$part"), $language"
+  done
 done
 nm "$tunnel/LoopwayTunnel" 2> /dev/null | grep -q _wgAloneOn && echo "The loopback is inside." || echo "Symbols are stripped, the loopback can't be seen from outside."
 if [ -n "$(find "$folder" -name '*.mobileprovision' -o -name '*.conf' -o -name '*.p12')" ]; then fail "something private is inside"; fi
