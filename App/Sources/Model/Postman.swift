@@ -16,13 +16,15 @@ protocol Posting: AnyObject {
 
 enum PostPermission: Equatable, Sendable { case unasked, allowed, denied }
 
-/// iOS's own. Made before the app has started, or a tap that starts it would get lost.
+/// iOS's own. `LoopwayApp` makes it before the app has started, or a tap that starts it would get lost.
 @MainActor
 final class Postman: NSObject, Posting, UNUserNotificationCenterDelegate {
+    static let shared = Postman()
+
     var opened: ((String) -> Void)? { didSet { deliver() } }
     private var waiting: String?
 
-    override init() {
+    private override init() {
         super.init()
         UNUserNotificationCenter.current().delegate = self
     }
@@ -55,17 +57,17 @@ final class Postman: NSObject, Posting, UNUserNotificationCenterDelegate {
         opened(waiting)
     }
 
-    // With a handler and not `async`: then it is answered on the main thread, which iOS insists on.
+    // With a handler and not `async`: iOS wants its answer on the main thread. Nobody says on which
+    // one it calls.
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping @Sendable () -> Void
     ) {
-        if let city = response.notification.request.content.userInfo[NewsText.cityKey] as? String {
-            MainActor.assumeIsolated {
-                waiting = city
-                deliver()
-            }
+        let city = response.notification.request.content.userInfo[NewsText.cityKey] as? String
+        Task { @MainActor in
+            if let city { waiting = city }
+            deliver()
+            done()
         }
-        done()
     }
 }
 
