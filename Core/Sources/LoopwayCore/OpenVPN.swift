@@ -101,14 +101,19 @@ enum OpenVPNReader {
     struct Result: Equatable {
         var identity: Identity
         var servers: [Server]
+        /// How many others stand in the file that can't be used.
+        var left = 0
     }
 
-    /// `part` finds another file by its name, for those that keep their keys beside them.
+    /// The most servers from one file.
+    private static let most = 500
+
+    /// `part` finds another file by what this one calls it, for those that keep their keys beside them.
     static func read(name: String, text: String, part: (String) -> String? = { _ in nil }) throws(ConfReader.Problem) -> Result {
         guard text.utf8.count <= 512 << 10 else { throw .notText }
         let file = try File(text, part)
-        guard !file.isSpecial else { throw .special }
-        guard file.blocks["ca"] != nil || file.hasFingerprint else { throw .noKey }
+        guard !file.isSpecial, !file.isTooMuch else { throw .special }
+        guard file.blocks["ca"] != nil else { throw .noKey }
         guard (file.blocks["cert"] == nil) == (file.blocks["key"] == nil) else { throw .noKey }
         // Without either, the server couldn't know who it is.
         guard file.blocks["cert"] != nil || file.wantsLogin else { throw .noKey }
@@ -117,8 +122,12 @@ enum OpenVPNReader {
         var hosts: [String] = []
         var lines: [String: [String]] = [:]
         var ports: [String: UInt16] = [:]
+        var left = file.proxied
         for remote in file.remotes {
-            guard let port = UInt16(remote.port ?? file.port ?? "1194"), port > 0, let host = host(remote.host) else { continue }
+            guard let port = UInt16(remote.port ?? file.port ?? "1194"), port > 0, let host = host(remote.host) else {
+                left += 1
+                continue
+            }
             let line = "remote \(OpenVPN.place) \(port) \(remote.isTCP ?? file.isTCP ? "tcp" : "udp")"
             if lines[host] == nil {
                 hosts.append(host)
@@ -130,17 +139,38 @@ enum OpenVPNReader {
 
         let profile = OpenVPN(text: file.text, wantsLogin: file.wantsLogin, wantsKeyPassword: file.blocks["key"]?.contains("ENCRYPTED") == true, login: file.login)
         // A file that takes nothing from the server names its networks itself.
-        let identity = Identity(openVPN: profile, allowed: file.isOnlyOwnRoutes ? file.routes : nil)
+        let identity = Identity(openVPN: profile, allowed: file.isOnlyOwnRoutes && !file.takesInternet ? file.routes : nil)
         let (title, names) = ConfReader.names(of: name, titles: [file.title].compactMap(\.self), host: hosts[0])
-        let servers = hosts.prefix(64).enumerated().map { number, host in
+        let hint = hostName(in: name)
+        let servers = hosts.prefix(most).enumerated().map { number, host in
             let port = ports[host] ?? 1194
+            // Without a name of their own they aren't all called like the first one.
+            let called = title == hosts[0] ? host : title
+            let lines = lines[host] ?? []
+            // One file for UDP and one for TCP often differ in nothing else.
+            let isTCP = lines.first?.hasSuffix(" tcp") == true
+            let short = called == host ? host : Self.short(called)
             var server = Server(
-                id: PlaceReader.id(name: title, publicKey: "", host: host, port: port), publicKey: "", host: host, port: port,
-                place: PlaceReader.place(in: names, host: host) ?? Server.unknownPlace, name: number == 0 ? title : "\(title) (\(number + 1))")
-            server.lines = ((lines[host] ?? []) + [file.check].compactMap(\.self)).joined(separator: "\n")
+                id: PlaceReader.id(name: short, publicKey: (short == called ? "" : called) + (isTCP ? " tcp" : ""), host: host, port: port), publicKey: "", host: host,
+                port: port, place: PlaceReader.place(in: names, host: IPRange(host) == nil ? host : hint) ?? Server.unknownPlace,
+                name: number == 0 || called == host ? called : "\(called) (\(number + 1))")
+            server.lines = (lines + [file.check].compactMap(\.self)).joined(separator: "\n")
             return server
         }
-        return Result(identity: identity, servers: servers)
+        return Result(identity: identity, servers: servers, left: left + max(0, hosts.count - most))
+    }
+
+    /// What of a name can be in an ID, because those are in the live log: no user name as in
+    /// `someone@vpn.example.com`, and no address as in `us123.example.com.udp`.
+    private static func short(_ name: String) -> String {
+        name.split(whereSeparator: \.isWhitespace).filter { !$0.contains("@") }.map { $0.prefix { $0 != "." } }.joined(separator: " ")
+    }
+
+    /// Many files are called like their server, as in `us-123.example.com.udp.ovpn`, and only have its
+    /// address inside. Nothing if this one isn't.
+    private static func hostName(in path: String) -> String {
+        let last = path.split(separator: "/").last.map { String($0.suffix(300)) } ?? ""
+        return ConfReader.host(last.replacing(#/([._-](ovpn|conf|txt|(udp|tcp)[0-9]{0,5}))+$/#.ignoresCase(), with: "")) ?? ""
     }
 
     /// A phone has no other program that would pass it on.
@@ -170,12 +200,29 @@ enum OpenVPNReader {
         var login: OpenVPN.Login?
         var isSpecial = false
         var isOnlyOwnRoutes = false
-        var hasFingerprint = false
+        /// It says itself that everything goes through the server.
+        var takesInternet = false
+        /// How many servers can only be reached through a proxy.
+        var proxied = 0
         private var kept: [String] = []
+        private var known: Set<String> = []
+
+        private mutating func keep(_ words: [String]) {
+            let line = words.map(OpenVPNReader.quoted).joined(separator: " ")
+            if known.insert(line).inserted { kept.append(line) }
+        }
+
+        /// The library takes 256 KB, counts 64 bytes more for each line and block, and no line over 512.
+        /// Later, when connecting, nobody would understand why it doesn't work.
+        var isTooMuch: Bool {
+            kept.contains { $0.utf8.count > 500 } || (check ?? "").utf8.count > 250 || text.utf8.count + (kept.count + blocks.count) * 128 > 240 << 10
+        }
 
         /// What goes to the library: always in the same order, so that two files that say the same are the same.
         var text: String {
             var lines = ["client", "dev tun", "nobind"] + kept
+            // The library doesn't take both.
+            if kept.contains(where: { $0.hasPrefix("keepalive ") }) { lines.removeAll { $0.hasPrefix("ping ") || $0.hasPrefix("ping-restart ") } }
             if wantsLogin { lines.append("auth-user-pass") }
             for (name, block) in blocks.sorted(by: { $0.key < $1.key }) { lines += ["<\(name)>", block, "</\(name)>"] }
             return lines.joined(separator: "\n") + "\n"
@@ -208,15 +255,20 @@ enum OpenVPNReader {
                     case ("remote", 2...): one = Self.remote(words, before: one)
                     case ("proto", 2...): one.isTCP = one.isTCP ?? Self.isTCP(words[1])
                     case ("port", 2...), ("rport", 2...): one.port = one.port ?? words[1]
-                    case ("http-proxy", _), ("socks-proxy", _): return
+                    case ("http-proxy", _), ("socks-proxy", _):
+                        proxied += 1
+                        return
                     case ("fragment", 2...) where words[1] != "0": isSpecial = true
+                    // A key for this one server alone.
+                    case ("tls-auth", _), ("tls-crypt", _), ("tls-crypt-v2", _), ("<tls-auth>", _), ("<tls-crypt>", _), ("<tls-crypt-v2>", _): isSpecial = true
                     default: break
                     }
                 }
                 if !one.host.isEmpty { remotes.append(one) }
             case "auth-user-pass":
                 wantsLogin = true
-                if let user = lines.first { login = OpenVPN.Login(user: user, password: lines.dropFirst().first ?? "") }
+                // A name alone still leaves something to ask.
+                if lines.count > 1 { login = OpenVPN.Login(user: lines[0], password: lines[1]) }
             case "ca", "cert", "key", "extra-certs", "tls-auth", "tls-crypt", "tls-crypt-v2", "crl-verify":
                 // What stands around the keys is for people, and can be anything.
                 var (inside, isIn) = ([String](), false)
@@ -225,12 +277,12 @@ enum OpenVPNReader {
                     if isIn { inside.append(line) }
                     if line.hasPrefix("-----END ") { isIn = false }
                 }
-                guard !inside.isEmpty, !isIn else { throw .badKey }
-                blocks[name] = inside.joined(separator: "\n")
-            case "peer-fingerprint":
-                hasFingerprint = true
-                blocks[name] = lines.joined(separator: "\n")
-            case "pkcs12", "secret", "http-proxy-user-pass": isSpecial = true
+                // A file beside this one could end the block in the middle, and say what it likes behind it.
+                guard !inside.isEmpty, !isIn, !inside.contains(where: { $0.contains("<") }) else { throw .badKey }
+                // Some write a whole key into one line, which is too long for the library.
+                blocks[name] = inside.flatMap { $0.utf8.count > 500 ? Self.pieces(of: $0) : [$0] }.joined(separator: "\n")
+            // With Mbed TLS the library doesn't look at a fingerprint, and would trust anyone.
+            case "pkcs12", "secret", "http-proxy-user-pass", "peer-fingerprint": isSpecial = true
             default: break
             }
         }
@@ -253,52 +305,86 @@ enum OpenVPNReader {
                 if words.count > 2, ["FRIENDLY_NAME", "PROFILE_NAME"].contains(words[1]) { title = words[2...].joined(separator: " ") }
             case "verify-x509-name", "tls-remote":
                 guard let value else { break }
-                check = (["verify-x509-name", value] + (key == "tls-remote" ? ["name"] : Array(words.dropFirst(2).prefix(1)))).map(OpenVPNReader.quoted).joined(separator: " ")
+                check = ([key, value] + (key == "tls-remote" ? [] : words.dropFirst(2).prefix(1))).map(OpenVPNReader.quoted).joined(separator: " ")
             case "ca", "cert", "key", "extra-certs", "tls-auth", "tls-crypt", "tls-crypt-v2", "crl-verify":
-                guard let value, value != "[inline]" else { break }
-                if key == "tls-auth", words.count > 2, ["0", "1"].contains(words[2]) { kept.append("key-direction \(words[2])") }
+                if key == "tls-auth", words.count > 2, ["0", "1"].contains(words[2]) { keep(["key-direction", words[2]]) }
                 // Inside the file is better than beside it.
-                guard blocks[key] == nil else { break }
-                let name = value.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? value
-                guard let text = part(name) else { throw .missing }
+                guard let value, value != "[inline]", blocks[key] == nil else { break }
+                guard let text = part(value) else { throw .missing }
                 try read(block: key, text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) })
             case "route", "route-ipv6":
                 guard let value else { break }
-                let network = key == "route" ? "\(value)/\(Self.length(ofMask: words.count > 2 ? words[2] : "255.255.255.255") ?? 32)" : value
-                guard IPRange(network) != nil else { break }
-                // `net_gateway` keeps it out of the tunnel.
-                if words.last == "net_gateway" || words.last == "net_gateway_ipv6" { kept.append(words.joined(separator: " ")) } else {
-                    routes.append(network)
-                    kept.append("\(key) \(words.dropFirst().prefix(key == "route" ? 2 : 1).joined(separator: " "))")
+                let isFour = key == "route"
+                let text = isFour ? "\(value)/\(Self.length(ofMask: words.count > 2 ? words[2] : "255.255.255.255") ?? 32)" : value
+                // The library wants the first address of the network.
+                guard let network = IPRange(text).flatMap({ IPRange.merged([$0]).first }), network.isIPv6 != isFour else { break }
+                let line = isFour ? [key, network.address, network.mask] : [key, "\(network.address)/\(network.length)"]
+                // `net_gateway` keeps it out of the tunnel. How far it is can stand behind that.
+                if words.dropFirst(isFour ? 3 : 2).first?.hasPrefix("net_gateway") == true { keep(line + ["net_gateway"]) } else {
+                    routes.append("\(network.address)/\(network.length)")
+                    keep(line)
                 }
-            case "route-nopull": (isOnlyOwnRoutes, kept) = (true, kept + ["route-nopull"])
+            case "route-nopull":
+                isOnlyOwnRoutes = true
+                keep([key])
             case "pull-filter":
-                if words.count > 2, value == "ignore" || value == "reject", "redirect-gateway".hasPrefix(words[2]) || words[2].hasPrefix("redirect-gateway") { isOnlyOwnRoutes = true }
-                if words.count > 2 { kept.append((["pull-filter", words[1]] + [words[2...].joined(separator: " ")]).map(OpenVPNReader.quoted).joined(separator: " ")) }
-            case "redirect-gateway": (isOnlyOwnRoutes, kept) = (false, kept + [words.joined(separator: " ")])
-            case "peer-fingerprint": if value != nil { (hasFingerprint, kept) = (true, kept + [words.joined(separator: " ")]) }
+                guard words.count > 2 else { break }
+                if value == "ignore" || value == "reject", "redirect-gateway".hasPrefix(words[2]) || words[2].hasPrefix("redirect-gateway") { isOnlyOwnRoutes = true }
+                keep([key, words[1], words[2...].joined(separator: " ")])
+            case "redirect-gateway":
+                takesInternet = true
+                keep([key] + words.dropFirst())
             case "fragment": if value != "0" { isSpecial = true }
             // What the library here can't do, or what hides the connection in a way that only a
             // changed server understands.
-            case "secret", "pkcs12", "static-challenge", "scramble", "http-proxy", "socks-proxy", "cryptoapicert", "pkcs11-id", "pkcs11-providers", "management-external-key", "obfs":
+            case "secret", "pkcs12", "static-challenge", "scramble", "http-proxy", "socks-proxy", "cryptoapicert", "pkcs11-id", "pkcs11-providers", "management-external-key", "obfs",
+                // Ways to know the server that the library doesn't have. Without them it could be anyone.
+                "peer-fingerprint", "verify-hash", "x509-username-field":
                 isSpecial = true
             // That is the other side.
-            case "server", "server-bridge": throw .noServer
-            case _ where Self.harmless.contains(key):
-                let line = ([key] + words.dropFirst().map(OpenVPNReader.quoted)).joined(separator: " ")
-                if !kept.contains(line) { kept.append(line) }
+            case "server", "server-bridge", "tls-server": throw .noServer
+            // Nearly every server agrees on a newer one anyway.
+            case "cipher": if let value, Self.ciphers.contains(value.uppercased()) { keep([key, value]) }
+            // That can't be agreed on.
+            case "auth":
+                guard let value = value?.uppercased().replacing("RSA-", with: "") else { break }
+                if Self.digests.contains(value) { keep([key, value == "NONE" ? "none" : value]) } else { isSpecial = true }
+            // Mbed TLS doesn't know the old mark in a certificate. The newer one says the same, and the
+            // programs that made the old one made both.
+            case "ns-cert-type": if let value { keep(["remote-cert-tls", value]) }
+            // The library calls the least that it may be, and knows nothing above 1.2. It takes 1.3 if the server has it.
+            case "tls-version-min": keep([key] + (value == "1.3" ? ["1.2"] : words.dropFirst().prefix(2)))
+            // The library has no less careful one.
+            case "tls-cert-profile": if let value { keep([key, value == "insecure" ? "legacy" : value]) }
+            // For a server that is about to give it up.
+            case "compress": if value != "migrate" { keep([key] + words.dropFirst()) }
+            case _ where Self.harmless.contains(key): keep([key] + words.dropFirst())
             default: break
             }
         }
 
         /// How it is encrypted, when it asks whether someone is still there, and what goes through it.
+        ///
+        /// Not in here although many files have them: `topology`, `ping-exit`, `ncp-disable` and
+        /// `tls-ciphersuites`, because the library ends with an error if a file says that. And `tls-cipher` and
+        /// `tls-groups`: the library takes those for TLS 1.3 as well, or knows none of the names, and then
+        /// nothing is left that the server could choose from. Mbed TLS has only good ones to begin with.
         private static let harmless: Set<String> = [
-            "auth", "cipher", "data-ciphers", "data-ciphers-fallback", "ncp-ciphers", "ncp-disable", "key-direction", "compress", "comp-lzo", "allow-compression",
-            "remote-cert-tls", "remote-cert-ku", "remote-cert-eku", "ns-cert-type", "tls-version-min", "tls-version-max", "tls-cipher", "tls-ciphersuites",
-            "tls-groups", "tls-cert-profile", "reneg-sec", "reneg-bytes", "reneg-pkts", "tun-mtu", "mssfix", "ping", "ping-restart", "ping-exit", "keepalive",
-            "hand-window", "tran-window", "server-poll-timeout", "connect-timeout", "explicit-exit-notify", "dhcp-option", "dns", "redirect-private", "topology",
-            "block-ipv6", "push-peer-info", "auth-retry", "tls-timeout",
+            "data-ciphers", "data-ciphers-fallback", "ncp-ciphers", "key-direction", "comp-lzo", "allow-compression",
+            "remote-cert-tls", "remote-cert-ku", "remote-cert-eku", "tls-version-max", "reneg-sec", "reneg-bytes", "reneg-pkts", "tun-mtu", "mssfix",
+            "ping", "ping-restart", "keepalive", "hand-window", "tran-window", "server-poll-timeout", "connect-timeout", "explicit-exit-notify",
+            "dhcp-option", "dns", "redirect-private", "block-ipv6", "push-peer-info", "auth-retry", "tls-timeout",
         ]
+        /// Those the library has a name for.
+        private static let ciphers: Set<String> = [
+            "AES-128-CBC", "AES-192-CBC", "AES-256-CBC", "AES-128-GCM", "AES-192-GCM", "AES-256-GCM", "CHACHA20-POLY1305", "DES-CBC", "DES-EDE3-CBC", "BF-CBC",
+        ]
+        private static let digests: Set<String> = ["NONE", "MD5", "SHA1", "SHA224", "SHA256", "SHA384", "SHA512"]
+
+        private static func pieces(of line: String) -> [String] {
+            let letters = Array(line.utf8)
+            return stride(from: 0, to: letters.count, by: 64).map { String(decoding: letters[$0..<min($0 + 64, letters.count)], as: UTF8.self) }
+        }
 
         private static func remote(_ words: [String], before: Remote = Remote(host: "")) -> Remote {
             Remote(host: words[1], port: words.count > 2 ? words[2] : before.port, isTCP: words.count > 3 ? isTCP(words[3]) : before.isTCP)
@@ -312,32 +398,46 @@ enum OpenVPNReader {
 
     /// The words of a line, without a remark at its end. A word can stand in quotes.
     static func words(_ line: Substring) -> [String] {
-        var (words, word): ([String], String?) = ([], nil)
-        var (quote, isNext): (Character?, Bool) = (nil, false)
-        for letter in line {
+        var (words, word): ([String], String.UnicodeScalarView?) = ([], nil)
+        var (quote, isNext): (Unicode.Scalar?, Bool) = (nil, false)
+        // In place: a word can be as long as the file.
+        func add(_ letter: Unicode.Scalar) {
+            if word == nil { word = .init() }
+            word?.append(letter)
+        }
+        // By scalars, like the library: an accent behind a quote would hide it.
+        for letter in line.unicodeScalars {
             if isNext {
-                (word, isNext) = ((word ?? "") + String(letter), false)
+                add(letter)
+                isNext = false
             } else if letter == "\\", quote != "'" {
                 isNext = true
             } else if let open = quote {
-                if letter == open { quote = nil } else { word = (word ?? "") + String(letter) }
+                if letter == open { quote = nil } else { add(letter) }
             } else if letter == "\"" || letter == "'" {
-                (quote, word) = (letter, word ?? "")
-            } else if letter.isWhitespace {
-                if let done = word { words.append(done) }
+                (quote, word) = (letter, word ?? .init())
+            } else if letter.properties.isWhitespace {
+                if let done = word { words.append(String(done)) }
                 word = nil
             } else if (letter == "#" || letter == ";") && word == nil {
                 break
             } else {
-                word = (word ?? "") + String(letter)
+                add(letter)
             }
         }
-        if let done = word { words.append(done) }
+        if let done = word { words.append(String(done)) }
         return words
     }
 
     private static func quoted(_ word: String) -> String {
-        guard word.isEmpty || word.contains(where: { $0.isWhitespace || "\"'\\#;".contains($0) }) else { return word }
-        return "\"\(word.replacing("\\", with: "\\\\").replacing("\"", with: "\\\""))\""
+        let scalars = word.unicodeScalars
+        guard word.isEmpty || scalars.contains(where: { $0.properties.isWhitespace || "\"'\\#;".unicodeScalars.contains($0) }) else { return word }
+        var text = String.UnicodeScalarView("\"".unicodeScalars)
+        for letter in scalars {
+            if letter == "\"" || letter == "\\" { text.append("\\") }
+            text.append(letter)
+        }
+        text.append("\"")
+        return String(text)
     }
 }

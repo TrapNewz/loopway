@@ -65,7 +65,7 @@ public struct Import: Equatable, Sendable {
     public static func read(_ files: [(name: String, data: Data)]) throws(Problem) -> Import {
         var basket = Basket()
         // Those that were chosen together can belong together.
-        for file in files { basket.keep(file.name, file.data, in: "") }
+        for file in files { basket.keep(file.name, file.data) }
         for file in files {
             if ZipReader.looksLikeZip(file.data) { basket.unpack(file) } else { basket.add(file.name, file.data, from: file.name) }
         }
@@ -152,10 +152,11 @@ public struct Import: Equatable, Sendable {
         var renewed: Set<SecretKey> = []
         for server in old.servers {
             // One that is only called the same says nothing about the key of the others.
+            // And what an OpenVPN file says may change for one server alone.
             guard let new = mine[server.id], new.publicKey == server.publicKey || new.host == server.host,
-                let key = old.identity(of: server)?.key, identity(of: new)?.key != key
+                let was = old.identity(of: server), was.openVPN == nil, identity(of: new)?.key != was.key
             else { continue }
-            renewed.insert(key)
+            renewed.insert(was.key)
         }
         let kept = old.servers.filter { server in mine[server.id] == nil && old.identity(of: server).map { !renewed.contains($0.key) } == true }
         return Self.packed(kept.map { ($0, old.identity(of: $0)) } + servers.map { ($0, identity(of: $0)) }, left: left) ?? self
@@ -205,6 +206,7 @@ private struct Basket {
     private struct Twin: Hashable {
         var id, publicKey, host: String
         var port: UInt16
+        var lines: String?
         var identity: Int
     }
     /// The first zip or profile that couldn't be read at all.
@@ -213,16 +215,46 @@ private struct Basket {
     /// The kinds that servers came from.
     private var useful: Set<Import.Kind> = []
     private var asksForLoopback = false
-    /// Keys and certificates that stand in files of their own, by folder and name.
-    private var parts: [String: String] = [:]
+    /// Keys and certificates that stand in files of their own: those that were chosen, and those of
+    /// the zip that is being read. Another zip may have others with the same names.
+    private var parts = Parts()
+    private var packed = Parts()
     /// Those that no other file asked for.
     private var spare: [String] = []
 
-    /// Called for everything before anything is read.
-    mutating func keep(_ name: String, _ data: Data, in folder: String) {
-        guard data.count <= 64 << 10, let text = FileKind.text(of: data), FileKind.of(text) == .part else { return }
-        parts["\(folder)/\(name)".lowercased()] = text
+    private struct Parts {
+        /// By the folders and the name.
+        private var all: [[String]: String] = [:]
+        private var named: [String: Set<String>] = [:]
+
+        mutating func add(_ name: String, _ data: Data, in folder: String) {
+            guard data.count <= 64 << 10, let text = FileKind.text(of: data), FileKind.of(text) == .part else { return }
+            all[Self.steps(folder) + [name.lowercased()]] = text
+            named[name.lowercased(), default: []].insert(text)
+        }
+
+        /// What a file in `folder` means with `path`.
+        func find(_ path: String, from folder: String) -> String? {
+            var way = Self.steps(path)
+            guard let name = way.popLast() else { return nil }
+            var here = Self.steps(folder)
+            var there = here
+            for step in way where step != "." { if step == ".." { _ = there.popLast() } else { there.append(step) } }
+            if let text = all[there + [name]] { return text }
+            // The path of another computer, or none at all. Then the nearest one counts, upwards.
+            while true {
+                if let text = all[here + [name]] { return text }
+                if here.popLast() == nil { break }
+            }
+            // Somewhere else, if there can't be a doubt which.
+            return named[name].flatMap { $0.count == 1 ? $0.first : nil }
+        }
+
+        private static func steps(_ path: String) -> [String] { path.lowercased().split { $0 == "/" || $0 == "\\" }.map(String.init) }
     }
+
+    /// Called for everything before anything is read.
+    mutating func keep(_ name: String, _ data: Data) { parts.add(name, data, in: "") }
 
     /// A zip is read by names first: what else is in there is mostly text for people.
     mutating func unpack(_ file: (name: String, data: Data)) {
@@ -230,6 +262,7 @@ private struct Basket {
         // The usual limits are small. A profile may be larger, whatever it is called, but not without end.
         var limits = ZipReader.Limits()
         (limits.file, limits.total) = (ConfigurationReader.mostBytes, 4 * ConfigurationReader.mostBytes)
+        defer { packed = Parts() }
         do {
             var zips: [String] = []
             let entries = try ZipReader.read(file.data, limits: limits) { name in
@@ -238,8 +271,10 @@ private struct Basket {
             }
             if entries.contains(where: { isNamed($0.name, [".ovpn", ".conf"]) }) {
                 // Without them the others still say what they need.
-                let parts = try? ZipReader.read(file.data, limits: limits) { isNamed($0, [".crt", ".cer", ".pem", ".key", ".ca"]) }
-                for entry in parts ?? [] { keep(entry.name, entry.data, in: entry.folder) }
+                let isKey = { isNamed($0, [".crt", ".cer", ".pem", ".key", ".ca"]) }
+                for isWanted in [isKey, { !isKey($0) && (!$0.contains(".") || isNamed($0, [".txt"])) }] {
+                    for entry in (try? ZipReader.read(file.data, limits: limits, isWanted: isWanted)) ?? [] { packed.add(entry.name, entry.data, in: entry.folder) }
+                }
             }
             for entry in entries { add(entry.name, entry.data, from: file.name, in: entry.folder) }
             // The names of others may have been changed on the way.
@@ -288,9 +323,10 @@ private struct Basket {
         case .openVPN:
             kinds.insert(.openVPN)
             do {
-                let parts = parts
-                let found = try OpenVPNReader.read(name: folder.isEmpty ? name : "\(folder)/\(name)", text: text) { parts["\(folder)/\($0)".lowercased()] ?? parts["/\($0)".lowercased()] }
+                let (parts, packed) = (parts, packed)
+                let found = try OpenVPNReader.read(name: folder.isEmpty ? name : "\(folder)/\(name)", text: text) { packed.find($0, from: folder) ?? parts.find($0, from: "") }
                 for server in found.servers { take(server, found.identity, from: file) }
+                if found.left > 0 { add(Import.Left(.special, count: found.left)) }
                 useful.insert(.openVPN)
             } catch { leave(name, error) }
         case .part: spare.append(name)
@@ -315,7 +351,7 @@ private struct Basket {
         // people made up can stand for several servers.
         if server.place != nil || server.name != nil {
             // Twice the very same one.
-            guard seen.insert(Twin(id: server.id, publicKey: server.publicKey, host: server.host, port: server.port, identity: place)).inserted else { return }
+            guard seen.insert(Twin(id: server.id, publicKey: server.publicKey, host: server.host, port: server.port, lines: server.lines, identity: place)).inserted else { return }
             let id = server.id
             while servers[server.id] != nil {
                 numbers[id, default: 1] += 1

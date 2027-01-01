@@ -146,6 +146,208 @@ import Testing
         #expect(try config(try read(Self.file("remote 192.0.2.1", "verify-x509-name \"C=US, CN=a \\\"b\\\"\" subject"))).hasSuffix("verify-x509-name \"C=US, CN=a \\\"b\\\"\" subject\n"))
     }
 
+    // MARK: What the library is picky about. Each was tried with real servers.
+
+    /// Lines that are in many files, and with which the library doesn't connect.
+    @Test func theLibraryOnlyGetsWhatItTakes() throws {
+        let bad = [
+            "topology subnet", "ping-exit 60", "ncp-disable", "tls-ciphersuites TLS_AES_256_GCM_SHA384", "tls-cipher TLS-DHE-RSA-WITH-AES-256-CBC-SHA",
+            "setenv opt tls-cipher \"DEFAULT:@SECLEVEL=0\"", "tls-groups X25519", "compress migrate", "cipher CAMELLIA-256-CBC", "cipher none",
+        ]
+        let text = try config(try read(Self.file("remote 192.0.2.1", bad.joined(separator: "\n"))))
+        for line in bad { #expect(!text.contains(line.split(separator: " ")[0] + " ") || line.hasPrefix("cipher"), "\(line)") }
+        #expect(!text.contains("CAMELLIA") && !text.contains("none") && text.contains("cipher AES-256-GCM\n"))
+        let others = [
+            ("ns-cert-type server", "remote-cert-tls server"), ("tls-version-min 1.3", "tls-version-min 1.2"), ("tls-version-min 1.0 or-highest", "tls-version-min 1.0 or-highest"),
+            ("tls-cert-profile insecure", "tls-cert-profile legacy"), ("auth RSA-SHA256", "auth SHA256"), ("auth none", "auth none"), ("compress lz4-v2", "compress lz4-v2"),
+            ("Redirect-Gateway def1", "redirect-gateway def1"), ("--redirect-gateway def1 bypass-dhcp", "redirect-gateway def1 bypass-dhcp"),
+            ("route 192.0.2.5 255.255.255.0", "route 192.0.2.0 255.255.255.0"), ("route 192.0.2.5 default", "route 192.0.2.5 255.255.255.255"),
+            ("route 192.0.2.0 255.255.255.0 net_gateway 5", "route 192.0.2.0 255.255.255.0 net_gateway"), ("route-ipv6 2001:db8::1/32", "route-ipv6 2001:db8::/32"),
+        ]
+        for (line, wanted) in others { #expect(try config(read(Self.file("remote 192.0.2.1", line))).contains("\n\(wanted)\n"), "\(line)") }
+        // Both ways to say how often to ask at once.
+        let asks = try config(read(Self.file("remote 192.0.2.1", "keepalive 10 60\nping 15\nping-restart 0\nping-timer-rem")))
+        #expect(asks.contains("\nkeepalive 10 60\n") && !asks.contains("\nping"))
+        #expect(try config(read(Self.file("remote 192.0.2.1", "ping 15\nping-restart 0"))).contains("\nping 15\nping-restart 0\n"))
+    }
+
+    /// The direction can stand behind a block that is in the file.
+    @Test func theDirectionOfAKeyInTheFile() throws {
+        let block = "<tls-auth>\n\(Self.pem("OpenVPN Static key V1", "0"))\n</tls-auth>"
+        #expect(try config(read(Self.file("remote 192.0.2.1", "tls-auth [inline] 1\n\(block)"))).contains("\nkey-direction 1\n"))
+        #expect(try config(read(Self.file("remote 192.0.2.1", "tls-auth [inline]\n\(block)"))).contains("key-direction") == false)
+    }
+
+    /// The library ignores these, and would trust whoever has a certificate from the same place.
+    @Test func aCheckOfTheServerIsNeverLeftOut() {
+        let prints = ["peer-fingerprint 00:11", "<peer-fingerprint>\n00:11\n</peer-fingerprint>", "verify-hash 00:11", "x509-username-field emailAddress"]
+        for line in prints { #expect(throws: Import.Problem.unreadable("home.ovpn", .special), "\(line)") { try read(Self.file("remote 192.0.2.1", line)) } }
+    }
+
+    @Test func anOldCheckOfTheNameStaysWhatItWas() throws {
+        // It can also be the beginning of the name, or all of the subject.
+        #expect(try config(read(Self.file("remote 192.0.2.1", "tls-remote \"/C=US/CN=a b\""))).hasSuffix("\ntls-remote \"/C=US/CN=a b\"\n"))
+    }
+
+    /// Too much for the library is said at once, and not when nobody understands it anymore.
+    @Test func whatIsTooLongIsSaid() throws {
+        let routes = (0..<3000).map { "route 10.\($0 / 256).\($0 % 256).0 255.255.255.0" }.joined(separator: "\n")
+        for more in [routes, "verify-x509-name " + String(repeating: "x", count: 300), "pull-filter ignore " + String(repeating: "x", count: 600)] {
+            #expect(throws: Import.Problem.unreadable("home.ovpn", .special)) { try read(Self.file("remote 192.0.2.1", more)) }
+        }
+        let long = "-----BEGIN CERTIFICATE-----\n\(String(repeating: "M", count: 1300))\n-----END CERTIFICATE-----"
+        let text = try config(read(Self.file(keys: Self.keys.replacing(Self.pem("CERTIFICATE"), with: long))))
+        #expect(text.split(separator: "\n").allSatisfy { $0.count < 100 } && text.filter { $0 == "M" }.count > 1300)
+    }
+
+    /// Long words, quotes and thousands of lines. Each took seconds before, and an iPhone is slower.
+    @Test func aStrangeFileTakesNoTime() throws {
+        let clock = ContinuousClock()
+        let files = [
+            "auth-user-pass " + String(repeating: "x", count: 400_000), "verify-x509-name \"" + String(repeating: "x ", count: 200_000), String(repeating: "\\", count: 400_000),
+            (0..<40_000).map { "ping \($0)" }.joined(separator: "\n"), String(repeating: "<x>\n</x>\n", count: 40_000), String(repeating: "<x>\n", count: 100_000),
+        ]
+        for more in files {
+            let time = clock.measure { _ = try? read(Self.file("remote 192.0.2.1", more)) }
+            #expect(time < .seconds(10), "\(more.prefix(20))")
+        }
+    }
+
+    /// A certificate beside the file can't say anything else.
+    @Test func aPartCantEndItsBlock() {
+        let bad = Self.pem("CERTIFICATE").replacing("\n-----END", with: "\n</ca>\nignore-unknown-option </ca> -----END\nmanagement 127.0.0.1 7505\n-----END")
+        let text = Self.file("remote 192.0.2.1", "ca ca.crt\nauth-user-pass", keys: "")
+        #expect(throws: Import.Problem.unreadable("home.ovpn", .badKey)) { try Import.read([("home.ovpn", Data(text.utf8)), ("ca.crt", Data(bad.utf8))]) }
+    }
+
+    /// An accent behind a quote makes one letter of both. The library still sees the quote.
+    @Test func aQuoteCantHide() throws {
+        let text = try config(read(Self.file("remote 192.0.2.1", "verify-x509-name \"a\\\"\u{301} b\" name")))
+        #expect(text.unicodeScalars.split(separator: "\n").last.map { String($0) } == "verify-x509-name \"a\\\"\u{301} b\" name")
+    }
+
+    // MARK: Files that belong together
+
+    @Test func keysInOtherFolders() throws {
+        let own = { (way: String) in Data(Self.file("remote 192.0.2.1", "ca \(way)ca.crt\nauth-user-pass", keys: "").utf8) }
+        let ca = Data(Self.pem("CERTIFICATE").utf8)
+        let cases: [(String, String, String)] = [
+            ("vpn/Canada/a.ovpn", "../", "vpn/ca.crt"), ("vpn/Canada/a.ovpn", "", "vpn/ca.crt"), ("vpn/a.ovpn", "keys/", "vpn/keys/ca.crt"), ("vpn/a.ovpn", "./keys/", "vpn/keys/ca.crt"),
+            ("vpn/conf/a.ovpn", "../keys/", "vpn/keys/ca.crt"), ("vpn/a.ovpn", "/etc/openvpn/", "vpn/ca.crt"), ("vpn/a.ovpn", "\"C:\\\\Program Files\\\\config\\\\\"", "vpn/ca.crt"),
+            ("conf/a.ovpn", "", "keys/ca.crt"), ("a.ovpn", "", "CA.crt"),
+        ]
+        for (file, way, part) in cases {
+            let way = way.replacing("\"", with: "")
+            let data = way.contains(" ") ? Data(String(decoding: own(way), as: UTF8.self).replacing("ca C:", with: "ca \"C:").replacing("ca.crt", with: "ca.crt\"").utf8) : own(way)
+            #expect(try Import.read([("all.zip", Made.zip([(file, data), (part, ca)]))]).servers.count == 1, "\(file) \(way) \(part)")
+        }
+        // A phone or a mail program adds an end.
+        #expect(try Import.read([("all.zip", Made.zip([("a.ovpn", Data(Self.file("remote 192.0.2.1", "ca ca.crt.txt\nauth-user-pass", keys: "").utf8)), ("ca.crt.txt", ca)]))]).servers.count == 1)
+    }
+
+    /// Of two with the same name it has to be the right one, and no guess.
+    @Test func keysAreNotMixedUp() throws {
+        let file = Data(Self.file("remote 192.0.2.1", "ca ca.crt\nauth-user-pass", keys: "").utf8)
+        let ca = { (letter: Character) in Data(Self.pem("CERTIFICATE", letter).utf8) }
+        let found = try Import.read([
+            ("one.zip", Made.zip([("one.ovpn", file), ("ca.crt", ca("A"))])), ("two.zip", Made.zip([("two.ovpn", file), ("ca.crt", ca("B"))])), ("three.ovpn", file), ("ca.crt", ca("C")),
+        ])
+        for (name, letter) in [("one", "AAAA"), ("two", "BBBB"), ("three", "CCCC")] {
+            let server = try #require(found.servers.first { $0.name == name })
+            #expect(found.identity(of: server)?.openVPN?.text.contains(letter) == true, "\(name)")
+        }
+        let doubt = Made.zip([("conf/a.ovpn", file), ("x/ca.crt", ca("A")), ("y/ca.crt", ca("B"))])
+        #expect(throws: Import.Problem.unreadable("a.ovpn", .missing)) { try Import.read([("all.zip", doubt)]) }
+        let near = Made.zip([("x/a.ovpn", file), ("x/ca.crt", ca("A")), ("ca.crt", ca("B"))])
+        #expect(try Import.read([("all.zip", near)]).identities.first?.openVPN?.text.contains("AAAA") == true)
+    }
+
+    /// The same name, server and port, once for UDP and once for TCP.
+    @Test func bothWaysToOneServerStay() throws {
+        let (udp, tcp) = (Self.file("remote 192.0.2.1 443"), Self.file("remote 192.0.2.1 443").replacing("proto udp", with: "proto tcp"))
+        let both = try Import.read([("all.zip", Made.zip([("udp/a.ovpn", Data(udp.utf8)), ("tcp/a.ovpn", Data(tcp.utf8))]))])
+        #expect(Set(both.servers.map(\.lines)) == ["remote %address% 443 udp", "remote %address% 443 tcp"])
+        // Also one after the other, and again.
+        let first = try read(udp, name: "a.ovpn")
+        let after = try read(tcp, name: "a.ovpn").added(to: first)
+        #expect(Set(after.servers.map(\.id)) == Set(both.servers.map(\.id)) && after.servers.count == 2)
+        #expect(both.added(to: both).servers.map(\.id) == both.servers.map(\.id))
+    }
+
+    /// A new file for one server says nothing about the others.
+    @Test func aNewerFileOnlyReplacesItsOwnServer() throws {
+        let files = (1...3).map { ("s\($0).ovpn", Data(Self.file("remote 192.0.2.\($0)", "auth-user-pass").utf8)) }
+        let old = try Import.read([("all.zip", Made.zip(files))]).with(.init(user: "made", password: "up"), forFile: "all.zip")
+        let now = try read(Self.file("remote 192.0.2.2", "auth-user-pass\nauth SHA512"), name: "s2.ovpn").added(to: old)
+        #expect(now.servers.map(\.id) == old.servers.map(\.id))
+        #expect(now.identity(of: try #require(now.servers.first { $0.name == "s1" }))?.openVPN?.login?.user == "made")
+        #expect(now.identity(of: try #require(now.servers.first { $0.name == "s2" }))?.openVPN?.text.contains("SHA512") == true)
+    }
+
+    @Test func serversThatCannotBeUsedAreSaid() throws {
+        let proxy = "<connection>\nremote 192.0.2.3 443 tcp\nhttp-proxy 192.0.2.4 8080\n</connection>"
+        let found = try read(Self.file("remote 192.0.2.1\nremote here 1194\n\(proxy)"))
+        #expect(found.servers.map(\.host) == ["192.0.2.1"] && found.left == [Import.Left(.special, count: 2)])
+        let many = try read(Self.file((0..<600).map { "remote 198.51.\($0 / 250).\($0 % 250 + 1)" }.joined(separator: "\n") + "\nremote-random"))
+        #expect(many.servers.count == 500 && many.left == [Import.Left(.special, count: 100)])
+        // Keys for only one of several servers.
+        let own = "<connection>\nremote 192.0.2.3\n<tls-auth>\n\(Self.pem("OpenVPN Static key V1", "0"))\n</tls-auth>\n</connection>"
+        #expect(throws: Import.Problem.unreadable("home.ovpn", .special)) { try read(Self.file(own)) }
+    }
+
+    // MARK: Names
+
+    /// IDs are in the live log.
+    @Test func noAddressAndNoUserInAnID() throws {
+        let cases: [(String, String, String)] = [
+            ("client.ovpn", "remote a.example.com\nremote b.example.com", ""), ("us123.example.com.udp.ovpn", "remote 192.0.2.1", ""),
+            ("client.ovpn", "remote 192.0.2.1", "setenv FRIENDLY_NAME \"someone@vpn.example.com/AUTOLOGIN\""), ("someone@vpn.example.com.ovpn", "remote 192.0.2.1", ""),
+        ]
+        for (name, remote, more) in cases {
+            for server in try read(Self.file(remote, more), name: name).servers { #expect(!server.id.contains("example") && !server.id.contains("someone"), "\(server.id)") }
+        }
+        // Each is called by its own address, if there is nothing else.
+        #expect(try Set(read(Self.file(cases[0].1), name: "client.ovpn").servers.map(\.name)) == ["a.example.com", "b.example.com"])
+        #expect(try read(Self.file(), name: "home.ovpn").servers.map(\.id) == [PlaceReader.id(name: "home", publicKey: "", host: "192.0.2.1", port: 1194)])
+    }
+
+    /// Files are often called like the server, and only have its address inside.
+    @Test func placesFromNamesOfFiles() throws {
+        let cases = [
+            ("us123.udp", "us-xxx"), ("us-123.example.com.udp", "us-xxx"), ("us-ca-102.example.com.tcp443", "us-xca"), ("fr-01.example.com.tcp", "fr-xxx"), ("node-ca-02.example.net.udp", "ca-xxx"),
+            ("uk-london.tcp", "gb-lon"), ("de-fra-001.udp1194", "de-fra"), ("Netherlands,_Amsterdam_-_UDP", "nl-ams"), ("TCP.Canada.Montreal", "ca-mtr"), ("mail.example.com", "zz"), ("my.home.vpn", "zz"),
+        ]
+        for (name, place) in cases {
+            let found = try read(Self.file("remote 192.0.2.1"), name: name + ".ovpn").servers.map(\.place)
+            #expect(found == [place], "\(name)")
+        }
+    }
+
+    /// Its networks come from the server. Until then it must not stand in for a VPN for the internet.
+    @Test func aWayIntoUnknownNetworksIsNone() throws {
+        for lines in ["route-nopull", "pull-filter ignore \"redirect-gateway\""] {
+            let identity = try read(Self.file("remote 192.0.2.1", lines)).identities[0]
+            #expect(!identity.takesInternet, "\(lines)")
+            // Nothing leaks before the answer either.
+            #expect(NetworkPlan(settings: TunnelSettings(), identity: identity).included.contains(IPRange("0.0.0.0/0")!))
+            #expect(try read(Self.file("remote 192.0.2.1", "redirect-gateway def1\n\(lines)")).identities[0].takesInternet, "\(lines)")
+        }
+    }
+
+    @Test func aNameWithoutAPasswordIsAsked() throws {
+        let found = try read(Self.file("remote 192.0.2.1", "<auth-user-pass>\nmade\n</auth-user-pass>"))
+        #expect(found.identities.first?.openVPN?.needsLogin == true)
+    }
+
+    @Test(arguments: ["\r\n", "\r", "\n"]) func everyKindOfText(end: String) throws {
+        let text = Self.file("  remote 192.0.2.1 1194  \n\t--auth SHA512 # new").replacing("\n", with: end)
+        let wide = Data([0xFF, 0xFE]) + text.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        for data in [Data(text.utf8), Data([0xEF, 0xBB, 0xBF] + text.utf8), wide] {
+            let found = try Import.read([("home.txt", data)])
+            #expect(try config(found).contains("\nauth SHA512\n") && found.servers.map(\.host) == ["192.0.2.1"])
+        }
+    }
+
     @Test func secretsAreNeverWritten() throws {
         let found = try read(Self.file("remote 192.0.2.1", "<auth-user-pass>\nmade\nupword\n</auth-user-pass>"))
         for text in ["\(found)", String(reflecting: found), "\(found.identities)", "\(found.identities[0].openVPN!)", "\(found.identities[0].openVPN!.login!)"] {
