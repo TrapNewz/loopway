@@ -149,6 +149,22 @@ int main(int count, char **words) {
         std::printf("fine, %d of 60 were connected\n", world.connected.load());
         return 0;
     }
+    if (story == "offline") {
+        // The phone has no network when the VPN starts.
+        for (int i = 0; i < 20; ++i) {
+            auto *client = start();
+            if (!client) { fail("it was refused"); }
+            ovpn_pause(client);
+            // Sometimes there is one right away, which mustn't come before the pause.
+            if (i % 2) { std::this_thread::sleep_for(700ms); }
+            if (world.connected != i) { fail("it connected without a network"); }
+            ovpn_resume(client);
+            if (!wait(world.connected, i + 1)) { fail("it didn't connect with one"); }
+            ovpn_stop(client);
+        }
+        std::printf("fine\n");
+        return 0;
+    }
     auto *client = start();
     if (!client) { fail("it was refused"); }
     if (story == "fatal") {

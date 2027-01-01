@@ -31,6 +31,8 @@ final class Backend: @unchecked Sendable {
         var identity: Identity
         var server: Server
         var address: String?
+        /// The same one, as it is called in this network.
+        var reached: String?
         /// What the server wants the tunnel to be like, once it has said so.
         var answer: String?
 
@@ -92,6 +94,13 @@ final class Backend: @unchecked Sendable {
     /// WireGuard's own adapter watches the network itself.
     func network(isOnline: Bool) async { await carrier?.network(isOnline: isOnline) }
 
+    /// Whether the server has to be called another way in the network the phone is in now.
+    func isElsewhere() -> Bool {
+        guard let what = carried.withLock({ $0 }), let address = what.address, let reached = what.reached else { return false }
+        let new = Self.names(of: address)
+        return !new.isEmpty && !new.contains(reached)
+    }
+
     private func endCarrying() async {
         // First, so that an answer that comes now isn't for anyone anymore.
         carried.withLock { $0 = nil }
@@ -100,7 +109,7 @@ final class Backend: @unchecked Sendable {
 
     private func carry(_ settings: TunnelSettings, _ identity: Identity, _ server: Server, _ address: String?, isStart: Bool) async throws {
         guard let carrier else { throw Carrier.Problem.noSockets }
-        var new = Carried(settings: settings, identity: identity, server: server, address: address)
+        var new = Carried(settings: settings, identity: identity, server: server, address: address, reached: address.map { Self.names(of: $0).first ?? $0 })
         let old = carried.withLock { $0 }
         if let old, old.isSame(as: new), old.settings != settings {
             // Only what is around it.
@@ -114,12 +123,18 @@ final class Backend: @unchecked Sendable {
         carried.withLock { [new] in $0 = new }
         // What wants out waits in the tunnel from now on, instead of going around it.
         try await settle(with: carrier, isStart: isStart)
-        guard let address, let profile = identity.openVPN else { return }
-        try await carrier.start(profile.file(for: server, at: Self.reachable(address)), profile.login) { [weak self, weak carrier] answer in
+        guard let reached = new.reached, let profile = identity.openVPN else { return }
+        try await carrier.start(profile.file(for: server, at: reached), profile.login) { [weak self, weak carrier] answer in
             guard let self, let carrier else { return false }
-            carried.withLock { $0?.answer = answer }
+            let before = carried.withLock { now in
+                defer { now?.answer = answer }
+                return now?.answer
+            }
+            tell(identity.answered(answer))
             do { try settleNow(with: carrier, isStart: false) } catch is CancellationError { return false } catch {
                 log.add("iOS didn't take what the server wants: \(error)", isError: true)
+                // Or every other server would fail with it as well, before it could say anything.
+                carried.withLock { $0?.answer = before }
                 return false
             }
             return true
@@ -151,24 +166,32 @@ final class Backend: @unchecked Sendable {
         if let problem = problem.withLock({ $0 }) { throw problem }
     }
 
-    /// Networks with IPv6 alone have another address for everyone who only has IPv4. iOS knows it.
-    private static func reachable(_ address: String) -> String {
-        guard !address.contains(":") else { return address }
+    /// What goes around the VPN because the server wants it so.
+    private func tell(_ identity: Identity) {
+        if !identity.takesInternet { log.add("The server only wants some networks. Everything else goes around the VPN") } else if identity.excluded != nil {
+            log.add("The server leaves some networks out of the VPN")
+        }
+    }
+
+    /// Networks with IPv6 alone have another address for everyone who only has IPv4. iOS knows it,
+    /// but maybe not in the first moment. Then the answer is empty.
+    private static func names(of address: String) -> [String] {
+        guard !address.contains(":") else { return [address] }
         var (hints, found) = (addrinfo(), UnsafeMutablePointer<addrinfo>?.none)
         (hints.ai_family, hints.ai_socktype) = (AF_UNSPEC, SOCK_DGRAM)
-        guard getaddrinfo(address, nil, &hints, &found) == 0 else { return address }
+        guard getaddrinfo(address, nil, &hints, &found) == 0 else { return [] }
         defer { freeaddrinfo(found) }
-        var new: String?
+        var all: [String] = []
         var next = found
         while let one = next {
-            if one.pointee.ai_family == AF_INET { return address }
+            if one.pointee.ai_family == AF_INET { return [address] }
             var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(one.pointee.ai_addr, one.pointee.ai_addrlen, &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST) == 0 {
-                new = new ?? text.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+                all.append(text.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
             }
             next = one.pointee.ai_next
         }
-        return new ?? address
+        return all
     }
 
     private func run(_ work: (@escaping (WireGuardAdapterError?) -> Void) -> Void) async throws {

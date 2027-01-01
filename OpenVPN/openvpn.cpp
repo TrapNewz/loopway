@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -79,7 +80,21 @@ public:
         } else if (event.fatal || event.name == "RECONNECTING" || event.name == "DISCONNECTED" || event.name == "PAUSE") {
             isConnected = false;
         }
+        // Until now it was still making itself ready, and would have forgotten a pause at once.
+        if (event.name != "RESOLVE" && !isReady && state->io_context()) {
+            std::lock_guard held(lock);
+            isReady = true;
+            wake();
+        }
         callbacks.event(callbacks.context, event.name.c_str(), event.info.c_str(), event.fatal);
+    }
+
+    /// Lets the connection's own thread do it, as soon as it can. The library's functions for that
+    /// count who uses the connection, and two threads would count at the same time.
+    void ask(void (*what)(ClientConnect &)) {
+        std::lock_guard held(lock);
+        asked.push_back(what);
+        if (isReady) { wake(); }
     }
 
     void acc_event(const ClientAPI::AppCustomControlMessageEvent &) override {}
@@ -93,6 +108,18 @@ public:
     void external_pki_sign_request(ClientAPI::ExternalPKISignRequest &request) override { request.error = true; }
 
 private:
+    void wake() {
+        openvpn_io::post(*state->io_context(), [this] {
+            // In the order they came. The library's queue doesn't keep that between threads.
+            std::vector<void (*)(ClientConnect &)> now;
+            {
+                std::lock_guard held(lock);
+                now.swap(asked);
+            }
+            for (const auto what : now) { if (state->session) { what(*state->session); } }
+        });
+    }
+
     bool add(const char *name, const std::string &address, int length) {
         settings += std::string(name) + "=" + address + "/" + std::to_string(length) + "\n";
         return true;
@@ -100,6 +127,9 @@ private:
 
     const ovpn_callbacks callbacks;
     std::string settings;
+    std::mutex lock;
+    std::vector<void (*)(ClientConnect &)> asked;
+    bool isReady = false;
 };
 
 } // namespace
@@ -178,9 +208,9 @@ void ovpn_stop(ovpn_client *made) {
     delete made;
 }
 
-void ovpn_pause(ovpn_client *made) { made->client.pause("no network"); }
-void ovpn_resume(ovpn_client *made) { made->client.resume(); }
-void ovpn_reconnect(ovpn_client *made) { made->client.reconnect(0); }
+void ovpn_pause(ovpn_client *made) { made->client.ask([](ClientConnect &session) { session.pause("no network"); }); }
+void ovpn_resume(ovpn_client *made) { made->client.ask([](ClientConnect &session) { session.resume(); }); }
+void ovpn_reconnect(ovpn_client *made) { made->client.ask([](ClientConnect &session) { session.reconnect(0); }); }
 
 int ovpn_stats(ovpn_client *made, int64_t values[3]) {
     values[0] = values[1] = values[2] = 0;

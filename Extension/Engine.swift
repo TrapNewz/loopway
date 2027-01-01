@@ -67,6 +67,8 @@ actor Engine {
     private var nextTry = Date.distantPast
     /// Counts up with every change of the network.
     private var networks = 0
+    /// Counts up when the same address is called another way, like in a network with IPv6 alone.
+    private var detours = 0
     private var isStopped = false
 
     /// What the adapter runs, or should run. Not the settings themselves: another DNS picked
@@ -79,6 +81,7 @@ actor Engine {
         var tries: Int
         /// For a server whose file only has a name. It may be somewhere else in another network.
         var network: Int
+        var detours: Int
     }
 
     /// Nothing while it changes, and after that went wrong.
@@ -281,7 +284,8 @@ actor Engine {
         let identity = server.flatMap { source?.identity(for: $0) }
         return Wish(
             plan: NetworkPlan(settings: settings, identity: identity), hasLoopback: settings.mode.hasLoopback,
-            identity: identity, server: server, tries: tries, network: server.map { HostNames.isName($0.host) } == true ? networks : 0)
+            identity: identity, server: server, tries: tries, network: server.map { HostNames.isName($0.host) } == true ? networks : 0,
+            detours: detours)
     }
 
     /// Lets the adapter run what is wished for. One change at a time, and each takes the wish
@@ -305,10 +309,11 @@ actor Engine {
         defer { change = nil }
         guard let wish, !isStopped else { throw CancellationError() }
         var new = wish.server?.host
-        if let server = wish.server, HostNames.isName(server.host) {
+        if let server = wish.server, isRefused || HostNames.isName(server.host) {
             // Before anything changes: at the start the tunnel isn't there yet, and later the
             // server before it still works.
-            new = await find(server)
+            // A server that refused the login stays where it is: somewhere else it would be tried once more.
+            new = isRefused ? address : await find(server)
             guard !isStopped else { throw CancellationError() }
             // That took a while. If something else is wanted now, `settle` comes again.
             guard wish == self.wish else { return }
@@ -554,6 +559,15 @@ actor Engine {
         }
         if isLost {
             if isOnline { await moveOn() }
+            return .seconds(1)
+        }
+        // WireGuard's own adapter does this itself.
+        if phase == .connecting, isOnline, await backend.isElsewhere() {
+            guard change == nil, tries == before else { return .seconds(1) }
+            detours += 1
+            log.add("This network needs another address for the server")
+            try? await settle()
+            health = newHealth
             return .seconds(1)
         }
         switch health.check(

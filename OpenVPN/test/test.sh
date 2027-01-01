@@ -105,6 +105,7 @@ story pause udp "" "" 10.21.0.1 pause fine
 story pausetcp tcp "" "" 10.22.0.1 pause fine
 story reconnect udp "" "" 10.21.0.1 reconnect fine
 story quick udp "" "" 10.21.0.1 quick fine
+story offline udp "" "" 10.21.0.1 offline fine
 story nokey nokey "" "" 10.21.0.1 refused refused
 story nothing nothing "" "" 10.21.0.1 refused refused
 story wrong wrong "" "" 10.21.0.1 fatal "ended: CERT_VERIFY_FAIL"
