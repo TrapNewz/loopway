@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright © 2026 TrapNewz and the Loopway contributors.
 
+// For an iPhone the library expects iOS's own tunnel: four bytes before each packet, and a socket that
+// somebody else closes. Loopway gives it a socket of its own, as on any other system. It would also
+// tell the server the identifier that iOS has for this phone, which is nobody's business.
+#include <openvpn/common/platform_name.hpp>
+#undef OPENVPN_PLATFORM_IPHONE
+#define OPENVPN_NETCONF_HWADDR_H
+#include <openvpn/addr/ip.hpp>
+namespace openvpn {
+inline std::string get_hwaddr(const IP::Addr &) { return {}; }
+}
+
 // The library is made of headers, and this one file is all of it. See `build.sh`.
 #include <client/ovpncli.cpp>
 

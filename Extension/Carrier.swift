@@ -163,8 +163,8 @@ extension Carrier.Talk {
 
     /// Without what comes along: addresses and the user's name are in there.
     fileprivate func heard(_ name: String, _ info: String, isFatal: Bool) {
-        // The last two are about something that only the user could type.
-        let isLogin = ["AUTH_FAILED", "DYNAMIC_CHALLENGE", "NEED_CREDS"].contains(name)
+        // All but the first are about something that only the user could type.
+        let isLogin = ["AUTH_FAILED", "PEM_PASSWORD_FAIL", "DYNAMIC_CHALLENGE", "NEED_CREDS"].contains(name)
         log.add("\(LogBook.openVPN)\(name)", isError: isFatal)
         guard isFatal else { return }
         if name == "DYNAMIC_CHALLENGE" { log.add("The server also asks for a code, and Loopway can't ask for one yet", isError: true) }

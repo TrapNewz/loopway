@@ -48,7 +48,8 @@ for where in "$@"; do
       ;;
     linux)
       tools=()
-      flags=("${common[@]}")
+      # So that the tests go the same ways through the library as an iPhone.
+      flags=("${common[@]}" -DOPENVPN_PLATFORM_IPHONE)
       ;;
     *) echo "What is $where?" >&2; exit 1 ;;
   esac

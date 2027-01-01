@@ -44,9 +44,9 @@ public struct Payload: Hashable, Codable, Sendable {
     ///
     /// One that wants a login nobody has typed yet can't stand in for anyone.
     public var usable: [Server] {
-        let servers = servers.filter { identity(for: $0)?.openVPN?.needsLogin != true }
+        let isReady = { (server: Server) in identity(for: server).map { $0.openVPN?.needsLogin != true } == true }
         let ways = (identities ?? [identity].compactMap(\.self)).map(\.takesInternet)
-        guard ways.contains(false) else { return servers.filter { identity(for: $0) != nil } }
+        guard ways.contains(false) else { return servers.filter(isReady) }
         let takesInternet = { (server: Server) -> Bool? in
             let place = server.identity ?? 0
             return ways.indices.contains(place) ? ways[place] : nil
@@ -60,9 +60,9 @@ public struct Payload: Hashable, Codable, Sendable {
             let chosen = servers.first { $0.id == id }
             isWanted = chosen.flatMap(takesInternet) ?? true
             // The office is no replacement for home either, also if both are in the same city.
-            if let chosen, !isWanted { return servers.filter { ($0.identity ?? 0) == (chosen.identity ?? 0) } }
+            if let chosen, !isWanted { return servers.filter { ($0.identity ?? 0) == (chosen.identity ?? 0) && isReady($0) } }
         }
-        return servers.filter { takesInternet($0) == isWanted }
+        return servers.filter { takesInternet($0) == isWanted && isReady($0) }
     }
 
     /// Whether what was chosen is a way into the internet, and not only into some networks.
