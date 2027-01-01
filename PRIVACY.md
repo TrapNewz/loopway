@@ -16,6 +16,10 @@ Loopway has no server, no account, no analytics and no ads. Nobody who works on 
 
 *Settings › Your files › Delete everything* removes all of it, also from the extension. Do that before you delete the app: iOS can keep Keychain entries of deleted apps.
 
+## Notifications
+
+If you turn them on, the VPN part writes a notification on your iPhone when it changes the server: the city, the server, its time, the one before and why. Nothing is sent for that, and no push service is involved. Anyone who sees your locked screen can read it.
+
 ## What leaves your iPhone
 
 1. **Your traffic**, encrypted, to the server you are connected to. The privacy policy of your VPN provider applies there.

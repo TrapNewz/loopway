@@ -60,7 +60,7 @@ if [ "$set" != more ]; then
   p city-cityless -state connected -tab servers -servers mixed -page city:ca-xxx
   p city -state connected -tab servers -page city:us-lax
   p settings -state connected -tab settings
-  for page in mode location auto protection dns nextdns look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
+  for page in mode location auto protection news dns nextdns look files log about; do p "settings-$page" -state connected -tab settings -page $page; done
   p settings-mode-dns -state dns -tab settings -page mode
   p settings-dns-only -state dns -tab settings -page dns
   p settings-protection-dns -state dns -tab settings -page protection
@@ -74,6 +74,8 @@ if [ "$set" != more ]; then
   p files-unusable -state off -tab settings -page files -import nothing
   p files-many -state off -tab settings -page files -servers files
   p files-end -state off -tab settings -page files -end YES
+  p settings-news-denied -state off -tab settings -page news -news denied
+  p settings-news-on -state connected -tab settings -page news -news on
   p settings-location-once -state off -tab settings -page location -place once
   p settings-location-off -state off -tab settings -page location -place off
   p settings-dns-on -state connected -tab settings -page dns -dns nextdns -nextdns key

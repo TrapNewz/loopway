@@ -8,6 +8,7 @@ import WireGuardKit
 actor Engine {
     private let backend: Backend
     private let log: Log
+    private let tell: @Sendable (ServerNews, String) -> Void
 
     private var payload: Payload?
     /// What `queue` and `current` were chosen from. While a new choice is measured, the files may
@@ -31,6 +32,7 @@ actor Engine {
 
     private var health = HealthRule(at: .now)
     private var switching = SwitchRule()
+    private var news = NewsRule()
     private var traffic: (date: Date, bytes: Int64)?
     private var isBusy = false
 
@@ -91,9 +93,8 @@ actor Engine {
     private var isLost = false
     private var finding: Task<HostNames.Answer, Never>?
 
-    init(backend: Backend, log: Log) {
-        self.backend = backend
-        self.log = log
+    init(backend: Backend, log: Log, tell: @escaping @Sendable (ServerNews, String) -> Void = { _, _ in }) {
+        (self.backend, self.log, self.tell) = (backend, log, tell)
     }
 
     // MARK: From the app and iOS
@@ -198,6 +199,8 @@ actor Engine {
             guard let city = RefreshRule.city(current: current.server.city, latencies: comparable) else {
                 return log.add("Looked again: \(Places.name(current.server.city)) stays")
             }
+            // Asked for in the app, which shows what came of it.
+            news.forget()
             log.add("Looked again. Changing: \(compared(city, current.server.city))")
             switching.switched(at: .now)
             try await take(selection.queue(for: payload.choice, latencies: latencies, seed: payload.seed))
@@ -219,6 +222,7 @@ actor Engine {
         guard let payload, !isStopped else { throw CancellationError() }
         attempt += 1
         repeats = 0
+        news.forget()
         let mine = attempt
         if payload.settings.mode.hasVPN { (phase, since) = (.choosing, nil) }
         // The wish and the place may change while it measures. Cities that didn't answer won't
@@ -397,6 +401,8 @@ actor Engine {
         if !isLost { log.add("\(old.server.id) doesn't answer", isError: true) }
         // An address that was looked up may be the wrong one of several, or an old one.
         if let address, done?.server == old.server, HostNames.isName(old.server.host) { silent[old.server.host] = address }
+        // One that never connected is not a server the phone was on.
+        if since != nil { news.leaves(stop(old.server), .silent) }
         since = nil
         let mine = attempt
         var isFresh = false
@@ -529,6 +535,9 @@ actor Engine {
                 (unanswered, repeats) = (0, 0)
                 silent[current.server.host] = nil
                 log.add("Connected to \(current.server.id)")
+                if let told = news.arrives(at: stop(current.server), isTold: payload?.news != nil, now: now), let language = payload?.news {
+                    tell(told, language)
+                }
             }
         case .dead: await moveOn()
         }
@@ -564,6 +573,7 @@ actor Engine {
         nextMeasurement = .now + switching.wait(at: .now)
         guard let city else { return }
         log.add("Changing: \(compared(city, own)), several times in a row")
+        news.leaves(stop(current.server), .faster)
         switching.switched(at: .now)
         do {
             // Cities that answer pings but didn't connect come last.
@@ -571,6 +581,8 @@ actor Engine {
             try await take(selection.queue(for: payload.choice, latencies: trusted, seed: payload.seed))
         } catch is CancellationError {} catch { log.add("Could not change the city: \(error)", isError: true) }
     }
+
+    private func stop(_ server: Server) -> ServerNews.Stop { .init(server, latencies[server.city]) }
 
     /// "Los Angeles 12 ms, San Jose 31 ms", for the log.
     private func compared(_ new: String, _ old: String) -> String {

@@ -444,3 +444,17 @@
 "trouble.nobody.text" = "Loopway a essayé plusieurs serveurs sans rien recevoir. Vérifiez chez votre fournisseur VPN que votre abonnement est toujours actif et que l’appareil de votre fichier existe encore. Essayez ensuite un autre réseau. En attendant, Loopway continue d’essayer.";
 "trouble.other.title" = "Ça n’a pas marché";
 "trouble.other.text" = "Réessayez une fois. Si cela se reproduit, le journal en direct dans les réglages peut aider.";
+
+/* News about the server */
+"settings.news" = "Notifications";
+"news.on" = "Quand le serveur change";
+"news.denied" = "Pas autorisées";
+"news.use" = "M’avertir d’un nouveau serveur";
+"news.use.text" = "Quand Loopway change de serveur de lui-même : lequel, son temps, celui d’avant et pourquoi.";
+"news.denied.text" = "Les notifications sont désactivées pour Loopway dans les réglages de l’iPhone. Autorisez-les d’abord là-bas.";
+"news.note" = "Sans son, et seulement quand Loopway n’est pas ouvert. S’il change encore dans les dix minutes, la notification est mise à jour et l’écran reste éteint. Un toucher ouvre la ville du nouveau serveur.";
+"news.without" = "Il n’y a des serveurs qu’avec le VPN. Choisissez-le sous Connexion.";
+"news.title" = "Maintenant sur %@";
+"news.before" = "Avant : %@";
+"news.faster" = "Pourquoi : plus rapide plusieurs fois de suite";
+"news.silent" = "Pourquoi : celui d’avant ne répondait plus";

@@ -451,3 +451,17 @@
 "trouble.nobody.text" = "Loopway tried several servers and heard nothing back. Check with your VPN provider that your subscription is still running and that the device of your file still exists. Then try another network. Loopway goes on trying meanwhile.";
 "trouble.other.title" = "That didn’t work";
 "trouble.other.text" = "Try it once more. If it happens again, the live log in Settings can help.";
+
+/* News about the server */
+"settings.news" = "Notifications";
+"news.on" = "When the server changes";
+"news.denied" = "Not allowed";
+"news.use" = "Tell me about a new server";
+"news.use.text" = "When Loopway changes the server by itself: which one, its time, the one before and why.";
+"news.denied.text" = "Notifications are turned off for Loopway in your iPhone’s settings. Allow them there first.";
+"news.note" = "No sound, and only while Loopway isn’t open. If it changes again within ten minutes, the notification is updated and your screen stays dark. A tap opens the city of the new server.";
+"news.without" = "There are servers only with the VPN. Choose it under Connection.";
+"news.title" = "Now on %@";
+"news.before" = "Before: %@";
+"news.faster" = "Why: it was faster several times in a row";
+"news.silent" = "Why: the one before stopped answering";

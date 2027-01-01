@@ -52,7 +52,7 @@ problems += [f"names another app or a VPN company: {path.relative_to(top)}: {fou
 # A line must not begin with ":" or "»", and in Quebec nothing stands before "?".
 problems += [f"a space that can break, or one too many: {key}" for key in french if re.search(r" [:»?!;]|« ", french[key])]
 
-code = "\n".join(path.read_text(encoding="utf-8") for path in ROOT.glob("Sources/**/*.swift"))
+code = "\n".join(path.read_text(encoding="utf-8") for folder in ("App/Sources", "Shared", "Extension") for path in (ROOT.parent / folder).glob("**/*.swift"))
 used, patterns = set(), []
 for key in re.findall(r'"((?:[a-z]+)(?:\.(?:[A-Za-z0-9]+|\\\([^"]*?\)))*)"', code):
     if "\\(" in key:

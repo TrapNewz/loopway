@@ -41,6 +41,8 @@ What was open, what was chosen, and why.
 | How app and extension talk | A port on 127.0.0.1, encrypted; iOS's own way only as a second choice | iOS's way depends on the signature, and Loopway is mostly signed again by others. |
 | New sockets and a new configuration | A new server gets a new port, opened while no server is set, so that the old one's calls end. Otherwise never at the same time, and shorter queues than wireguard-go's own on iOS | Both could make wireguard-go wait for itself forever. Shown with tests on 31 December 2026. |
 | Names of other apps and of VPN companies | Not in the app, the news or the pictures: only kinds of files. DNS services are named, because one picks them | The owner's wish. `PRIVACY.md` names an address where the app asks it, and the README the apps one installs with. |
+| Telling about a new server | A notification written by the VPN part, always the same one, without a sound. Off until someone turns it on | The app is closed when it happens. |
+| No Live Activity | Apple only supports updating one in the background through a push server, and ends it after eight hours | It would show an old server as the present one, and Loopway has no server. It would also need one more extension to sign. |
 | Colours | Worked out with Google's library at development time | The app needs no colour library. Contrast is checked by the same script. |
 | Font | Google Sans Flex (OFL), as in PinchyPlay | Fits Material. |
 | Haptics, motion | One set of springs in `Motion` | Same feeling everywhere. With Reduce Motion things fade. |
