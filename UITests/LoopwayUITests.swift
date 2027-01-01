@@ -352,6 +352,56 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertFalse(result.exists)
     }
 
+    /// The pill on Home: another profile while connected, and a new one.
+    func testProfiles() {
+        launch("-state", "connected", "-servers", "mixed")
+        XCTAssertTrue(button("profiles").waitForExistence(timeout: 10))
+        XCTAssertEqual(button("profiles").label, "Profile: All files")
+        tap("profiles")
+        XCTAssertTrue(button("profile:home").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("profile:All files").isSelected)
+        tap("profile:home")
+        XCTAssertTrue(button("profile:home").waitForNonExistence(timeout: 5))
+        waitFor(button("profiles"), "label == 'Profile: home'")
+        waitFor(headline: "Connected")
+        // Closes without a choice as well.
+        tap("profiles")
+        XCTAssertTrue(button("profiles.close").waitForExistence(timeout: 5))
+        tap("profiles.close")
+        XCTAssertTrue(button("profiles.close").waitForNonExistence(timeout: 5))
+        tap("profiles")
+        tap("profile.new")
+        XCTAssertTrue(app.staticTexts["profile"].waitForExistence(timeout: 5))
+        XCTAssertFalse(button("profile.save").isEnabled)
+        tap("profile.way.dns")
+        type("Cafe", into: app.textFields["profile.name"])
+        tap("profile.save")
+        waitFor(button("profiles"), "label == 'Profile: Cafe'")
+        waitFor(headline: "Connected")
+        XCTAssertTrue(button("dns").waitForExistence(timeout: 5))
+    }
+
+    /// The page in Settings and the list of files say the same.
+    func testAFileIsItsProfile() {
+        launch("-state", "off", "-tab", "settings", "-page", "files", "-servers", "mixed")
+        XCTAssertTrue(button("use:home.yaml").waitForExistence(timeout: 10))
+        XCTAssertTrue(button("use:home.yaml").isSelected)
+        tap("use:servers.zip")
+        waitFor(button("use:home.yaml"), "selected == false")
+        XCTAssertTrue(button("use:servers.zip").isSelected)
+        tap("close")
+        tap("settings.profiles")
+        XCTAssertTrue(button("use.profile:servers").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("use.profile:servers").isSelected)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'use.profile:'")).count, 3)
+        tap("edit:servers")
+        XCTAssertTrue(button("profile.save").waitForExistence(timeout: 5))
+        tap("Delete profile")
+        tap("Delete")
+        XCTAssertTrue(button("use.profile:servers").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button("use.profile:home").isSelected || button("use.profile:All files").isSelected)
+    }
+
     func testTheLastFileStartsAgain() {
         launch("-state", "connected", "-tab", "settings", "-page", "files", "-servers", "old")
         tap("remove:Earlier import")
@@ -406,7 +456,7 @@ final class LoopwayUITests: XCTestCase {
 
     /// For the film of tools/film.sh: opens and closes pages with pauses in between.
     func testFilm() {
-        launch("-state", "connected", "-tab", "settings", "-mode", "light")
+        launch("-state", "connected", "-tab", "settings", "-mode", "light", "-servers", "mixed")
         XCTAssertTrue(button("settings.mode").waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 2)
         for page in ["mode", "look", "dns"] {
@@ -415,6 +465,18 @@ final class LoopwayUITests: XCTestCase {
             button("close").tap()
             Thread.sleep(forTimeInterval: 1.5)
         }
+        tap("tab.home")
+        Thread.sleep(forTimeInterval: 1)
+        for name in ["home", "servers"] {
+            button("profiles").tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            button("profile:\(name)").tap()
+            Thread.sleep(forTimeInterval: 3)
+        }
+        button("profiles").tap()
+        Thread.sleep(forTimeInterval: 1)
+        button("profiles.close").tap()
+        Thread.sleep(forTimeInterval: 1)
         tap("tab.servers")
         Thread.sleep(forTimeInterval: 1)
         tap("city:ca-mtr")
@@ -450,6 +512,8 @@ final class LoopwayUITests: XCTestCase {
             ["-state", "off", "-tab", "settings", "-page", "files", "-import", "left"], ["-state", "off", "-tab", "settings", "-page", "files", "-import", "missing"],
             ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "login"], ["-state", "off", "-tab", "settings", "-page", "files", "-servers", "openvpn", "-login", "new"],
             ["-state", "off", "-servers", "login", "-login", "refused"],
+            ["-state", "connected", "-servers", "mixed", "-profiles", "long", "-menu", "home"], ["-state", "off", "-tab", "settings", "-page", "profiles", "-servers", "mixed"],
+            ["-state", "off", "-servers", "mixed", "-edit", "new"],
             ["-state", "off", "-tab", "servers", "-servers", "mixed", "-search", "relay"], ["-state", "welcome", "-import", "damaged"], ["-state", "off", "-servers", "none"],
             ["-state", "connected", "-tab", "settings", "-page", "nextdns"], ["-state", "connected", "-tab", "settings", "-page", "nextdns", "-nextdns", "key"],
         ]
@@ -488,7 +552,7 @@ final class LoopwayUITests: XCTestCase {
             // The clock has to fit into the button, and says nothing VoiceOver needs.
             if element.label.contains(":") { return true }
             // Below the card of an import, which pushes them out of sight when the text grows.
-            if app.launchArguments.contains("left"), ["home.yaml", "servers.zip", "108 servers", "16 servers"].contains(element.label) { return true }
+            if app.launchArguments.contains("left"), ["home.yaml", "servers.zip"].contains(where: element.label.hasPrefix) { return true }
             // The names of the colours grow, the shapes above them don't.
             return ["Lagoon", "Sky", "Fern", "Iris", "Rose", "Ember", "Honey", "Mocha"].contains(element.label)
         default: return false

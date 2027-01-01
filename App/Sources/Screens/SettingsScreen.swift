@@ -2,7 +2,7 @@ import LoopwayCore
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable {
-    case mode, location, auto, protection, news, dns, nextdns, look, files, log, about
+    case mode, location, auto, protection, news, dns, nextdns, look, profiles, files, log, about
 
     var icon: String {
         switch self {
@@ -14,6 +14,7 @@ enum SettingsPage: String, CaseIterable {
         case .dns: "hand.raised.fill"
         case .nextdns: "chart.bar.fill"
         case .look: "paintpalette.fill"
+        case .profiles: "square.stack.fill"
         case .files: "tray.full.fill"
         case .log: "text.alignleft"
         case .about: "info.circle.fill"
@@ -26,7 +27,7 @@ struct SettingsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.insets) private var insets
 
-    private let groups: [[SettingsPage]] = [[.mode, .location, .auto, .protection, .news], [.dns, .nextdns], [.look], [.files, .log, .about]]
+    private let groups: [[SettingsPage]] = [[.mode, .location, .auto, .protection, .news], [.dns, .nextdns], [.look], [.profiles, .files], [.log, .about]]
 
     var body: some View {
         ScrollView {
@@ -93,8 +94,9 @@ private struct SettingsHeader: View {
         case .news: return t(!settings.mode.hasVPN ? "protection.without" : !model.tellsNews ? "off" : model.mayPost ? "news.on" : "news.denied")
         case .look: return "\(t("color.\(model.look.color.rawValue)")), \(t("look.\(model.look.mode.rawValue).inside"))"
         case .files:
-            let count = model.imported?.servers.count ?? 0
-            return count == 0 ? t("files.none") : count == 1 ? t("servers.one") : t("servers.count", count)
+            let files = model.library.files
+            return files.isEmpty ? t("files.none") : files.count == 1 ? Sentences.servers(files[0].content.servers.count) : t("files.count", files.count)
+        case .profiles: return model.name(of: model.profile)
         case .log: return t("log.text")
         case .about: return t("about.version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
         }
@@ -130,6 +132,7 @@ struct SettingsPageView: View {
                 case .dns: DNSPage()
                 case .nextdns: NextDNSPage()
                 case .look: LookPage()
+                case .profiles: ProfilesPage()
                 case .files: FilesPage(stage: stage)
                 case .log: LogPage()
                 case .about: AboutPage()

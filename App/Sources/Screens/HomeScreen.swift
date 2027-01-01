@@ -15,7 +15,8 @@ struct HomeScreen: View {
             // Scrolls only when very large text needs it.
             ScrollView {
                 VStack(spacing: 0) {
-                    Spacer(minLength: 24)
+                    ProfilePill(id: "home").padding(.top, 12)
+                    Spacer(minLength: 20)
                     Text(headline)
                         .font(.headline1)
                         .foregroundStyle(ink)

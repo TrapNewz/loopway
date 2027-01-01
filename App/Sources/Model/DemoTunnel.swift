@@ -124,7 +124,7 @@
             case .apply(let new):
                 let old = payload
                 payload = new
-                if old?.choice != new.choice || old?.settings.mode.way != new.settings.mode.way {
+                if old?.choice != new.choice || old?.servers != new.servers || old?.settings.mode.way != new.settings.mode.way {
                     connect(since: .now)
                 } else {
                     status?.mode = new.settings.mode
@@ -221,6 +221,19 @@
                 return all
             default: return made
             }
+        }
+
+        /// `-profiles many` or `long`: more of them, or ones with long names.
+        static func profiles(_ name: String?, files: [String?], _ settings: TunnelSettings) -> Profiles {
+            var all = Profiles(files: files, mode: settings.mode, dns: settings.dns, choice: .smart)
+            guard let name, let first = files.first else { return all }
+            let names = name == "long"
+                ? ["At the cabin by the lake, with only the servers in Montreal", "Work"]
+                : ["Home", "Work", "Travel", "Montreal", "Streaming", "School", "Cabin", "Tablet", "Parents", "Test"]
+            all.current.name = name == "long" ? "My own server at home, for when I travel" : nil
+            for name in names { all.put(Profile(name: name, files: [first])) }
+            all.put(Profile(mode: .dnsOnly, dns: DNSChoice(server: .known(.quad9))))
+            return all
         }
 
         static let facts = Dictionary(

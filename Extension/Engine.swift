@@ -143,6 +143,11 @@ actor Engine {
     func apply(_ new: Payload) async throws {
         guard let old = payload, !isStopped else { return }
         payload = new
+        if old.servers != new.servers {
+            // Other files can have other servers in the same cities.
+            let known = new.sameCities(as: old)
+            latencies = latencies.filter { known.contains($0.key) }
+        }
         // Its own numbers are newer than what the app remembers.
         latencies.merge(new.latencies) { own, _ in own }
         if let position = new.position, position.isUsable(), position.isFar(from: old.position) {

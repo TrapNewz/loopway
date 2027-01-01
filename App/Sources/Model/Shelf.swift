@@ -20,7 +20,7 @@ struct Shelf {
 
     private var file: URL { URL.applicationSupportDirectory.appending(path: "servers.json") }
 
-    func loadServers() -> (Import, [String: ServerFacts], Date?)? {
+    func loadServers() -> (Library, [String: ServerFacts], Date?)? {
         guard FileManager.default.fileExists(atPath: file.path) else {
             // The Keychain survives when an app is deleted. A key without servers is a leftover.
             for box in Self.boxes { try? box.delete() }
@@ -34,7 +34,7 @@ struct Shelf {
         guard let identities = (try? JSONDecoder().decode([Identity].self, from: secret)) ?? (try? JSONDecoder().decode(Identity.self, from: secret)).map({ [$0] }),
             !identities.isEmpty
         else { return nil }
-        return (Import(identities: identities, servers: saved.servers), saved.facts, saved.factsDate)
+        return (Library(Import(identities: identities, servers: saved.servers)), saved.facts, saved.factsDate)
     }
 
     private var saved: Saved? { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } }
@@ -46,7 +46,8 @@ struct Shelf {
 
     private static func keepOnly(_ box: KeychainBox) { for other in boxes where other.name != box.name { try? other.delete() } }
 
-    func save(_ what: Import, facts: [String: ServerFacts], date: Date?) throws {
+    func save(_ library: Library, facts: [String: ServerFacts], date: Date?) throws {
+        guard let what = library.all else { return }
         // The one that isn't in use. If the file can't be read right now, the empty one.
         let used = saved.flatMap(Self.box)
         let free = Self.boxes.first { used == nil ? (try? $0.load()) == nil : $0.name != used?.name }

@@ -5,6 +5,7 @@
 An iPhone runs only one VPN at a time. If you use a VPN and also refresh sideloaded apps, you have to keep switching. Loopway does both in one connection:
 
 - **Your own VPN, with the best server found for you.** You bring the WireGuard, OpenVPN or configuration files (`.yaml`) of your provider. It looks for the cities near you, measures the way to them and takes the quickest. Everywhere, only in Canada, only in the USA, or exactly the server you pick.
+- **Profiles.** Each file you import can be used by itself, or several together. Every profile keeps its own server, DNS and loopback, and you change it at the top of *Home*.
 - **The loopback for sideloading tools.** Traffic for `10.7.0.1` comes straight back to your iPhone and never leaves it. This also works alone, without a VPN and offline.
 - **Your choice of DNS.** Keep the one of your VPN, or override it with NextDNS, Cloudflare, Quad9, AdGuard, Google or your own, encrypted. With a NextDNS API key you also see what was asked and blocked, and the log as it happens.
 - **Only a DNS, if that is all you want.** No VPN and no file needed. Your IP address isn't hidden then, and the app says so.
@@ -15,7 +16,7 @@ Free and open source. No ads, no tracking, no server of its own. For a VPN, you 
 > Loopway isn't made by or connected to any VPN provider.
 
 > [!WARNING]
-> **0.5.0 is a test version.** The VPN, the loopback and other DNS servers work on a real iPhone. OpenVPN, configuration files, files of more providers, *DNS only*, the NextDNS log and the notification about a new server are new, and so far only tested automatically. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
+> **0.5.0 is a test version.** The VPN, the loopback and other DNS servers work on a real iPhone. OpenVPN, profiles, configuration files, files of more providers, *DNS only*, the NextDNS log and the notification about a new server are new, and so far only tested automatically. Please [tell us](https://github.com/TrapNewz/Loopway/issues) how it goes.
 
 | Connected | Servers | A city | Settings |
 |---|---|---|---|
@@ -90,6 +91,7 @@ How it works is in [docs/DESIGN.md](docs/DESIGN.md), and why in [docs/DECISIONS.
 **Loopway réunit un VPN et le loopback du sideloading dans une seule app pour iPhone.** iOS ne fait marcher qu'un VPN à la fois : d'habitude, il faut choisir entre son VPN et l'outil qui actualise ses apps. Loopway fait les deux.
 
 - Avec les fichiers WireGuard, OpenVPN ou de configuration (`.yaml`) de votre propre fournisseur VPN, il trouve tout seul la ville la plus rapide près de vous : partout, au Canada ou aux États-Unis. Votre position reste sur l'iPhone.
+- Les profils gardent chacun leurs fichiers, leur serveur, leur DNS et leur loopback. On en change en haut de l'accueil.
 - Gardez le DNS de votre VPN ou remplacez-le par NextDNS, Cloudflare, Quad9, AdGuard, Google ou le vôtre. Un DNS seul, sans VPN ni fichier, marche aussi : votre adresse IP n'est alors pas masquée.
 - Le trafic vers `10.7.0.1` revient à l'iPhone, comme les outils de sideloading en ont besoin. Cela marche aussi sans VPN et hors ligne.
 

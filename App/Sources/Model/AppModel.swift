@@ -16,6 +16,13 @@ final class AppModel {
     private let locator: any Locating
     private let post: any Posting
 
+    /// Every file that is here.
+    private(set) var library = Library() { didSet { count() } }
+    /// Who uses which of them, and how.
+    private(set) var profiles = Profiles() { didSet { if profiles.all.map(\.files) != oldValue.all.map(\.files) || profiles.all.map(\.id) != oldValue.all.map(\.id) { count() } } }
+    /// How many servers each has. Two files can have the same ones.
+    private(set) var counts: [String: Int] = [:]
+    /// The servers of the profile in use. Everything but the list of files is about these.
     private(set) var imported: Import?
     private(set) var facts: [String: ServerFacts] = [:]
     private var factsDate: Date?
@@ -74,6 +81,8 @@ final class AppModel {
         var connects = false
         /// Chosen once the answer is there, while the VPN still runs with another one.
         var choice: Choice?
+        /// The same for a profile.
+        var profile: String?
 
         /// The same question with more to do afterwards stays open, with what was typed.
         var id: String { "\(file ?? "") \(isRefused)" }
@@ -84,7 +93,8 @@ final class AppModel {
 
     enum Notice: Equatable {
         /// `other` is what the file was, if another kind was asked for.
-        case imported(servers: Int, left: [Import.Left], other: Import.Kind?, loopback: Bool = false)
+        /// `profile` is the one that has the files, if another one is in use.
+        case imported(servers: Int, left: [Import.Left], other: Import.Kind?, loopback: Bool = false, profile: String? = nil)
         case failed(Import.Problem)
         case unreadable
     }
@@ -115,7 +125,10 @@ final class AppModel {
         owes = shelf.load("owes", false)
         tookInternet = shelf.load("internet", Bool?.none)
         shelf.save(seed, "seed")
-        if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
+        let saved = shelf.loadServers()
+        if let (library, facts, date) = saved { (self.library, self.facts, factsDate) = (library, facts, date) }
+        loadProfiles(isComplete: saved != nil)
+        showServers()
         if dropLostChoice() { pass() }
         // The iPhone may speak another language than last time.
         if tellsNews, newsLanguage != Words.code { setNews(true) }
@@ -297,7 +310,7 @@ final class AppModel {
 
     private var hasToldNobody = false
     /// Nothing lies on the screen that would hide what comes next, or be pushed away by it.
-    private var isQuiet: Bool { trouble == nil && asksLogin == nil }
+    private var isQuiet: Bool { trouble == nil && asksLogin == nil && edits == nil }
     private var vpn: Int?
     private var vpnReason = ""
     private var vpnTried = Date.distantPast
@@ -429,26 +442,31 @@ final class AppModel {
 
     /// The file of a server that would be taken for this choice, if all of those still want a login.
     /// Nothing if there is someone to connect to.
-    private func fileWithoutLogin(for new: Choice? = nil) -> (name: String?, Void)? {
-        guard let imported, settings.mode.hasVPN else { return nil }
-        var payload = payload
-        payload.choice = new ?? choice
-        guard Selection(servers: payload.usable).queue(for: payload.choice, latencies: [:]).isEmpty else { return nil }
-        let all = Selection(servers: imported.servers).queue(for: payload.choice, latencies: [:])
-        guard let wanted = all.first(where: { needsLogin($0.server) }) else { return nil }
+    private func fileWithoutLogin(for new: Choice? = nil) -> (name: String?, Void)? { fileWithoutLogin(imported, settings, new ?? choice) }
+
+    private func fileWithoutLogin(_ servers: Import?, _ settings: TunnelSettings, _ choice: Choice) -> (name: String?, Void)? {
+        guard let servers, settings.mode.hasVPN else { return nil }
+        let payload = Payload(identities: servers.identities, servers: servers.servers, settings: settings, choice: choice)
+        guard Selection(servers: payload.usable).queue(for: choice, latencies: [:]).isEmpty else { return nil }
+        let all = Selection(servers: servers.servers).queue(for: choice, latencies: [:])
+        guard let wanted = all.first(where: { servers.identity(of: $0.server)?.openVPN?.needsLogin == true }) else { return nil }
         return (wanted.server.file, ())
     }
 
-    private func needsLogin(_ server: Server) -> Bool { imported?.identity(of: server)?.openVPN?.needsLogin == true }
+    /// Whether the VPN could go on without this file, and with which profile.
+    func goesOn(without file: String?) -> Profile? {
+        var (library, profiles) = (library, profiles)
+        library.remove(file)
+        profiles.keepOnly(library.names)
+        let left = library.content(of: profiles.current.files)
+        return left?.servers.contains { left?.identity(of: $0)?.openVPN?.needsLogin != true } == true ? profiles.current : nil
+    }
 
-    /// Whether the VPN could go on without this file.
-    func goesOn(without file: String?) -> Bool { imported?.servers.contains { $0.file != file && !needsLogin($0) } == true }
-
-    func askLogin(file: String?, isRefused: Bool = false, connects: Bool = false, choice: Choice? = nil) {
-        guard let about = imported?.openVPN(ofFile: file) else { return }
+    func askLogin(file: String?, isRefused: Bool = false, connects: Bool = false, choice: Choice? = nil, profile: String? = nil) {
+        guard let about = library[file]?.openVPN(ofFile: file) else { return }
         asksLogin = LoginQuestion(
             file: file, wantsLogin: about.wantsLogin, wantsKeyPassword: about.wantsKeyPassword, user: about.login?.user ?? "", isRefused: isRefused,
-            connects: connects, choice: choice)
+            connects: connects, choice: choice, profile: profile)
     }
 
     /// True while the VPN is on, but no server takes what was typed.
@@ -464,14 +482,15 @@ final class AppModel {
 
     func answer(_ question: LoginQuestion, with login: OpenVPN.Login) {
         // It may have been removed meanwhile.
-        guard let old = imported, !isDeleting, old.openVPN(ofFile: question.file) != nil else { return }
-        let new = old.with(login, forFile: question.file)
+        guard !isDeleting, library[question.file]?.openVPN(ofFile: question.file) != nil else { return }
+        let (old, new) = (library, library.with(login, forFile: question.file))
         guard store(new) else { return }
         // Another no is told again.
         hasToldRefused = false
+        if let profile = question.profile { use(profile: profile) }
         if let choice = question.choice { choose(choice) }
         guard question.connects else { return }
-        if phase == .off { Task { await connect() } } else if isRefused, new.identities == old.identities {
+        if phase == .off { Task { await connect() } } else if isRefused, new == old {
             // The same once more, maybe because the account works again. That is nothing new to the VPN
             // part, and it wouldn't try.
             startAgain()
@@ -496,15 +515,158 @@ final class AppModel {
         if phase != .off, let file = fileWithoutLogin(for: new) { return askLogin(file: file.name, connects: true, choice: new) }
         let old = payload.cutsOff
         withAnimation(Motion.spatial) { choice = new }
-        shelf.save(new.text, "choice")
+        remember()
         pass(cutOff: old)
+    }
+
+    // MARK: Profiles
+
+    /// One that is being made or changed.
+    struct ProfileDraft: Identifiable {
+        var profile: Profile
+        var isNew: Bool
+        var id: String { profile.id }
+    }
+    /// The screen takes it from here.
+    var edits: ProfileDraft?
+
+    /// Nothing for a new one. It begins with the DNS and the loopback that are in use.
+    func edit(_ id: String?) {
+        if let id { edits = profiles[id].map { ProfileDraft(profile: $0, isNew: false) } } else {
+            let files = library.files.count == 1 ? library.names : []
+            edits = ProfileDraft(profile: Profile(files: files, mode: Mode(.vpn, hasLoopback: settings.mode.hasLoopback), dns: settings.dns), isNew: true)
+        }
+    }
+
+    private func count() {
+        counts = Dictionary(uniqueKeysWithValues: profiles.all.map { ($0.id, library.content(of: $0.files)?.servers.count ?? 0) })
+    }
+
+    /// What is in use, with the files it has and how it is used now.
+    var profile: Profile { profiles.current }
+
+    /// `isComplete` is false if there are no files, or if they can't be read right now.
+    private func loadProfiles(isComplete: Bool) {
+        let names = library.names
+        if let saved = shelf.load("profiles", Profiles?.none) {
+            profiles = saved
+            // The app may have ended between the two. Files that nobody has wait on their page.
+            if isComplete { profiles.keepOnly(names) }
+            if isComplete, profiles.current.isWaiting { profiles.current.files = names }
+            (settings.mode, settings.dns, choice) = (profile.mode, profile.dns, profile.choice)
+        } else {
+            profiles = Profiles(files: names, mode: settings.mode, dns: settings.dns, choice: choice)
+        }
+        // Without the files the next start finds them again.
+        if isComplete || !profiles.current.isWaiting { remember() }
+    }
+
+    /// Everything that is chosen is kept in the profile in use.
+    private func remember() {
+        (profiles.current.mode, profiles.current.dns, profiles.current.choice) = (settings.mode, settings.dns, choice)
+        shelf.save(profiles, "profiles")
+        // Also where they were before there were profiles.
+        shelf.save(settings, "settings")
+        shelf.save(choice.text, "choice")
+    }
+
+    func use(profile id: String) {
+        guard let new = profiles[id], id != profiles.active, !isDeleting else { return }
+        // As for another server: first what is missing, and until then all stays as it is.
+        if phase != .off {
+            var wanted = settings
+            wanted.mode = new.mode
+            if let file = fileWithoutLogin(library.content(of: new.files), wanted, new.choice) { return askLogin(file: file.name, connects: true, profile: id) }
+        }
+        var all = profiles
+        all.use(id)
+        adopt(all)
+    }
+
+    /// The same as using the profile that has only this file.
+    func use(file: String?) {
+        guard !isDeleting else { return }
+        var all = profiles
+        let wanted = all.profile(for: [file])
+        guard wanted.id != profiles.active else { return }
+        // Kept also if the question for a login comes first.
+        withAnimation(Motion.spatial) { profiles = all }
+        shelf.save(profiles, "profiles")
+        use(profile: wanted.id)
+    }
+
+    /// Saves one, new or changed. A new one is used at once.
+    func save(_ new: Profile) {
+        guard !isDeleting else { return }
+        var (all, new) = (profiles, new)
+        // Meanwhile a file may have been removed.
+        new.files = new.files.filter(library.names.contains)
+        let isNew = all[new.id] == nil
+        all.put(new)
+        if new.id == all.active { return adopt(all) }
+        withAnimation(Motion.spatial) { profiles = all }
+        shelf.save(profiles, "profiles")
+        if isNew { use(profile: new.id) }
+    }
+
+    func remove(profile id: String) {
+        guard !isDeleting else { return }
+        var all = profiles
+        all.remove(id)
+        guard all.active == profiles.active else { return adopt(all) }
+        withAnimation(Motion.spatial) { profiles = all }
+        shelf.save(profiles, "profiles")
+    }
+
+    /// The one that would be used if this one were gone.
+    func next(after id: String) -> Profile {
+        var all = profiles
+        all.remove(id)
+        return all.current
+    }
+
+    /// Another profile is in use, or the same with other files. The VPN part goes from one to the other by
+    /// itself, and nothing gets out in between. Only what iOS decides at the start needs a new one.
+    private func adopt(_ new: Profiles) {
+        let (old, oldCut, oldServers) = (settings, payload.cutsOff, imported?.servers)
+        withAnimation(Motion.spatial) {
+            profiles = new
+            (settings.mode, settings.dns, choice) = (profile.mode, profile.dns, profile.choice)
+            showServers()
+        }
+        dropLostChoice()
+        remember()
+        hasToldRefused = false
+        // A city can be the same, but not who is there.
+        let isOther = imported?.servers != oldServers
+        if isOther { dropNumbers() }
+        tellPlace()
+        settingsChanged(from: old, isDeeper: payload.cutsOff != oldCut)
+        guard isOther else { return }
+        Task {
+            await refreshFacts()
+            await measure(isRefresh: phase == .off)
+        }
     }
 
     func change(_ work: (inout TunnelSettings) -> Void) {
         let old = settings
         withAnimation(Motion.spatial) { work(&settings) }
         guard settings != old else { return }
-        shelf.save(settings, "settings")
+        remember()
+        // It was for a DNS or the loopback alone. All files together, as long as nobody picks some.
+        if profile.isWaiting, !library.isEmpty {
+            withAnimation(Motion.spatial) {
+                profiles.current.files = library.names
+                showServers()
+            }
+            remember()
+            tellPlace()
+        }
+        settingsChanged(from: old)
+    }
+
+    private func settingsChanged(from old: TunnelSettings, isDeeper: Bool = false) {
         // Nobody looked while there was no VPN.
         if settings.mode.hasVPN, !old.mode.hasVPN {
             checkPlace()
@@ -517,7 +679,7 @@ final class AppModel {
             checkNames()
         }
         // These belong to the VPN as iOS keeps it, not to the running tunnel.
-        let isDeeper = old.blocksWithoutVPN != settings.blocksWithoutVPN || old.allowsLocalNetwork != settings.allowsLocalNetwork || old.mode.hasVPN != settings.mode.hasVPN
+        let isDeeper = isDeeper || old.blocksWithoutVPN != settings.blocksWithoutVPN || old.allowsLocalNetwork != settings.allowsLocalNetwork || old.mode.hasVPN != settings.mode.hasVPN
         if isDeeper, isInstalled { startAgain() } else { pass() }
     }
 
@@ -899,12 +1061,14 @@ final class AppModel {
 
     func server(_ id: String) -> Server? { byID[id] }
 
-    private func take(_ what: Import, _ facts: [String: ServerFacts], _ date: Date?) {
-        (imported, self.facts, factsDate) = (what, facts, date)
+    /// The servers of the profile in use.
+    private func showServers() {
+        imported = library.content(of: profile.files)
         // Nobody can answer for a file that is gone.
-        if let asked = asksLogin, what.openVPN(ofFile: asked.file) == nil { asksLogin = nil }
-        byID = Dictionary(what.servers.map { ($0.id, $0) }) { $1 }
-        let all = Dictionary(grouping: what.servers, by: \.city)
+        if let asked = asksLogin, library[asked.file]?.openVPN(ofFile: asked.file) == nil || asked.profile.map({ profiles[$0] == nil }) == true { asksLogin = nil }
+        let servers = imported?.servers ?? []
+        byID = Dictionary(servers.map { ($0.id, $0) }) { $1 }
+        let all = Dictionary(grouping: servers, by: \.city)
             .map { City(id: $0.key, country: $0.value[0].country, servers: $0.value) }
         cities = all.filter { !$0.isUnplaced }.sorted { $0.id < $1.id }
         // Sorted once here: "Relay 2" comes before "Relay 10".
@@ -968,12 +1132,16 @@ final class AppModel {
     }
 
     private func keep(_ new: Import, other: Import.Kind? = nil) {
-        guard store(new.added(to: imported)) else { return }
+        var (library, profiles) = (library, profiles)
+        let names = library.add(new)
+        // What is in use stays, unless it was waiting for a file.
+        let another = profiles.took(names, hasLoopback: new.asksForLoopback)
+        guard store(library, profiles) else { return }
         // It was in the file, so it was wanted. The result says so, and it can be turned off again.
-        if new.asksForLoopback, !settings.mode.hasLoopback { change { $0.mode = Mode($0.mode.way, hasLoopback: true) } }
-        tell(.imported(servers: new.servers.count, left: new.left, other: other, loopback: new.asksForLoopback))
+        if another == nil, new.asksForLoopback, !settings.mode.hasLoopback { change { $0.mode = Mode($0.mode.way, hasLoopback: true) } }
+        tell(.imported(servers: new.servers.count, left: new.left, other: other, loopback: new.asksForLoopback, profile: another?.id))
         // While the file is still at hand. The picker has closed by now, see `ImportButton`.
-        if let server = new.servers.first(where: { imported?.openVPN(ofFile: $0.file)?.needsLogin == true }) { askLogin(file: server.file) }
+        if let name = names.first(where: { library[$0]?.openVPN(ofFile: $0)?.needsLogin == true }) { askLogin(file: name) }
         Task {
             await refreshFacts()
             // There may be numbers from a moment ago, but none for the new cities.
@@ -985,35 +1153,49 @@ final class AppModel {
     @discardableResult private func dropLostChoice() -> Bool {
         guard let imported, Selection(servers: imported.servers).queue(for: choice, latencies: [:]).isEmpty else { return false }
         withAnimation(Motion.spatial) { choice = .smart }
-        shelf.save(choice.text, "choice")
+        remember()
         return true
     }
 
     /// Saves it, shows it and tells the VPN part. False if it couldn't be saved: then all stays as it was.
-    private func store(_ all: Import) -> Bool {
+    private func store(_ all: Library, _ profiles: Profiles? = nil) -> Bool {
         do { try shelf.save(all, facts: facts, date: factsDate) } catch {
             trouble = error as? Trouble ?? .other(error.localizedDescription)
             return false
         }
+        if let profiles, profiles.active != self.profiles.active {
+            // The last file of the one in use is gone, so another takes its place.
+            withAnimation(Motion.spatial) { library = all }
+            adopt(profiles)
+            return true
+        }
         let old = payload.cutsOff
-        withAnimation(Motion.spatial) { take(all, facts, factsDate) }
+        withAnimation(Motion.spatial) {
+            library = all
+            if let profiles { self.profiles = profiles }
+            showServers()
+        }
         tellPlace()
         dropLostChoice()
+        remember()
         pass(cutOff: old)
         return true
     }
 
     /// Takes out the servers of one file. If the VPN runs, it goes on with what is left.
     func remove(file: String?) async {
-        guard let imported, !isDeleting else { return }
-        guard let rest = imported.without(file: file) else { return await removeLast() }
-        guard store(rest) else { return }
+        guard library.names.contains(file), !isDeleting else { return }
+        var (rest, profiles) = (library, profiles)
+        rest.remove(file)
+        profiles.keepOnly(rest.names)
+        guard !rest.isEmpty else { return await removeLast(profiles) }
+        guard store(rest, profiles) else { return }
         withAnimation(Motion.spatial) { result = nil }
     }
 
     /// Without servers there is no VPN, so it is as after the first start. Settings and
     /// favourites stay for the next file. Whoever only uses the loopback notices nothing.
-    private func removeLast() async {
+    private func removeLast(_ rest: Profiles) async {
         (isDeleting, busy) = (true, busy + 1)
         defer { (isDeleting, busy) = (false, busy - 1) }
         let goesOn = !settings.mode.hasVPN && phase != .off
@@ -1032,17 +1214,17 @@ final class AppModel {
         era += 1
         withAnimation(Motion.slow) {
             dropServers()
-            choice = .smart
+            (profiles, choice) = (rest, .smart)
             if !goesOn { (status, phase, owes) = (nil, .off, false) }
             if settings.mode.hasVPN { hasStarted = false }
         }
-        shelf.save(choice.text, "choice")
+        remember()
         tellPlace()
         if goesOn { pass() }
     }
 
     private func dropServers() {
-        (imported, facts, factsDate, cities, unplaced, byID) = (nil, [:], nil, [], [], [:])
+        (library, imported, facts, factsDate, cities, unplaced, byID) = (Library(), nil, [:], nil, [], [], [:])
         (latencies, measured, notice, result, asksLogin) = ([:], .distantPast, nil, nil, nil)
     }
 
@@ -1104,9 +1286,9 @@ final class AppModel {
                 (response as? HTTPURLResponse)?.statusCode == 200, let new = ServerList.read(data)
             else { return }
             // Meanwhile another file may have come, or everything was deleted.
-            guard let now = self.imported else { return }
+            guard !library.isEmpty else { return }
             (facts, factsDate) = (new, .now)
-            try? shelf.save(now, facts: facts, date: factsDate)
+            try? shelf.save(library, facts: facts, date: factsDate)
         #endif
     }
 
@@ -1147,7 +1329,7 @@ final class AppModel {
             dropServers()
             (log, tunnelLog) = ([], [])
             (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
-            hasStarted = false
+            (profiles, hasStarted) = (Profiles(), false)
             (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
             tookInternet = nil
             (showsNextDNSTab, newsLanguage, openedCity) = (true, nil, nil)
@@ -1184,7 +1366,11 @@ final class AppModel {
                 pose(result: wanted.string(forKey: "import"))
                 return
             }
-            if let all = Demo.servers(wanted.string(forKey: "servers")) { take(all, Demo.facts, .now) } else { dropServers() }
+            dropServers()
+            if let all = Demo.servers(wanted.string(forKey: "servers")) { (library, facts, factsDate) = (Library(all), Demo.facts, .now) }
+            profiles = Demo.profiles(wanted.string(forKey: "profiles"), files: library.names, settings)
+            (settings.mode, settings.dns) = (profile.mode, profile.dns)
+            showServers()
             if let news = wanted.string(forKey: "news"), let post = post as? DemoPostman {
                 (mayPost, post.state) = (news != "denied", news == "denied" ? .denied : .allowed)
             }
@@ -1209,6 +1395,9 @@ final class AppModel {
             case "noExtension": trouble = .noExtension
             default: break
             }
+            (profiles.current.mode, profiles.current.dns, profiles.current.choice) = (settings.mode, settings.dns, choice)
+            // `-edit new` or `first`.
+            if let one = wanted.string(forKey: "edit") { edit(one == "new" ? nil : profiles.active) }
         }
 
         /// `-place near`, `unasked`, `once`, `searching`, `failed`, `denied` or `off`, and `-refreshing YES`.

@@ -34,6 +34,10 @@ What was open, what was chosen, and why.
 | An OpenVPN server that refuses the login | Nothing is tried again with the same user name and password until someone types them again. Servers from another file may take over | Some servers lock an account after a few tries. |
 | Before an OpenVPN server has answered | Everything already goes into the tunnel, and waits there | Otherwise it would go around the VPN for a few seconds. |
 | Old encryption in OpenVPN | AES and ChaCha20, also in the older CBC way. Not Blowfish and not 3DES | Those two are broken, and Mbed TLS doesn't have them anymore. |
+| Profiles | Files, the way (VPN, DNS or loopback), the DNS, the loopback and the chosen server belong to a profile. Everything else counts for all, above all whether anything may go around the VPN | Nobody should lose that protection by changing a profile and not notice |
+| A new file | Gets a profile of its own, and what is in use stays. Files that are chosen together get one together. Only an empty profile takes the file itself | A file that was only tried out shouldn't change what the VPN does. Hundreds of single files would make hundreds of profiles |
+| Two files with the same servers | Each file is kept whole. Only in one profile together does the newer one win | Two devices of one account have the same servers with different keys. Before 0.5.0 the second pushed the first out |
+| The update to 0.5.0 | Everything that was there is one profile and goes on as before. With two to five files, each also gets one of its own | Nobody has to import again, and the list is useful at once |
 | What a file is | Read from what is in it, not from its name | Files are renamed on the way. |
 | No DNS in the file | Quad9, inside the VPN | Without one, no website would open. |
 | MTU | 1280, or less if the file says so | Small enough for every network. |

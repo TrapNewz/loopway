@@ -95,6 +95,8 @@
 "import.other" = "C’était un autre type de fichier (%@), et ça marche aussi.";
 "import.mode" = "Loopway est réglé sur « %@ ». Pour utiliser des serveurs, choisissez VPN sous Connexion dans Réglages.";
 "import.loopback" = "Le fichier utilise le loopback, il est donc activé. Vous pouvez le désactiver dans Accueil.";
+"import.profile" = "Loopway garde ce que vous utilisez. Les nouveaux serveurs sont dans leur propre profil, « %@ ».";
+"import.use" = "L’utiliser maintenant";
 "import.unreadable" = "Impossible d’ouvrir ce fichier";
 "import.unreadable.text" = "Enregistrez-le d’abord dans l’app Fichiers, puis réessayez.";
 "import.nothing" = "Il n’y a aucun serveur là-dedans";
@@ -189,6 +191,7 @@
 "settings.nextdns" = "NextDNS";
 "settings.look" = "Apparence et langue";
 "settings.files" = "Vos fichiers";
+"settings.profiles" = "Profils";
 "settings.log" = "Journal en direct";
 "settings.about" = "À propos de Loopway";
 
@@ -403,6 +406,9 @@
 "files.here" = "Sur cet iPhone";
 "files.earlier" = "Importation précédente";
 "files.all" = "Afficher les %d fichiers";
+"files.count" = "%d fichiers";
+"files.used" = "Utilisé, %@";
+"files.pick" = "Touchez un fichier pour n’utiliser que ses serveurs. Pour en utiliser plusieurs ensemble, créez un profil.";
 "files.add" = "Ajouter un fichier";
 "login.title" = "Nom d’utilisateur et mot de passe";
 "login.refused" = "Le serveur ne les a pas acceptés. Vérifiez les deux, puis réessayez.";
@@ -428,6 +434,7 @@
 "files.remove.sure" = "Retirer %@?";
 "files.remove.text" = "Ses serveurs partent avec lui.";
 "files.remove.used" = "Vous êtes connecté par un de ses serveurs. Loopway continue avec un autre.";
+"files.remove.next" = "Vous êtes connecté par un de ses serveurs. Loopway continue avec le profil « %@ ».";
 "files.remove.last.vpn" = "Il ne restera aucun serveur. Le VPN s’arrête, et Loopway recommence du début.";
 "files.remove.last.dns" = "Il ne restera aucun serveur. Le DNS n’en a pas besoin.";
 "files.remove.last.loopback" = "Il ne restera aucun serveur. Le loopback n’en a pas besoin.";
@@ -485,3 +492,26 @@
 "news.before" = "Avant : %@";
 "news.faster" = "Pourquoi : plus rapide plusieurs fois de suite";
 "news.silent" = "Pourquoi : celui d’avant ne répondait plus";
+
+"profile.current" = "Profil : %@";
+"profile.hint" = "Affiche tous les profils";
+"profile.new" = "Nouveau profil";
+"profile.edit" = "Modifier le profil";
+"profile.change" = "Modifier %@";
+"profile.first" = "Mon profil";
+"profile.all" = "Tous les fichiers";
+"profile.more" = "%1$@ et %2$d de plus";
+"profile.several" = "%1$d fichiers, %2$@";
+"profile.name" = "Nom";
+"profile.way" = "À quoi il sert";
+"profile.files" = "Ses fichiers";
+"profile.files.none" = "Il n’y a pas encore de fichier ici. Ajoutez-en d’abord un dans « Vos fichiers ».";
+"profile.create" = "Créer et utiliser";
+"profile.save" = "Enregistrer";
+"profile.keeps" = "Le serveur, le DNS et le loopback que vous choisissez pendant qu’un profil est utilisé restent dans ce profil. Tout le reste vaut pour tous les profils.";
+"profile.note" = "Chaque profil a ses propres fichiers, serveur, DNS et loopback. Un nouveau fichier reçoit son propre profil.";
+"profile.delete" = "Supprimer le profil";
+"profile.delete.sure" = "Supprimer « %@ »?";
+"profile.delete.used" = "Il est utilisé. Loopway continue avec « %@ ».";
+"profile.delete.text" = "Ses fichiers restent dans « Vos fichiers ».";
+"profile.delete.yes" = "Supprimer";

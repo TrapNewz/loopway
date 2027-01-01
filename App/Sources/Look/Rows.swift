@@ -85,6 +85,7 @@ struct Field: View {
     /// Shows dots, for a key.
     var isSecret = false
     var isWrong = false
+    var capitals = TextInputAutocapitalization.never
     var submit: () -> Void
     @Environment(\.palette) private var palette
 
@@ -92,7 +93,7 @@ struct Field: View {
         input
             .keyboardType(keyboard)
             .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .textInputAutocapitalization(capitals)
             .submitLabel(.done)
             .onSubmit(submit)
             .accessibilityLabel(prompt)

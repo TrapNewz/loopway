@@ -76,13 +76,13 @@ public struct Import: Equatable, Sendable {
     /// another key, the user made a new one, and what is left of the old one can't connect anymore.
     public func added(to old: Import?) -> Import {
         guard let old else { return self }
-        return withLogins(of: old).beside(old).joined(to: old)
+        return withLogins(of: old.identities).beside(old).joined(to: old)
     }
 
     /// The same file once more, without what was typed for it. Nobody should have to type it again.
-    private func withLogins(of old: Import) -> Import {
+    func withLogins(of old: [Identity]) -> Import {
         var new = self
-        let known = Dictionary(old.identities.compactMap { one in one.openVPN?.login.map { (one.key, $0) } }) { $1 }
+        let known = Dictionary(old.compactMap { one in one.openVPN?.login.map { (one.key, $0) } }) { $1 }
         for place in identities.indices where identities[place].openVPN?.login == nil { new.identities[place].openVPN?.login = known[identities[place].key] }
         return new
     }
@@ -96,9 +96,14 @@ public struct Import: Equatable, Sendable {
 
     /// With what the user typed for the servers of one file. Others that came from the same provider
     /// and share its secret get it as well.
-    public func with(_ login: OpenVPN.Login, forFile file: String?) -> Import {
+    public func with(_ login: OpenVPN.Login, forFile file: String?) -> Import { with(login, for: keys(ofFile: file)) }
+
+    /// What the servers of a file are told apart by, if they are ones for OpenVPN.
+    func keys(ofFile file: String?) -> Set<SecretKey> { Set(places(ofFile: file).filter { identities[$0].openVPN != nil }.map { identities[$0].key }) }
+
+    func with(_ login: OpenVPN.Login, for keys: Set<SecretKey>) -> Import {
         var new = self
-        let places = places(ofFile: file).filter { identities[$0].openVPN != nil }
+        let places = identities.indices.filter { identities[$0].openVPN != nil && keys.contains(identities[$0].key) }
         guard !places.isEmpty else { return self }
         for place in places { new.identities[place].openVPN?.login = login }
         // Two could have become one.
@@ -141,7 +146,7 @@ public struct Import: Equatable, Sendable {
     }
 
     /// All that makes a server what it is, without its ID and its file.
-    private func whole(_ server: Server) -> [String?] {
+    func whole(_ server: Server) -> [String?] {
         let identity = identity(of: server)
         return [server.name, server.publicKey, server.host, String(server.port), server.lines, identity?.key.base64] + (identity?.addresses ?? [])
     }
@@ -168,7 +173,7 @@ public struct Import: Equatable, Sendable {
     }
 
     /// Only the identities that are used, each once.
-    fileprivate static func packed(_ all: [(Server, Identity?)], left: [Left]) -> Import? {
+    static func packed(_ all: [(Server, Identity?)], left: [Left], isSorted: Bool = true) -> Import? {
         var places: [Identity: Int] = [:]
         var identities: [Identity] = []
         var servers: [Server] = []
@@ -184,7 +189,7 @@ public struct Import: Equatable, Sendable {
             servers.append(server)
         }
         guard !servers.isEmpty else { return nil }
-        return Import(identities: identities, servers: servers.sorted { $0.id < $1.id }, left: left)
+        return Import(identities: identities, servers: isSorted ? servers.sorted { $0.id < $1.id } : servers, left: left)
     }
 }
 
