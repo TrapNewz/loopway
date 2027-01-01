@@ -21,13 +21,17 @@ struct LoginScreen: View {
     @State private var user = ""
     @State private var password = ""
     @State private var keyPassword = ""
+    @State private var isSaved = false
+
+    /// Only the key is locked, and the server wants no login.
+    private var isOnlyKey: Bool { question.wantsKeyPassword && !question.wantsLogin }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 9) {
-                Text(t("login.title")).font(.headline1).accessibilityAddTraits(.isHeader).accessibilityIdentifier("login")
+                Text(t(isOnlyKey ? "login.key" : "login.title")).font(.headline1).accessibilityAddTraits(.isHeader).accessibilityIdentifier("login")
                 Text(question.file ?? t("files.earlier")).font(.title2).foregroundStyle(palette[.onSurfaceVariant]).lineLimit(2).truncationMode(.middle)
-                if question.isRefused { FieldProblem(t("login.refused")) }
+                if question.isRefused { FieldProblem(t(isOnlyKey ? "login.refused.key" : "login.refused")) }
                 VStack(alignment: .leading, spacing: 9) {
                     if question.wantsLogin {
                         Field(prompt: t("login.user"), text: $user, keyboard: .asciiCapable, isWrong: question.isRefused) {}
@@ -39,7 +43,7 @@ struct LoginScreen: View {
                         Note(t("login.where"))
                     }
                     if question.wantsKeyPassword {
-                        Field(prompt: t("login.key"), text: $keyPassword, keyboard: .asciiCapable, isSecret: true, submit: save)
+                        Field(prompt: t("login.key"), text: $keyPassword, keyboard: .asciiCapable, isSecret: true, isWrong: isOnlyKey && question.isRefused, submit: save)
                             .accessibilityIdentifier("login.key")
                         Note(t("login.key.where"))
                     }
@@ -54,7 +58,7 @@ struct LoginScreen: View {
                 Button(t("login.later")) { dismiss() }
                     .buttonStyle(MaterialButton(kind: .text, isWide: true))
                     .accessibilityIdentifier("login.later")
-                Note(t("login.note"))
+                Note(t(isOnlyKey ? "login.note.key" : "login.note"))
             }
             .frame(maxWidth: 480)
             .padding(28)
@@ -75,10 +79,15 @@ struct LoginScreen: View {
     private var name: String { user.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func save() {
-        guard isComplete else { return }
+        guard isComplete, !isSaved else { return }
+        isSaved = true
+        let (target, asked) = (model, question)
         let typed = OpenVPN.Login(user: name, password: password, keyPassword: keyPassword)
-        // First, or what goes wrong with saving would have nowhere to be shown.
         dismiss()
-        model.answer(question, with: typed)
+        Task {
+            // iOS shows no explanation of a problem while this is still closing.
+            try? await Task.sleep(for: .milliseconds(500))
+            target.answer(asked, with: typed)
+        }
     }
 }

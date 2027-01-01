@@ -18,6 +18,9 @@
 "home.connected" = "Connecté";
 "home.waiting" = "En attente";
 "home.waiting.text" = "Pas d’Internet pour le moment";
+"home.refused" = "Connexion refusée";
+"home.refused.text" = "Loopway attend. Touchez ici pour voir quoi faire.";
+"home.refused.hint" = "Montre quoi faire";
 "home.measuring" = "Recherche d’un serveur rapide";
 "home.tap" = "Touchez le bouton pour vous connecter";
 "home.connect" = "Se connecter";
@@ -95,7 +98,7 @@
 "import.unreadable" = "Impossible d’ouvrir ce fichier";
 "import.unreadable.text" = "Enregistrez-le d’abord dans l’app Fichiers, puis réessayez.";
 "import.nothing" = "Il n’y a aucun serveur là-dedans";
-"import.nothing.text" = "Loopway lit les fichiers WireGuard, les zips qui en contiennent et les fichiers de configuration (.yaml).";
+"import.nothing.text" = "Loopway lit les fichiers WireGuard et OpenVPN, les zips qui en contiennent et les fichiers de configuration (.yaml).";
 "import.damaged" = "Ce zip est endommagé";
 "import.damaged.text" = "Téléchargez-le à nouveau.";
 "import.locked" = "Ce zip a un mot de passe";
@@ -122,7 +125,7 @@
 
 "left.servers.one" = "1 serveur d’un autre type (%@)";
 "left.servers.many" = "%1$d serveurs d’autres types (%2$@)";
-"left.servers.why" = "Loopway utilise seulement les serveurs WireGuard.";
+"left.servers.why" = "Dans ces fichiers, Loopway utilise seulement les serveurs WireGuard.";
 "left.special.one" = "1 serveur avec des réglages que Loopway ne peut pas utiliser";
 "left.special.many" = "%d serveurs avec des réglages que Loopway ne peut pas utiliser";
 "left.rules.one" = "1 règle";
@@ -403,6 +406,7 @@
 "files.add" = "Ajouter un fichier";
 "login.title" = "Nom d’utilisateur et mot de passe";
 "login.refused" = "Le serveur ne les a pas acceptés. Vérifiez les deux, puis réessayez.";
+"login.refused.key" = "Cela n’a pas marché avec ce mot de passe. Si c’est le bon, le serveur n’accepte plus ce fichier.";
 "login.user" = "Nom d’utilisateur";
 "login.password" = "Mot de passe";
 "login.where" = "Ce ne sont souvent pas ceux du site web. Cherchez sur le site de votre fournisseur VPN, près des fichiers OpenVPN.";
@@ -412,8 +416,11 @@
 "login.save" = "Enregistrer";
 "login.later" = "Pas maintenant";
 "login.note" = "Ils restent dans le trousseau de cet iPhone et ne vont qu’aux serveurs de ce fichier.";
+"login.note.key" = "Il reste dans le trousseau de cet iPhone et n’est envoyé à personne.";
 "login.change" = "Nom d’utilisateur et mot de passe pour %@";
+"login.change.key" = "Mot de passe de la clé pour %@";
 "login.missing" = "Il manque un nom d’utilisateur et un mot de passe";
+"login.missing.key" = "Il manque le mot de passe de sa clé";
 "login.there" = "Mot de passe enregistré";
 "login.as" = "Se connecte en tant que %@";
 "files.key" = "Ces fichiers contiennent des clés privées. Loopway les garde uniquement dans le trousseau de cet iPhone. Supprimez ensuite le fichier téléchargé, et ne l’envoyez jamais à personne.";
@@ -459,6 +466,8 @@
 "trouble.silent.text" = "Il est actif, mais Loopway n’en reçoit rien. Arrêtez-le et relancez-le. Si cela n’aide pas, partagez le journal en direct depuis les réglages.";
 "trouble.nobody.title" = "Aucun serveur ne répond";
 "trouble.nobody.text" = "Loopway a essayé plusieurs serveurs sans rien recevoir. Vérifiez chez votre fournisseur VPN que votre abonnement est toujours actif et que l’appareil de votre fichier existe encore. Essayez ensuite un autre réseau. En attendant, Loopway continue d’essayer.";
+"trouble.refused.title" = "Le serveur vous a refusé";
+"trouble.refused.text" = "Il répond, mais n’accepte pas ce fichier. Vérifiez chez votre fournisseur VPN que votre abonnement est toujours actif, puis téléchargez le fichier à nouveau.";
 "trouble.other.title" = "Ça n’a pas marché";
 "trouble.other.text" = "Réessayez une fois. Si cela se reproduit, le journal en direct dans les réglages peut aider.";
 

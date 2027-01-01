@@ -7,7 +7,7 @@ Loopway has no server, no account, no analytics and no ads. Nobody who works on 
 | What | Where |
 |---|---|
 | Your private keys and your addresses in the tunnel | In the Keychain of the app, and in the Keychain of its VPN extension. Never in a backup, a log or an export. |
-| The user name and the password for your VPN servers, if an OpenVPN file wants them | The same. They only go to the servers in that file, encrypted. |
+| The user name and the password for your VPN servers, if an OpenVPN file wants them | The same. They only go to the servers in that file, encrypted. The password of a locked key goes nowhere. |
 | The list of servers from your files, and the names of these files | In the app and in the extension's Keychain |
 | Settings, favourites, names of Wi-Fi networks you typed | In the app |
 | Roughly where you are, if you allow it: rounded to about 10 km, with the time | In the app, and in the extension's Keychain so that the VPN can choose well when iOS starts it. Never in a backup or a log. |
@@ -39,7 +39,7 @@ If you type the name of a server instead of its address, the DNS your iPhone use
 
 With *DNS only* there is no VPN. The names go straight to the service you picked, or to Quad9 until you pick one, encrypted unless you typed a plain address. Everything else goes its usual way: websites and your internet provider see your IP address and where you connect to, as without Loopway.
 
-While you are connected, Loopway checks now and then whether names are found, by looking up a random name below `github.io` or `wordpress.com`. No page is opened.
+While you are connected, Loopway checks now and then whether names are found, by looking up a random name below `github.io` or `wordpress.com`. No page is opened. If nothing is found, it also asks a DNS server through the tunnel for the root of all names, to see whether the VPN itself works: the one in your file, or Quad9 if none is known, as with OpenVPN.
 
 ## If you use NextDNS
 

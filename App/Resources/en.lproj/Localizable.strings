@@ -19,6 +19,9 @@
 "home.connected" = "Connected";
 "home.waiting" = "Waiting";
 "home.waiting.text" = "There is no internet right now";
+"home.refused" = "Login refused";
+"home.refused.text" = "Loopway waits. Tap here to see what helps.";
+"home.refused.hint" = "Shows what helps";
 "home.measuring" = "Finding a quick server";
 "home.tap" = "Tap the button to connect";
 "home.connect" = "Connect";
@@ -98,7 +101,7 @@
 "import.unreadable" = "This file couldn’t be opened";
 "import.unreadable.text" = "Save it in the Files app first, then try again.";
 "import.nothing" = "There are no servers in there";
-"import.nothing.text" = "Loopway reads WireGuard files, zips of them, and configuration files (.yaml).";
+"import.nothing.text" = "Loopway reads WireGuard and OpenVPN files, zips of them, and configuration files (.yaml).";
 "import.damaged" = "This zip is damaged";
 "import.damaged.text" = "Download it once more.";
 "import.locked" = "This zip has a password";
@@ -125,7 +128,7 @@
 
 "left.servers.one" = "1 server of another kind (%@)";
 "left.servers.many" = "%1$d servers of other kinds (%2$@)";
-"left.servers.why" = "Loopway only uses WireGuard servers.";
+"left.servers.why" = "From these files, Loopway only uses WireGuard servers.";
 "left.special.one" = "1 server with settings Loopway can’t use";
 "left.special.many" = "%d servers with settings Loopway can’t use";
 "left.rules.one" = "1 rule";
@@ -409,6 +412,7 @@
 "files.add" = "Add a file";
 "login.title" = "User name and password";
 "login.refused" = "The server didn’t accept them. Check both, then try again.";
+"login.refused.key" = "It didn’t work with this password. If it is the right one, the server doesn’t accept this file anymore.";
 "login.user" = "User name";
 "login.password" = "Password";
 "login.where" = "They are often not the ones for the website. Look on your VPN provider’s site, near the OpenVPN files.";
@@ -418,8 +422,11 @@
 "login.save" = "Save";
 "login.later" = "Not now";
 "login.note" = "They stay in this iPhone’s Keychain, and only go to the servers in this file.";
+"login.note.key" = "It stays in this iPhone’s Keychain and goes to nobody.";
 "login.change" = "User name and password for %@";
+"login.change.key" = "Password of the key for %@";
 "login.missing" = "Needs a user name and a password";
+"login.missing.key" = "Needs the password of its key";
 "login.there" = "Password saved";
 "login.as" = "Signs in as %@";
 "files.key" = "These files hold private keys. Loopway keeps them only in this iPhone’s Keychain. Delete the downloaded file afterwards, and never send it to anyone.";
@@ -466,6 +473,8 @@
 "trouble.silent.text" = "It is on, but Loopway hears nothing from it. Turn it off and on again. If that doesn’t help, share the live log from Settings.";
 "trouble.nobody.title" = "No server answers";
 "trouble.nobody.text" = "Loopway tried several servers and heard nothing back. Check with your VPN provider that your subscription is still running and that the device of your file still exists. Then try another network. Loopway goes on trying meanwhile.";
+"trouble.refused.title" = "The server turned you away";
+"trouble.refused.text" = "It answers, but doesn’t accept this file. Check with your VPN provider that your subscription is still running, then download the file once more.";
 "trouble.other.title" = "That didn’t work";
 "trouble.other.text" = "Try it once more. If it happens again, the live log in Settings can help.";
 

@@ -143,7 +143,9 @@ struct RootScreen: View {
 
     /// Says it aloud, and takes the bar away after a while.
     private func tell() async {
-        guard let notice = model.notice else { return }
+        // Behind the question for a login nobody would see it, and it would be gone with its time.
+        while model.asksLogin != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+        guard !Task.isCancelled, let notice = model.notice else { return }
         let report = Report(notice, model)
         // VoiceOver is still busy with what closed or opened just now.
         try? await Task.sleep(for: .milliseconds(600))
