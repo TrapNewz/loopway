@@ -288,7 +288,9 @@ extension Identity {
     /// home. Files that leave out a few networks still count, and so do halves like
     /// `0.0.0.0/1, 128.0.0.0/1`.
     public var takesInternet: Bool {
-        guard allowed != nil else { return true }
+        guard let allowed else { return true }
+        // Only a file for OpenVPN that wants nothing but what its server names, which isn't known yet.
+        if allowed.isEmpty, openVPN != nil { return false }
         let networks = networks
         let four = networks.filter { !$0.isIPv6 }
         return IPRange.share(four) > 0.5 || four.isEmpty && IPRange.share(networks) >= IPRange.publicIPv6
