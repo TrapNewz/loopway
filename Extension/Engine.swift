@@ -238,7 +238,8 @@ actor Engine {
     private func connect() async throws {
         guard let payload, !isStopped else { throw CancellationError() }
         attempt += 1
-        repeats = 0
+        // Whoever chose something else hears of it again if nobody answers there either.
+        (unanswered, repeats) = (0, 0)
         (refused, isRefused) = ([], false)
         news.forget()
         let mine = attempt
@@ -248,9 +249,12 @@ actor Engine {
         var asked: Set<String> = []
         while let missing = unmeasured, !missing.isSubset(of: asked) {
             asked.formUnion(missing)
+            let servers = self.payload?.servers
             await measure()
             guard !isStopped else { throw CancellationError() }
             guard mine == attempt else { return }
+            // Other files came meanwhile, and nobody asked their servers yet.
+            if self.payload?.servers != servers { asked = [] }
         }
         guard let now = self.payload else { return }
         guard now.settings.mode.hasVPN else {
@@ -544,9 +548,11 @@ actor Engine {
         // What WireGuard says now is still about the server before.
         guard change == nil else { return .seconds(1) }
         guard !isRunning || done != nil else { return await bringAgain() }
-        let before = tries
+        // Not `tries`: while another profile measures, none of its servers was tried yet. Going on here
+        // would take the next server of the old one, and the new one would be forgotten.
+        let before = attempt
         let answer = await backend.statistics()
-        guard change == nil, tries == before else { return .seconds(1) }
+        guard change == nil, attempt == before else { return .seconds(1) }
         guard let statistics = answer else {
             missing += 1
             if isOnline, payload?.settings.mode.hasVPN == true, phase != .choosing, missing >= 6 {
@@ -569,8 +575,10 @@ actor Engine {
         traffic = (now, bytes)
 
         guard phase != .choosing, !isRefused else { return .seconds(1) }
-        if let ending = await backend.ending() {
-            guard change == nil, tries == before, isOnline else { return .seconds(1) }
+        let ending = await backend.ending()
+        guard change == nil, attempt == before else { return .seconds(1) }
+        if let ending {
+            guard isOnline else { return .seconds(1) }
             switch ending {
             case .login: await turnedAway()
             case .idle: await beginAgain(current)
@@ -584,7 +592,7 @@ actor Engine {
         }
         // WireGuard's own adapter does this itself.
         if phase == .connecting, isOnline, await backend.isElsewhere() {
-            guard change == nil, tries == before else { return .seconds(1) }
+            guard change == nil, attempt == before else { return .seconds(1) }
             detours += 1
             log.add("This network needs another address for the server")
             try? await settle()
@@ -621,10 +629,11 @@ actor Engine {
     private func bringAgain() async -> Duration {
         guard Date.now >= nextTry else { return .seconds(1) }
         nextTry = .now + 10
+        let mine = attempt
         do {
             try await settle()
             log.add("The change worked now")
-        } catch is CancellationError {} catch where (error is Backend.Problem || error is Carrier.Problem) && phase != .choosing { await moveOn() } catch {
+        } catch is CancellationError {} catch where (error is Backend.Problem || error is Carrier.Problem) && phase != .choosing && mine == attempt { await moveOn() } catch {
             log.add("The change still doesn't work: \(error)", isError: true)
         }
         return .seconds(1)
@@ -688,17 +697,26 @@ actor Engine {
         var cities = selection.cities(for: payload.choice)
         // For a fixed choice that is only one, but the list shows more.
         if isAsked { cities += selection.cities(for: .smart).filter { cities.count == 1 && !cities.contains($0) } }
-        // The own city always, or there would be nothing to compare with.
-        if let own = current?.server.city, !cities.contains(own) { cities.append(own) }
+        // The own city always, or there would be nothing to compare with. Not while the server is still
+        // one of the files before: others may be there in the same city.
+        let own = current?.server
+        let isOwn = payload.servers.contains { $0.city == own?.city && $0.host == own?.host }
+        if isOwn, let city = own?.city, !cities.contains(city) { cities.append(city) }
         isAsked = false
         let targets = cities.compactMap { city -> Probe.Target? in
-            let server = current?.server.city == city ? current?.server : selection.probe(for: city)
+            let server = isOwn && own?.city == city ? own : selection.probe(for: city)
             return server.flatMap { $0.isHere ? nil : Probe.Target(city: city, host: $0.host) }
         }
         let before = network
         var way = interface
         if way == nil { way = await Probe.wayOut() }
-        let result = await Probe.measure(targets, over: way)
+        var result = await Probe.measure(targets, over: way)
+        if let now = self.payload, now.servers != payload.servers {
+            // Other files came meanwhile, and these numbers are about the servers before.
+            let known = now.sameCities(as: payload)
+            result = result.filter { known.contains($0.key) }
+            if result.isEmpty { return false }
+        }
         lastMeasured = .now
         // No answer from anyone says more about the network than about the cities.
         isQuiet = result.isEmpty
