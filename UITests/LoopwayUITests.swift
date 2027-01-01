@@ -201,7 +201,7 @@ final class LoopwayUITests: XCTestCase {
 
     func testPagesCanBeInterrupted() {
         launch("-state", "off", "-tab", "settings")
-        for page in ["mode", "location", "auto", "protection", "news", "dns", "nextdns", "look", "files", "log", "about"] {
+        for page in ["mode", "location", "auto", "protection", "news", "dns", "nextdns", "look", "profiles", "files", "log", "about"] {
             tap("settings.\(page)")
             tap("close")
         }
@@ -357,6 +357,8 @@ final class LoopwayUITests: XCTestCase {
         launch("-state", "connected", "-servers", "mixed")
         XCTAssertTrue(button("profiles").waitForExistence(timeout: 10))
         XCTAssertEqual(button("profiles").label, "Profile: All files")
+        // Only as wide as its name.
+        XCTAssertLessThan(button("profiles").frame.width, 220)
         tap("profiles")
         XCTAssertTrue(button("profile:home").waitForExistence(timeout: 5))
         XCTAssertTrue(button("profile:All files").isSelected)
@@ -454,7 +456,7 @@ final class LoopwayUITests: XCTestCase {
         XCTAssertTrue(button("kind.wireGuard").waitForExistence(timeout: 10))
     }
 
-    /// For the film of tools/film.sh: opens and closes pages with pauses in between.
+    /// For the film of tools/taps.sh: opens and closes pages with pauses in between.
     func testFilm() {
         launch("-state", "connected", "-tab", "settings", "-mode", "light", "-servers", "mixed")
         XCTAssertTrue(button("settings.mode").waitForExistence(timeout: 20))
@@ -533,6 +535,8 @@ final class LoopwayUITests: XCTestCase {
 
     /// Decided on purpose, or not what it looks like.
     private func isKnown(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        // What can still be seen around the open list of profiles is out of reach until that closes.
+        if issue.auditType == .elementDetection, app.launchArguments.contains("-menu") { return true }
         guard let element = issue.element, element.exists else { return false }
         let screen = app.windows.firstMatch.frame
         // The bar at the bottom stops growing and shows itself large under a finger, as
@@ -547,7 +551,8 @@ final class LoopwayUITests: XCTestCase {
             // The f and the last bracket of this font lean a little out of their box, with room on
             // all sides. The hint in the search field stays on one line, as in any field, and
             // VoiceOver reads it whole. The pictures with large text show all three.
-            return element.label == "Off" || element.label.hasSuffix(")") || element.identifier == "search"
+            // A long name of a profile loses its middle in the pill, and the list below it has all of it.
+            return element.label == "Off" || element.label.hasSuffix(")") || element.identifier == "search" || ["profiles", "profiles.close"].contains(element.identifier)
         case .dynamicType:
             // The clock has to fit into the button, and says nothing VoiceOver needs.
             if element.label.contains(":") { return true }

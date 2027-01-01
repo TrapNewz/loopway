@@ -432,7 +432,7 @@
 "files.key" = "Ces fichiers contiennent des clés privées. Loopway les garde uniquement dans le trousseau de cet iPhone. Supprimez ensuite le fichier téléchargé, et ne l’envoyez jamais à personne.";
 "files.remove" = "Retirer %@";
 "files.remove.sure" = "Retirer %@?";
-"files.remove.text" = "Ses serveurs partent avec lui.";
+"files.remove.text" = "Ses serveurs partent avec lui, comme chaque profil qui n’a que ce fichier.";
 "files.remove.used" = "Vous êtes connecté par un de ses serveurs. Loopway continue avec un autre.";
 "files.remove.next" = "Vous êtes connecté par un de ses serveurs. Loopway continue avec le profil « %@ ».";
 "files.remove.last.vpn" = "Il ne restera aucun serveur. Le VPN s’arrête, et Loopway recommence du début.";
@@ -440,7 +440,7 @@
 "files.remove.last.loopback" = "Il ne restera aucun serveur. Le loopback n’en a pas besoin.";
 "files.remove.yes" = "Retirer";
 "files.delete" = "Tout supprimer";
-"files.delete.note" = "Vos clés, les serveurs, tous les réglages et le VPN dans les réglages de l’iPhone. Faites-le avant de supprimer l’app, car iOS peut garder les clés des apps supprimées.";
+"files.delete.note" = "Vos clés, les serveurs, vos profils, tous les réglages et le VPN dans les réglages de l’iPhone. Faites-le avant de supprimer l’app, car iOS peut garder les clés des apps supprimées.";
 "files.delete.sure" = "Tout supprimer? Il vous faudra à nouveau votre fichier VPN.";
 "files.delete.sure.empty" = "Tout supprimer? C’est définitif.";
 "files.delete.yes" = "Oui, tout supprimer";

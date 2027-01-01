@@ -10,6 +10,7 @@ struct ProfilePill: View {
     @Environment(AppModel.self) private var model
     @Environment(Dropdown.self) private var dropdown
     @Environment(\.palette) private var palette
+    @AccessibilityFocusState private var isFocused: Bool
 
     var body: some View {
         Button { dropdown.open(id) } label: {
@@ -19,6 +20,9 @@ struct ProfilePill: View {
         .opens(id, dropdown)
         .accessibilityLabel(t("profile.current", model.name(of: model.profile)))
         .accessibilityHint(t("profile.hint"))
+        .accessibilityFocused($isFocused)
+        // VoiceOver goes on where it was, unless something else comes now.
+        .onChange(of: dropdown.source) { old, new in if old == id, new == nil, model.edits == nil, model.asksLogin == nil { isFocused = true } }
         .accessibilityIdentifier("profiles")
     }
 }
@@ -31,21 +35,37 @@ private struct ProfileLabel: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        HStack(spacing: 8) {
-            // The end often says what makes two names different.
-            Text(model.name(of: model.profile)).font(.title2).lineLimit(size.isAccessibilitySize ? 2 : 1).truncationMode(.middle).contentTransition(.opacity)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 13, weight: .bold))
-                .rotationEffect(.degrees(isOpen ? 180 : 0))
-                .accessibilityHidden(true)
+        NoWider(than: 320) {
+            HStack(spacing: 8) {
+                // The end often says what makes two names different.
+                Text(model.name(of: model.profile)).font(.title2).lineLimit(size.isAccessibilitySize ? 2 : 1).truncationMode(.middle).contentTransition(.opacity)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .bold))
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(palette[.onSurface])
+            .padding(.leading, 20)
+            .padding(.trailing, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
         }
-        .foregroundStyle(palette[.onSurface])
-        .padding(.leading, 20)
-        .padding(.trailing, 16)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
-        .frame(maxWidth: 320)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// As wide as its words, up to a limit. A frame with a limit takes all of it, also for a short name.
+private struct NoWider: Layout {
+    var width: Double
+
+    init(than width: Double) { self.width = width }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? width, width), height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -58,7 +78,7 @@ struct ProfileDropdown: View {
     @AccessibilityFocusState private var isFocused: Bool
 
     var body: some View {
-        DropdownLayer(dropdown: dropdown) {
+        DropdownLayer(dropdown: dropdown, shown: model.profiles.active) {
             Button { dropdown.close() } label: { ProfileLabel(isOpen: dropdown.progress > 0.5).animation(Motion.spatial, value: dropdown.progress > 0.5) }
                 .buttonStyle(Soft(scale: 0.96))
                 .accessibilityLabel(t("profile.current", model.name(of: model.profile)))
@@ -66,14 +86,17 @@ struct ProfileDropdown: View {
                 .accessibilityFocused($isFocused)
                 .accessibilityIdentifier("profiles.close")
         } content: {
-            LazyVStack(spacing: 2) {
-                ForEach(model.profiles.all) { profile in row(profile) }
+            // Not a lazy one: that only guesses how high it is, and the paper has to fit.
+            VStack(spacing: 2) {
+                ForEach(model.profiles.all) { profile in row(profile).matchedGeometryEffect(id: profile.id, in: mark) }
                 new
+            }
+            // One for all, below them, so that it never lies over a name on its way.
+            .background {
+                RoundedRectangle(cornerRadius: 20, style: .continuous).fill(palette[.secondaryContainer]).matchedGeometryEffect(id: model.profiles.active, in: mark, isSource: false)
             }
             .padding(8)
         }
-        .sensoryFeedback(.selection, trigger: model.profiles.active)
-        .sensoryFeedback(.impact(weight: .light), trigger: dropdown.isLeaving) { _, new in !new }
         .onAppear { isFocused = true }
     }
 
@@ -90,7 +113,7 @@ struct ProfileDropdown: View {
                 // Keeps its room, so that no name breaks anew when the check moves.
                 ZStack {
                     if isOn {
-                        Image(systemName: "checkmark").font(.system(size: 17, weight: .bold)).foregroundStyle(palette[.primary]).matchedGeometryEffect(id: "check", in: mark)
+                        Image(systemName: "checkmark").font(.system(size: 17, weight: .bold)).foregroundStyle(palette.mark).matchedGeometryEffect(id: "check", in: mark)
                     }
                 }
                 .frame(width: 24)
@@ -100,9 +123,6 @@ struct ProfileDropdown: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(minHeight: 60)
-            .background {
-                if isOn { RoundedRectangle(cornerRadius: 20, style: .continuous).fill(palette[.secondaryContainer]).matchedGeometryEffect(id: "paper", in: mark) }
-            }
         }
         .buttonStyle(Soft(scale: 0.98))
         .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -181,7 +201,8 @@ struct ProfilesPage: View {
     }
 }
 
-/// One of several, with a round mark, and room for a button beside it.
+/// One of several, with a round mark, and room for a button beside it. What is felt comes from `RootScreen`:
+/// several can go on at once, also behind the list.
 struct PickRow: View {
     var title: String
     var text: String
@@ -195,7 +216,7 @@ struct PickRow: View {
             HStack(spacing: 14) {
                 Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 22))
-                    .foregroundStyle(isOn ? palette[.primary] : palette[.outline])
+                    .foregroundStyle(isOn ? palette.mark : palette[.outline])
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -215,7 +236,6 @@ struct PickRow: View {
             .padding(.vertical, 12)
         }
         .buttonStyle(Soft(scale: 0.985))
-        .sensoryFeedback(.selection, trigger: isOn) { _, new in new }
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
@@ -252,8 +272,7 @@ struct ProfileScreen: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(t(draft.isNew ? "profile.new" : "profile.edit")).font(.headline1).accessibilityAddTraits(.isHeader).accessibilityIdentifier("profile").padding(.bottom, 9)
                 // Without one it is called like its files, and that shows here.
-                Field(prompt: isComplete ? model.name(of: unnamed) : t("profile.name"), text: $name, capitals: .sentences) {}
-                    .accessibilityLabel(t("profile.name"))
+                Field(prompt: isComplete ? model.name(of: unnamed) : t("profile.name"), label: t("profile.name"), text: $name, capitals: .sentences) {}
                     .accessibilityIdentifier("profile.name")
                 Heading(words: t("profile.way"))
                 ForEach(Mode.Way.allCases.indexed, id: \.element) { place, way in
@@ -272,8 +291,10 @@ struct ProfileScreen: View {
                 Note(t("profile.keeps"))
                 if !draft.isNew, model.profiles.all.count > 1 {
                     AskedTwice(words: t("profile.delete"), question: question, yes: t("profile.delete.yes")) {
-                        model.remove(profile: draft.profile.id)
                         dismiss()
+                        // As below. The question would also change its words while it closes.
+                        try? await Task.sleep(for: .milliseconds(500))
+                        model.remove(profile: draft.profile.id)
                     }
                     .padding(.top, 18)
                 }
@@ -297,7 +318,7 @@ struct ProfileScreen: View {
                     HStack(spacing: 14) {
                         Image(systemName: isOn ? "checkmark.square.fill" : "square")
                             .font(.system(size: 22))
-                            .foregroundStyle(isOn ? palette[.primary] : palette[.outline])
+                            .foregroundStyle(isOn ? palette.mark : palette[.outline])
                             .contentTransition(.symbolEffect(.replace))
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
@@ -331,8 +352,15 @@ struct ProfileScreen: View {
 
     private var isComplete: Bool { profile.mode.way != .vpn || !profile.files.isEmpty }
 
+    /// A new one that isn't for a VPN has no files, and isn't called like one that was ticked before.
+    private var wanted: Profile {
+        var wanted = profile
+        if draft.isNew, profile.mode.way != .vpn { wanted.files = [] }
+        return wanted
+    }
+
     private var unnamed: Profile {
-        var unnamed = profile
+        var unnamed = wanted
         unnamed.name = nil
         return unnamed
     }
@@ -340,7 +368,7 @@ struct ProfileScreen: View {
     private func save() {
         guard isComplete, !isDone else { return }
         isDone = true
-        var new = profile
+        var new = wanted
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         new.name = typed.isEmpty ? nil : String(typed.prefix(80))
         let target = model
@@ -368,15 +396,16 @@ extension AppModel {
     /// What the user called it, or else what is in it.
     func name(of profile: Profile) -> String {
         if let name = profile.name { return name }
-        let files = profile.files.map { $0.map(Self.short) ?? t("files.earlier") }
-        guard let first = files.first else { return profile.mode.hasVPN ? t("profile.first") : t("way.\(profile.mode.way.rawValue)") }
+        let files = profile.files
+        guard let first = files.first.map({ $0.map(short) ?? t("files.earlier") }) else { return profile.mode.hasVPN ? t("profile.first") : t("way.\(profile.mode.way.rawValue)") }
         if files.count == 1 { return first }
         return files.count == library.files.count ? t("profile.all") : t("profile.more", first, files.count - 1)
     }
 
     /// `home.conf` is `home`, as long as no other file is called that as well.
-    private static func short(_ name: String) -> String {
+    private func short(_ name: String) -> String {
         let text = (name as NSString).deletingPathExtension
-        return text.isEmpty ? name : text
+        let isShared = library.names.contains { other in other != name && other.map { ($0 as NSString).deletingPathExtension } == text }
+        return text.isEmpty || isShared ? name : text
     }
 }
