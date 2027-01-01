@@ -365,9 +365,10 @@ final class LoopwayUITests: XCTestCase {
     /// Apple's own check for names, contrast, sizes and cut off text.
     // Apart from each other, because each takes many minutes.
     func testAccessibilityLight() throws { try audit("light") }
-    func testAccessibilityDark() throws { try audit("dark") }
+    /// Only the colours are different there.
+    func testAccessibilityDark() throws { try audit("dark", for: .contrast) }
 
-    private func audit(_ mode: String) throws {
+    private func audit(_ mode: String, for types: XCUIAccessibilityAuditType = .all) throws {
         continueAfterFailure = true
         let screens: [[String]] = [
             ["-state", "welcome"], ["-state", "off"], ["-state", "connected"], ["-state", "connected", "-tab", "servers"],
@@ -388,7 +389,7 @@ final class LoopwayUITests: XCTestCase {
             app.launch()
             _ = app.staticTexts.firstMatch.waitForExistence(timeout: 10)
             Thread.sleep(forTimeInterval: 1.5)
-            try app.performAccessibilityAudit { issue in
+            try app.performAccessibilityAudit(for: types) { issue in
                 let element = issue.element.map { "\($0.elementType.rawValue) “\($0.label)” \($0.identifier) \($0.frame)" } ?? "nothing named"
                 print("AUDIT \(mode) \(screen.joined(separator: " ")): \(issue.compactDescription) | \(element)")
                 return self.isKnown(issue)
