@@ -165,6 +165,8 @@ int main(int count, char **words) {
     // As large as the tunnel lets them be.
     if (!ping(world, inside, inside.find(':') != std::string::npos ? 1232 : 1252)) { fail("no answer to a large one"); }
     int64_t values[3];
+    // They are counted a moment after the packet.
+    std::this_thread::sleep_for(100ms);
     if (ovpn_stats(client, values) != 1 || values[0] < 1252 || values[1] < 1252 || values[2] != 1) { fail("wrong numbers"); }
     if (story == "pause") {
         for (int i = 2; i < 5; ++i) {
