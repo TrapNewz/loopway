@@ -124,6 +124,7 @@ final class AppModel {
         hasAskedPlace = shelf.load("asked", false)
         owes = shelf.load("owes", false)
         tookInternet = shelf.load("internet", Bool?.none)
+        tookVPN = shelf.load("vpn", Bool?.none)
         shelf.save(seed, "seed")
         let saved = shelf.loadServers()
         if let (library, facts, date) = saved { (self.library, self.facts, factsDate) = (library, facts, date) }
@@ -195,7 +196,7 @@ final class AppModel {
         guard !isLooking else { return }
         isLooking = true
         defer { isLooking = false }
-        let (mine, known) = (era, changes)
+        let (mine, known, isOwed) = (era, changes, owes)
         var answer: Status?
         if tunnel.state != .off, case .status(let status) = await tunnel.send(.status) { answer = status }
         // Asked again, because it may have ended while the question was on its way.
@@ -228,7 +229,9 @@ final class AppModel {
             default: new = .connecting
             }
         }
-        if let answer, !answer.latencies.isEmpty, mine == era { latencies.merge(answer.latencies) { _, new in new } }
+        // As long as it doesn't know the newest, its numbers may be about the servers of another profile.
+        if let answer, !answer.latencies.isEmpty, mine == era, !isOwed { latencies.merge(answer.latencies) { _, new in new } }
+        answer = ours(answer)
         if new != phase || answer != status {
             // The VPN may go to another server between two looks.
             let isElsewhere = new == phase && answer?.server != status?.server
@@ -277,6 +280,14 @@ final class AppModel {
             LogBook.shorten(&tunnelLog, to: 600)
         }
         if atLog { mixLog() }
+    }
+
+    /// Without a server that isn't in the profile in use. It was changed a moment ago, or while the VPN was
+    /// off, and nobody knows what that ID stands for.
+    private func ours(_ status: Status?) -> Status? {
+        guard var status, let id = status.server, imported != nil, server(id) == nil else { return status }
+        status.server = nil
+        return status
     }
 
     /// Both sides in one, by time, with numbers of their own.
@@ -404,9 +415,14 @@ final class AppModel {
             // Also if it is only off for a moment, to start again.
             restarts += 1
             wasWanted = false
+            ending += 1
             await tunnel.stop()
+            ending -= 1
         }
     }
+
+    /// Turned off by the user, and iOS still has to hear of it.
+    private var ending = 0
 
     private var isStarting = false
 
@@ -433,7 +449,7 @@ final class AppModel {
         // Turned off while iOS was still saving: then there was nothing to stop yet.
         guard wasWanted else { return await tunnel.stop() }
         wantedAt = .now
-        tookInternet = payload.takesInternet
+        (tookInternet, tookVPN) = (payload.takesInternet, payload.settings.mode.hasVPN)
         if mine == changes { owes = false }
         if asksLater { Task { await waitForPlace() } }
     }
@@ -633,6 +649,7 @@ final class AppModel {
             profiles = new
             (settings.mode, settings.dns, choice) = (profile.mode, profile.dns, profile.choice)
             showServers()
+            status = ours(status)
         }
         dropLostChoice()
         remember()
@@ -818,7 +835,14 @@ final class AppModel {
             pass()
             return await measure(isRefresh: true)
         }
-        guard await tunnel.send(.refresh(payload)) != nil else { return pass() }
+        // It brings the whole profile along. Another one chosen meanwhile may arrive first, so this counts
+        // like `deliver`: then the newest is sent once more.
+        deliveries += 1
+        if deliveries > 1 { hasOverlapped = true }
+        let answer = await tunnel.send(.refresh(payload))
+        deliveries -= 1
+        if deliveries == 0 { hasOverlapped = false }
+        guard answer != nil else { return pass() }
         // A look that was on its way still brought the old ones.
         dropNumbers()
         // The VPN part answers at once and measures then. New numbers mean that it is done.
@@ -964,6 +988,11 @@ final class AppModel {
     private var restarts = 0
 
     private func restart() async {
+        if ending > 0 {
+            // What was turned off stays off. At the same time, iOS would be told two different things.
+            while ending > 0 { try? await Task.sleep(for: .milliseconds(50)) }
+            return saveVPN()
+        }
         guard phase != .off else { return saveVPN() }
         restarts += 1
         let mine = restarts
@@ -1008,8 +1037,11 @@ final class AppModel {
     /// Whether the server led into the whole internet when the app last started the VPN. iOS starts
     /// it the same way by itself, whatever was chosen since.
     private var tookInternet: Bool? { didSet { shelf.save(tookInternet, "internet") } }
+    /// The same for whether there was a VPN at all, or only a DNS or the loopback.
+    private var tookVPN: Bool? { didSet { shelf.save(tookVPN, "vpn") } }
     /// Told the newest only, it would cut the phone off, or let something out around the VPN.
     private var isStartedWrong: Bool {
+        if let tookVPN, tookVPN != settings.mode.hasVPN { return true }
         guard settings.mode.hasVPN, settings.blocksWithoutVPN, let tookInternet else { return false }
         return payload.takesInternet != tookInternet
     }
@@ -1234,14 +1266,15 @@ final class AppModel {
 
     /// `isRefresh`: again, even if there are numbers from a moment ago.
     private func measure(isRefresh: Bool) async {
-        guard let imported, settings.mode.hasVPN else { return }
+        guard imported != nil, settings.mode.hasVPN else { return }
         guard phase == .off else {
             if !isRefresh { _ = await tunnel.send(.measure) }
             return
         }
         // The running one may have begun in another place.
         while isRefresh, isMeasuring, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
-        guard !isMeasuring, isRefresh || Date.now.timeIntervalSince(measured) > 60 else { return }
+        // Another profile may be in use by now.
+        guard !isMeasuring, let imported, isRefresh || Date.now.timeIntervalSince(measured) > 60 else { return }
         isMeasuring = true
         defer { isMeasuring = false }
         let mine = era
@@ -1331,7 +1364,7 @@ final class AppModel {
             (choice, settings, auto, favourites, status, phase) = (.smart, TunnelSettings(), AutoConnect(), [], nil, .off)
             (profiles, hasStarted) = (Profiles(), false)
             (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
-            tookInternet = nil
+            (tookInternet, tookVPN) = (nil, nil)
             (showsNextDNSTab, newsLanguage, openedCity) = (true, nil, nil)
         }
         era += 1
