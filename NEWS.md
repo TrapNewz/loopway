@@ -3,7 +3,7 @@
 ## 0.4.0
 Loopway tells you when it changes the server by itself. Tested automatically, but not yet on an iPhone.
 
-- A notification with the new server and its ms, the one before and its ms, and why it changed. It also comes while the app is closed.
+- A notification with the new server and its ms, the one before and its ms, and why it changed. It comes while Loopway isn't open.
 - You turn it on in Settings, under Notifications. Until then nothing is asked and nothing comes.
 - No sound. If the server changes again within ten minutes, the same notification is updated and your screen stays dark.
 - A tap opens the city of the new server.

@@ -222,7 +222,7 @@ private struct NewsPage: View {
             .accessibilityIdentifier("news.use")
         if !model.mayPost {
             Note(t("news.denied.text"))
-            Button(t("place.denied")) { openURL.settings() }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("news.settings")
+            Button(t("news.allow")) { openURL.settings() }.buttonStyle(MaterialButton(kind: .tonal, isWide: true)).accessibilityIdentifier("news.settings")
         }
         Note(t("news.note"))
         if !model.settings.mode.hasVPN { Note(t("news.without")) }

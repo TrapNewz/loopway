@@ -126,7 +126,8 @@ struct RootScreen: View {
     /// From a notification. The city may be gone since, and then the list is the next best.
     private func open(city: String) {
         model.openedCity = nil
-        guard model.hasStarted, model.trouble == nil else { return }
+        // If something went wrong it lies on top, and the city is there when that is closed.
+        guard model.hasStarted else { return }
         stage.set(nil)
         go(.servers)
         guard model.cities.contains(where: { $0.id == city }) else { return }

@@ -459,7 +459,8 @@
 "news.use" = "Tell me about a new server";
 "news.use.text" = "When Loopway changes the server by itself: which one, its time, the one before and why.";
 "news.denied.text" = "Notifications are turned off for Loopway in your iPhone’s settings. Allow them there first.";
-"news.note" = "No sound, and only while Loopway isn’t open. If it changes again within ten minutes, the notification is updated and your screen stays dark. A tap opens the city of the new server.";
+"news.allow" = "Allow notifications in Settings";
+"news.note" = "No sound, and only while Loopway isn’t open. If the server changes again within ten minutes, the notification is updated and your screen stays dark. A tap opens the city of the new server.";
 "news.without" = "There are servers only with the VPN. Choose it under Connection.";
 "news.title" = "Now on %@";
 "news.before" = "Before: %@";

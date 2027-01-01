@@ -86,9 +86,9 @@ final class AppModel {
         #else
             tunnel = RealTunnel()
             locator = Locator()
-            post = Postman()
+            post = Postman.shared
         #endif
-        tellsNews = shelf.load("news", false)
+        newsLanguage = shelf.load("news", String?.none)
         usesLocation = shelf.load("location", true)
         showsNextDNSTab = shelf.load("nextdns.tab", true)
         hasAskedPlace = shelf.load("asked", false)
@@ -97,6 +97,8 @@ final class AppModel {
         shelf.save(seed, "seed")
         if let (what, facts, date) = shelf.loadServers() { take(what, facts, date) }
         if dropLostChoice() { pass() }
+        // The iPhone may speak another language than last time.
+        if tellsNews, newsLanguage != Words.code { setNews(true) }
         if usesLocation { position = PlaceFile.load() } else { try? PlaceFile.delete() }
         tellPlace()
         nextDNS.note = { [weak self] in self?.tunnel.note($0, isError: false) }
@@ -121,7 +123,7 @@ final class AppModel {
     func live() async {
         await tunnel.load()
         checkPlace()
-        mayPost = await post.permission() != .denied
+        await checkNews()
         // Beside the rest: both can take many seconds, and someone may connect meanwhile.
         let quiet = Task {
             // Not `phase`: right after the start of the app that is "off", even if the VPN runs.
@@ -306,31 +308,51 @@ final class AppModel {
         let fresh = Date.now.timeIntervalSince(measured) < 120 ? latencies : [:]
         return Payload(
             identities: imported?.identities ?? [], servers: imported?.servers ?? [], facts: facts, settings: settings, choice: choice,
-            latencies: fresh, seed: seed, position: usesLocation ? position : nil, news: tellsNews ? Words.code : nil)
+            latencies: fresh, seed: seed, position: usesLocation ? position : nil, news: newsLanguage)
     }
 
     // MARK: News about the server
 
     /// Whether the VPN part tells when it changes the server by itself.
-    private(set) var tellsNews = false
+    var tellsNews: Bool { newsLanguage != nil }
+    /// The language it was told to write in, or nothing if nobody wants to hear of it.
+    private var newsLanguage: String? { didSet { shelf.save(newsLanguage, "news") } }
     /// False if it was forbidden in the iPhone's settings. Then iOS shows nothing.
     private(set) var mayPost = true
     /// The city of a notification that was tapped. The screens take it from here.
     var openedCity: String?
 
+    private var isAskingNews = false
+
     /// iOS is asked here, and nowhere else.
     func tellNews(_ isOn: Bool) async {
-        guard isOn != tellsNews else { return }
-        let mine = era
+        // One question at a time: the answer to a second tap could come after it was turned off again.
+        guard isOn != tellsNews, !isAskingNews, !isDeleting else { return }
         if isOn {
+            let mine = deletions
+            isAskingNews = true
             let permission = await post.ask()
-            guard mine == era else { return }
+            isAskingNews = false
+            guard mine == deletions else { return }
             withAnimation(Motion.color) { mayPost = permission != .denied }
             guard permission == .allowed else { return }
         } else { post.clear() }
-        withAnimation(Motion.spatial) { tellsNews = isOn }
-        shelf.save(isOn, "news")
+        setNews(isOn)
+    }
+
+    private func setNews(_ isOn: Bool) {
+        withAnimation(Motion.spatial) { newsLanguage = isOn ? Words.code : nil }
         pass()
+    }
+
+    /// When the app comes to the front. It can be allowed or forbidden in the iPhone's settings at any time.
+    private func checkNews() async {
+        let permission = await post.permission()
+        mayPost = permission != .denied
+        // The switch came with a backup, but this iPhone was never asked. Nothing would come.
+        if permission == .unasked, tellsNews, !isAskingNews { setNews(false) }
+        // While the app is open no new one comes, so what stands there would soon be wrong.
+        post.clear()
     }
 
     func toggle() {
@@ -1001,7 +1023,7 @@ final class AppModel {
         shelf.save(new.rawValue, "language")
         Words.use(new)
         // The VPN part writes in the same one.
-        if tellsNews { pass() }
+        if tellsNews { setNews(true) }
     }
 
     /// It takes seconds, and a second tap would get in the way of the first.
@@ -1034,7 +1056,7 @@ final class AppModel {
             hasStarted = false
             (position, seeking, usesLocation, hasAskedPlace, hasFailedPlace, owes) = (nil, nil, true, false, false, false)
             tookInternet = nil
-            (showsNextDNSTab, tellsNews, openedCity) = (true, false, nil)
+            (showsNextDNSTab, newsLanguage, openedCity) = (true, nil, nil)
         }
         era += 1
         post.clear()
@@ -1051,6 +1073,8 @@ final class AppModel {
             look.isBlack = wanted.bool(forKey: "black")
             guard let state = wanted.string(forKey: "state"), let demo = tunnel as? DemoTunnel else { return }
             (choice, settings, favourites, auto) = (.smart, TunnelSettings(), ["city:ca-mtr", "server:gone-wg-001", "server:us-lax-wg-002"], AutoConnect())
+            // Not what an earlier test left behind.
+            newsLanguage = wanted.string(forKey: "news") == "on" ? Words.code : nil
             pose(place: wanted.string(forKey: "place") ?? (state == "welcome" ? "unasked" : "near"))
             if let server = Self.server(wanted.string(forKey: "dns")) { settings.dns = DNSChoice(overrides: true, server: server) }
             isNamesPosed = wanted.string(forKey: "dnsstate") != nil
@@ -1068,7 +1092,7 @@ final class AppModel {
             }
             if let all = Demo.servers(wanted.string(forKey: "servers")) { take(all, Demo.facts, .now) } else { dropServers() }
             if let news = wanted.string(forKey: "news"), let post = post as? DemoPostman {
-                (tellsNews, mayPost, post.state) = (news == "on", news != "denied", news == "denied" ? .denied : .allowed)
+                (mayPost, post.state) = (news != "denied", news == "denied" ? .denied : .allowed)
             }
             openedCity = wanted.string(forKey: "opened")
             if let chosen = wanted.string(forKey: "chosen").flatMap(Choice.init) { choice = chosen }

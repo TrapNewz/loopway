@@ -451,8 +451,9 @@
 "news.denied" = "Pas autorisées";
 "news.use" = "M’avertir d’un nouveau serveur";
 "news.use.text" = "Quand Loopway change de serveur de lui-même : lequel, son temps, celui d’avant et pourquoi.";
-"news.denied.text" = "Les notifications sont désactivées pour Loopway dans les réglages de l’iPhone. Autorisez-les d’abord là-bas.";
-"news.note" = "Sans son, et seulement quand Loopway n’est pas ouvert. S’il change encore dans les dix minutes, la notification est mise à jour et l’écran reste éteint. Un toucher ouvre la ville du nouveau serveur.";
+"news.denied.text" = "Les notifications sont désactivées pour Loopway dans les réglages de l’iPhone. Il faut d’abord les y autoriser.";
+"news.allow" = "Autoriser les notifications dans Réglages";
+"news.note" = "Sans son, et seulement quand Loopway n’est pas ouvert. Si le serveur change encore dans les dix minutes, la notification est mise à jour et l’écran reste éteint. Touchez-la pour ouvrir la ville du nouveau serveur.";
 "news.without" = "Il n’y a des serveurs qu’avec le VPN. Choisissez-le sous Connexion.";
 "news.title" = "Maintenant sur %@";
 "news.before" = "Avant : %@";

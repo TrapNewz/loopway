@@ -104,14 +104,34 @@ final class LoopwayUITests: XCTestCase {
         launch("-state", "connected", "-tab", "settings", "-page", "news", "-news", "denied")
         flip("news.use")
         waitFor(app.switches["news.use"].firstMatch, "value == '0'")
-        XCTAssertTrue(button("news.settings").waitForExistence(timeout: 5))
+        waitFor(button("news.settings"), "label CONTAINS 'notifications'")
     }
 
     func testATappedNotificationOpensItsCity() {
         launch("-state", "connected", "-opened", "us-lax")
+        openCity()
+    }
+
+    /// What went wrong lies on top, and the city is there below it.
+    func testATappedNotificationWithATroubleOnTop() {
+        launch("-state", "noEntitlement", "-opened", "us-lax")
+        tap("closeTrouble")
+        openCity()
+    }
+
+    func testATappedNotificationOfACityThatIsGone() {
+        launch("-state", "connected", "-opened", "zz-gone")
         waitFor(button("tab.servers"), "selected == true")
-        XCTAssertTrue(app.staticTexts["Los Angeles"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(button("close").exists)
+        XCTAssertFalse(button("choose").exists)
+    }
+
+    /// Los Angeles is open. The bar at the bottom can't be seen by anyone until it is closed.
+    private func openCity(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(button("choose").waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Los Angeles'")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        tap("close", file: file, line: line)
+        waitFor(button("tab.servers"), "selected == true", file: file, line: line)
     }
 
     func testConnectionPage() {
@@ -181,7 +201,7 @@ final class LoopwayUITests: XCTestCase {
 
     func testPagesCanBeInterrupted() {
         launch("-state", "off", "-tab", "settings")
-        for page in ["mode", "location", "auto", "protection", "dns", "nextdns", "look", "files", "log", "about"] {
+        for page in ["mode", "location", "auto", "protection", "news", "dns", "nextdns", "look", "files", "log", "about"] {
             tap("settings.\(page)")
             tap("close")
         }
